@@ -824,7 +824,9 @@
     for (const c of name) hsh = (hsh * 31 + c.charCodeAt(0)) >>> 0;
     const hue = hsh % 360;
     const letters = (name.replace(/[^A-Za-z0-9]/g, " ").trim().split(/\s+|(?=[A-Z][a-z])/).map((w) => w[0]).join("") || "?").slice(0, 2).toUpperCase();
-    return h("span", { class: "port-cover", style: `background: linear-gradient(140deg, hsl(${hue} 70% 58%), hsl(${(hue + 40) % 360} 65% 32%))` }, letters);
+    const cover = h("span", { class: "port-cover" }, letters);
+    cover.style.background = `linear-gradient(140deg, hsl(${hue} 70% 58%), hsl(${(hue + 40) % 360} 65% 32%))`;
+    return cover;
   }
 
   function renderPorts(running) {
@@ -1636,7 +1638,7 @@
         "div",
         { class: "controls-toolbar" },
         searchInput,
-        h("label", { class: "row small muted", style: "cursor:pointer" },
+        h("label", { class: "row small muted pointer" },
           toggle(st.controlsBoundOnly, (v) => { st.controlsBoundOnly = v; st.controlsFocusIdx = -1; render(); }, C.boundOnly),
           C.boundOnly,
         ),
@@ -2856,19 +2858,26 @@
         (() => { const d = document.createElement("div"); d.innerHTML = `<svg viewBox="0 0 ${W} ${Hh}" width="100%" height="${Hh}" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`; return d; })(),
         h("div", { class: "pw-spark-k" }, fmt(P.sparkLabel, { from: hist[0].date, n: hist.length })));
     }
+    // Widths and positions are set through the element's style object: the page's security
+    // policy ignores inline style attributes (every bar showed full and every label at 0).
+    const sized = (el, prop, pct) => { el.style[prop] = Math.max(0, Math.min(100, +pct || 0)).toFixed(1) + "%"; return el; };
+    const fill = (pct) => sized(h("span"), "width", pct);
+    // Labels nearer than this many points to the one before are left out (they overlapped).
+    let lastAt = -100;
+    const ticks = PW.MILESTONES.filter(([k]) => k !== "groundwork").filter(([, , at]) => { const keep = at - lastAt >= 9; if (keep) lastAt = at; return keep; });
     const ladder = h("div", { class: "pw-ladder" },
-      h("div", { class: "pw-ladder-bar" }, h("span", { style: `width:${L ? L.score : 0}%` })),
-      h("div", { class: "pw-ticks" }, PW.MILESTONES.filter(([k]) => k !== "groundwork").map(([k, label, at]) => h("span", { class: "pw-tick" + (L && at <= L.score ? " on" : ""), style: `left:${at}%` }, label))));
+      h("div", { class: "pw-ladder-bar" }, fill(L ? L.score : 0)),
+      h("div", { class: "pw-ticks" }, ticks.map(([k, label, at]) => sized(h("span", { class: "pw-tick" + (L && at <= L.score ? " on" : "") }, label), "left", at))));
     const exe = b.exe && b.exe.status ? notice(b.exe.status === "released" ? "ok" : "info", fmt(P.exe, { status: b.exe.status, by: b.exe.by || "?" })) : null;
     const gpuTag = (g) => h("span", { class: "badge" }, g);
-    // Ranks count public efforts only; private builds show without one (as on the site).
-    let rank = 0;
-    const ranks = r.ranked.map((x) => (PW.isPrivate(x.e) ? null : ++rank));
+    // Every effort ranked by score (the headline's leader is #1); private and taken-down
+    // builds keep their badges.
+    const ranks = r.ranked.map((_, i) => i + 1);
     const row = (x, i) => h("div", { class: "pw-row" + (i === 0 ? " lead" : "") },
       h("span", { class: "pw-rank" }, ranks[i] == null ? "–" : String(ranks[i])),
       h("div", { class: "pw-main" },
         h("div", { class: "pw-name" }, x.e.name, x.e.nuked ? h("span", { class: "badge warn" }, P.nuked) : null, PW.isPrivate(x.e) ? h("span", { class: "badge" }, P.private) : null, ...(x.e.gpu || []).map(gpuTag)),
-        h("div", { class: "pw-bar" }, h("span", { style: `width:${x.score}%` })),
+        h("div", { class: "pw-bar" }, fill(x.score)),
         h("div", { class: "pw-sub" }, x.label, x.e.gta && x.e.gta.fps ? ` · ${x.e.gta.fps} fps` : "", x.e.approach ? ` · ${x.e.approach}` : "", x.e.stats && x.e.stats.stars ? ` · ★ ${x.e.stats.stars}` : "")),
       h("span", { class: "pw-score" }, x.score.toFixed(1) + "%"),
       typeof x.e.repo === "string" && x.e.repo.includes("/")
@@ -2892,7 +2901,7 @@
         h("p", { class: "muted" }, t.summary || ""),
         ...(t.parts || []).map((pt) => {
           const v = pt.value != null ? c01(pt.value) : pt.target ? Math.min(1, (pt.current || 0) / pt.target) : 0;
-          return h("div", { class: "pw-part" }, h("div", { class: "pw-part-k" }, pt.label, h("span", null, pt.value != null ? Math.round(v * 100) + "%" : `${pt.current} / ${pt.target} ${pt.unit || ""}`)), h("div", { class: "pw-bar" }, h("span", { style: `width:${(v * 100).toFixed(0)}%` })));
+          return h("div", { class: "pw-part" }, h("div", { class: "pw-part-k" }, pt.label, h("span", null, pt.value != null ? Math.round(v * 100) + "%" : `${pt.current} / ${pt.target} ${pt.unit || ""}`)), h("div", { class: "pw-bar" }, fill(v * 100)));
         }))),
       (b.headlines || []).length > 0 && card(P.headlines, null, h("ul", { class: "news-list" }, b.headlines.map((x) =>
         h("li", null, h("button", { class: "news-item", type: "button", onclick: () => /^https:\/\//.test(x.link || "") && invoke("open_link", { url: x.link }).catch(() => toast(P.linkBlocked)) },

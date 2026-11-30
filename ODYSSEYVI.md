@@ -1,3 +1,10 @@
+# OdysseyVI 1.1.1B3 (beta)
+
+- **PortWatch page fixed**: every bar showed full and the steps under the main bar were drawn on top
+  of each other (the launcher's security policy ignores inline styles; widths and positions are now
+  set from script). Every effort is ranked, so the list agrees with who the header says leads.
+- Your ports' cover colours showed blank for the same reason; fixed.
+
 # OdysseyVI 1.1.1B2 (beta)
 
 - **Record a performance timeline** (Community fixes > Tools): the next run uses a second engine

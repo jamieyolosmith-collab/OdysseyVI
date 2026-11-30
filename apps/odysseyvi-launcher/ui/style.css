@@ -1214,3 +1214,4 @@ body.has-photo .bg-shade {
 .pc-tips li svg { width: 16px; height: 16px; flex: none; margin-top: 2px; }
 .pc-tips li.ok svg { color: var(--ok); }
 .pc-tips li.warn svg { color: var(--warn); }
+.pointer { cursor: pointer; }
