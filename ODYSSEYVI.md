@@ -1,3 +1,10 @@
+# OdysseyVI 1.1.1B2 (beta)
+
+- **Record a performance timeline** (Community fixes > Tools): the next run uses a second engine
+  built with diagnostics (`bin\victory-hud.exe`, shipped from now on) and records five frames at 2, 4
+  and 6 minutes in: when each piece of work ran on the processor and on the graphics card. The files
+  go to `%LOCALAPPDATA%\OdysseyVI\timeline` (a .json for ui.perfetto.dev and a .txt summary).
+
 # OdysseyVI 1.1.1B1 (beta)
 
 - **DLSS on RTX cards.** OdysseyVI now builds NVIDIA's DLSS add-on (`plugins/dlss`, built against

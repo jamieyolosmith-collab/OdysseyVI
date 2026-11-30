@@ -3,7 +3,7 @@ rem OdysseyVI release build. Builds once on this PC and makes OdysseyVI-<version
 rem a ready-to-run program anyone can unzip and start (no Rust needed on their PC).
 rem The engine is built for any AVX2 CPU (Intel 2013+, AMD Ryzen), not just this one.
 setlocal
-set "VERSION=1.1.1B1"
+set "VERSION=1.1.1B2"
 cd /d "%~dp0"
 
 if not exist Cargo.toml (
@@ -54,6 +54,17 @@ if exist dist\OdysseyVI rmdir /s /q dist\OdysseyVI
 mkdir dist\OdysseyVI\bin
 copy /y target\%OUTDIR%\victory.exe dist\OdysseyVI\bin\victory.exe >nul
 if errorlevel 1 goto :fail
+rem OdysseyVI 1.1: the same engine with diagnostics, for "Record a performance timeline".
+if not "%FEATURES%"=="" goto :nohud
+echo Building the diagnostics engine (for performance timelines) ...
+cargo build --locked --profile %PROFILE% -p victory --features diagnostics --target-dir target\hud
+if errorlevel 1 (
+  echo WARNING: no diagnostics engine in this build: timelines can't be recorded.
+  goto :nohud
+)
+copy /y target\hud\%OUTDIR%\victory.exe dist\OdysseyVI\bin\victory-hud.exe >nul
+:nohud
+ver >nul
 copy /y apps\odysseyvi-launcher\src-tauri\target\release\odysseyvi-launcher.exe dist\OdysseyVI\OdysseyVI.exe >nul
 if errorlevel 1 goto :fail
 copy /y RELEASE-README.txt dist\OdysseyVI\README.txt >nul

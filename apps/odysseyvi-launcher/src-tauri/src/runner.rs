@@ -173,7 +173,12 @@ fn command(
     data_dir: &Path,
     cpu_threads: u32,
 ) -> Command {
-    let mut cmd = Command::new(victory);
+    // OdysseyVI 1.1: "Record a performance timeline" runs the engine built with diagnostics
+    // (victory-hud.exe beside it), which can write a timeline of frames.
+    let timeline = profile.community.get("timeline").copied().unwrap_or(false);
+    let hud = victory.with_file_name("victory-hud.exe");
+    let exe = if timeline && hud.is_file() { hud.as_path() } else { victory };
+    let mut cmd = Command::new(exe);
     cmd.args(args)
         .current_dir(workdir(victory))
         .creation_flags(CREATE_NO_WINDOW);
@@ -188,6 +193,13 @@ fn command(
     }
     if let Some(dir) = game.and_then(Path::parent) {
         cmd.env("VICTORY_GAME_DIR", dir);
+    }
+    if timeline && hud.is_file() {
+        // Five frames at 2, 4 and 6 minutes in (in the world by then), each to a file of its own.
+        let dir = crate::settings::launcher_dir().join("timeline");
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("timeline.json");
+        cmd.env("VICTORY_TIMELINE", format!("120+240+360,5,{}", file.display()));
     }
     cmd.env("NO_COLOR", "1");
     cmd

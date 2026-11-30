@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.1B1",
+    version: "1.1.1B2",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -611,7 +611,7 @@ window.STR = {
     allOn: "Turn them all on",
     allOff: "Turn them all off",
     groups: { freezes: "Freezes & memory", textures: "Textures", picture: "Picture", smooth: "Smoothness", tools: "Tools" },
-    from: { fresh_first: "victory-tapin", shrink: "OdysseyVI", defrag: "OdysseyVI", pressure_skip: "victory-tapin", map_group: "OdysseyVI", budget_low: "OdysseyVI", oom_retry: "upstream #3276", residency_priority: "victory-tapin", bcpack_fixes: "Marvisak", early_exposure: "victory-tapin", srgb_view_cast: "fxceless #644", xma_priority: "victory-tapin", stats_file: "OdysseyVI", timed_shots: "victory-tapin" },
+    from: { timeline: "OdysseyVI", fresh_first: "victory-tapin", shrink: "OdysseyVI", defrag: "OdysseyVI", pressure_skip: "victory-tapin", map_group: "OdysseyVI", budget_low: "OdysseyVI", oom_retry: "upstream #3276", residency_priority: "victory-tapin", bcpack_fixes: "Marvisak", early_exposure: "victory-tapin", srgb_view_cast: "fxceless #644", xma_priority: "victory-tapin", stats_file: "OdysseyVI", timed_shots: "victory-tapin" },
     items: {
       map_group: ["Fewer memory hitches", "New video memory is checked in batches instead of one piece at a time, which cuts the small hitches while new areas load.", "Before a new texture can be used, the engine waits for Windows to finish setting up its memory. Your log showed 104,800 such waits (21 seconds, up to 37 ms each), one at a time. Now one wait covers every texture made before it."],
       budget_low: ["Leave room for memory dips", "Plans video memory for the lowest amount Windows allowed in the last 30 seconds, so a dip doesn't push the game over the limit.", "When another program uses the card, Windows briefly lowers the game's allowance (yours swung between 6.8 and 7.2 GB). Anything over it is moved to slower PC memory. This keeps that margin free; if the allowance stays higher for 30 seconds, it's used again."],
@@ -626,6 +626,7 @@ window.STR = {
       srgb_view_cast: ["Correct washed-out or dark surfaces", "Some surfaces were read with the wrong brightness curve. This reads them the way the console does.", "fxceless #644: an sRGB view of a non-sRGB texture (or the reverse) was given the texture's own format, so 50% grey came out as 22%. Needs a card that supports format casting (any recent one)."],
       xma_priority: ["Smoother audio when the CPU is busy", "Runs the game's audio decoding ahead of other work, so sound doesn't crackle or drop out at high CPU use.", "The console decodes audio in hardware. Here it's a thread that waits behind everything else when every core is busy. This raises its priority; its work is small and bounded."],
       stats_file: ["Write a stats file", "Writes frame times and where they went, once a second, to stats.csv in the launcher's folder.", "Useful for sending to whoever helps you: the worst and average frame each second, and the time spent preparing, copying textures and waiting for the card."],
+      timeline: ["Record a performance timeline", "Records 5 frames at 2, 4 and 6 minutes into play: when every piece of work ran on the processor and the graphics card. Send the files to whoever is helping you.", "Uses a second copy of the engine built with diagnostics (a little slower). The files go to the timeline folder in the launcher's folder (%LOCALAPPDATA%\\OdysseyVI\\timeline): a .json you can open at ui.perfetto.dev, and a .txt summary. Turn it off afterwards."],
       timed_shots: ["Timed screenshots", "Takes a screenshot every 30 seconds while the game runs (into Pictures\\OdysseyVI).", "Handy for showing a problem that comes and goes. Turn it off afterwards: the screenshots add up."],
     },
     laterTitle: "Not brought over yet",
