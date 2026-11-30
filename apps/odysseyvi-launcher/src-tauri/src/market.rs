@@ -1388,10 +1388,60 @@ pub fn roll_back() -> R<()> {
     swap_in(&from, &label, false)
 }
 
+/// OdysseyVI 1.1: the releases from `repo`'s Atom feed (github.com, not the API: no hourly
+/// limit), for when the API's limit is used up. The feed lists published releases (no drafts)
+/// by tag; the zip is the build's own name for it, and a B in the tag is a beta.
+fn releases_from_feed(repo: &str) -> Vec<Release> {
+    let Ok(out) = quiet(Command::new("curl.exe").args([
+        "-sSL",
+        "--fail",
+        "--max-time",
+        "20",
+        "-H",
+        "User-Agent: Odyssey-Launcher",
+    ]).arg(format!("https://github.com/{repo}/releases.atom")))
+    .output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut list = Vec::new();
+    for entry in text.split("<entry>").skip(1) {
+        let marker = "/releases/tag/";
+        let Some(at) = entry.find(marker) else { continue };
+        let rest = &entry[at + marker.len()..];
+        let tag: String = rest.chars().take_while(|c| *c != '"' && *c != '<').collect();
+        if tag.is_empty() || version_of(&tag).is_none() {
+            continue;
+        }
+        let published = entry
+            .split("<updated>")
+            .nth(1)
+            .and_then(|x| x.split("</updated>").next())
+            .unwrap_or_default()
+            .to_string();
+        list.push(Release {
+            beta: is_beta(&tag),
+            notes: String::new(),
+            name: format!("OdysseyVI {tag}"),
+            published,
+            asset_name: format!("OdysseyVI-{tag}.zip"),
+            asset_url: format!("https://github.com/{repo}/releases/download/{tag}/OdysseyVI-{tag}.zip"),
+            page: format!("https://github.com/{repo}/releases/tag/{tag}"),
+            tag,
+        });
+    }
+    list.sort_by(|a, b| version_of(&b.tag).cmp(&version_of(&a.tag)));
+    list
+}
+
 /// Every published release of `repo` with a zip, newest version first (one request).
 fn list_releases(repo: &str) -> Vec<Release> {
     let Ok(Value::Array(all)) = api(&format!("repos/{repo}/releases?per_page=50")) else {
-        return Vec::new();
+        // The API refused (its hourly limit, used by the Market's scans too): the feed.
+        return releases_from_feed(repo);
     };
     let mut list: Vec<Release> = all
         .iter()

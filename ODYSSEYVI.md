@@ -1,3 +1,8 @@
+# OdysseyVI 1.1.0B5 (beta)
+
+- **Updates always show.** When GitHub's hourly API limit is used up (the Market's scans share
+  it), the update check reads the releases feed instead, so new versions and betas still appear.
+
 # OdysseyVI 1.1.0B4 (beta)
 
 - **Frame generation (FSR 3)**, experimental: Graphics > Low-end PC > *Frame generation*. AMD
