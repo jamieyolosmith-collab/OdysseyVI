@@ -1,9 +1,10 @@
 name: Build OdysseyVI
 
 # Every push to main builds OdysseyVI on a Windows machine and keeps the
-# release zip as a download on the run's page (Artifacts). Pushing a version
-# tag (for example 1.0.4) also publishes it as a GitHub Release, which is what
-# the launcher's update check reads.
+# release zip as a download on the run's page (Artifacts). When the build
+# passes and its version (VERSION in Build-OdysseyVI.cmd) has no release yet,
+# it is published as a GitHub Release, which is what the launcher's update
+# check reads: releasing a version is raising VERSION and pushing.
 on:
   push:
     branches: [main]
@@ -50,10 +51,26 @@ jobs:
           name: build-error-${{ github.sha }}
           path: build-error.log
           if-no-files-found: ignore
+      - name: Is this version released yet?
+        id: version
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = (Select-String -Path Build-OdysseyVI.cmd -Pattern 'set "VERSION=([^"]+)"').Matches[0].Groups[1].Value
+          gh release view $v -R ${{ github.repository }} *> $null
+          $new = if ($LASTEXITCODE -eq 0) { 'false' } else { 'true' }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "new=$new" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $v, new release: $new"
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || steps.version.outputs.new == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          name: OdysseyVI ${{ github.ref_name }}
+          tag_name: ${{ steps.version.outputs.version || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: OdysseyVI ${{ steps.version.outputs.version || github.ref_name }}
           files: OdysseyVI-*.zip
           body_path: ODYSSEYVI.md
+          make_latest: true

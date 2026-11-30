@@ -6,6 +6,14 @@ setlocal
 set "VERSION=1.0.4"
 cd /d "%~dp0"
 
+if not exist Cargo.toml (
+  echo This needs the whole OdysseyVI source folder. Extract the zip first ^(right-click it ^> Extract All^)
+  echo and run Build-OdysseyVI.cmd from the extracted folder, not from inside the zip.
+  echo ^(To just play, download the ready-made OdysseyVI zip from the GitHub Releases page instead.^)
+  pause
+  exit /b 1
+)
+
 where cargo >nul 2>&1
 if errorlevel 1 (
   echo Rust was not found. Install rustup from https://rustup.rs and the Visual Studio Build Tools C++ workload, then run this again.
