@@ -8,6 +8,11 @@
 - **Easier to read**: brighter quiet text, solid backings for the graphics modes and ports, warm
   links, a darker fade behind the controls, keyboard focus outlines.
 - Build-OdysseyVI.cmd run from inside a zip says to extract it first.
+- **PortWatch race** (top bar PortWatch, or Library > PortWatch): the leader's score and who's in
+  the lead, the top-3 average, the furthest step anyone has reached, the leader's score over time,
+  the ladder (Exe runs … Playable … Complete), every effort ranked with its bar, GPU, fps and GitHub,
+  private teams' progress bars, the executable's status and headlines. From PortWatch VI's own
+  tracker data, scored with their rules (their scoring.js); checked every 10 minutes.
 
 # OdysseyVI 1.0.4
 

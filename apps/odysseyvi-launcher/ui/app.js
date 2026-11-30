@@ -45,6 +45,7 @@
     info: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M12 11v5.5 M12 7.7h.01"],
     captures: ["M4 8.5h3l1.5-2.5h7L17 8.5h3v10H4z M12 11a3 3 0 1 0 0 6a3 3 0 1 0 0-6"],
     activity: ["M3.5 12h4l2.5-6 4 12 2.5-6h4"],
+    portwatch: ["M4 20V10 M10 20V4 M16 20v-7 M21 20H3"],
     bench: ["M4 19.5h16 M6.5 16V11 M11 16V6.5 M15.5 16v-7 M20 16V9.5"],
     help: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .8-1 1.5v.6 M12 16.8h.01"],
     plus: ["M12 5v14 M5 12h14"],
@@ -2514,6 +2515,119 @@
     }
   }
 
+  // ---- OdysseyVI 1.0.5: the PortWatch race, scored the way portwatch-vi.xyz scores it ----
+  // (Their assets/js/scoring.js: a ladder to Playable at 50%, then four tracks to 100%.)
+  const PW = (() => {
+    const MILESTONES = [["groundwork", "Groundwork", 0], ["loads", "Exe runs", 10], ["boots", "First frame", 20], ["menu", "Main menu", 30], ["world", "In the world", 40], ["playable", "Playable", 50], ["complete", "Complete", 100]];
+    const TICK = Object.fromEntries(MILESTONES.map(([k, , at]) => [k, at]));
+    const LADDER = ["loads", "boots", "menu", "world", "playable"];
+    const GROUND = [["loader", 0.2], ["shaders", 0.28], ["graphics", 0.32], ["proven", 0.2]];
+    const TRACKS = [["story", 0.35], ["render", 0.25], ["perf", 0.2], ["stability", 0.2]];
+    const STAB = { unknown: 0, constant: 0, often: 0.25, sometimes: 0.55, rarely: 0.8, stable: 1 };
+    const c01 = (v) => (Number.isFinite(+v) ? Math.min(1, Math.max(0, +v)) : 0);
+    const lad = (v) => (v === true ? 1 : v === false || v == null ? 0 : c01(v));
+    function score(e) {
+      const gw = GROUND.reduce((a, [k, w]) => a + w * c01(e.groundwork && e.groundwork[k]), 0);
+      const g = e.gta || {};
+      let sc = TICK.loads * gw, reached = "groundwork", prev = sc;
+      for (const k of LADDER) {
+        const v = lad(g[k]);
+        if (v >= 1) { sc = TICK[k]; prev = sc; reached = k; continue; }
+        if (v > 0) sc = Math.max(sc, prev + v * (TICK[k] - prev));
+        break;
+      }
+      const tr = { story: c01(g.story), render: c01(g.render), perf: c01((+g.fps || 0) / 30), stability: typeof g.stability === "number" ? c01(g.stability) : (STAB[g.stability] || 0) };
+      const q = TRACKS.reduce((a, [k, w]) => a + w * tr[k], 0);
+      if (reached === "playable") { sc = TICK.playable + q * (TICK.complete - TICK.playable); if (q >= 1) reached = "complete"; }
+      if (Number.isFinite(e.manualScore)) sc = Math.min(100, Math.max(0, e.manualScore));
+      return { score: Math.round(sc * 10) / 10, reached, label: MILESTONES.find(([k]) => k === reached)[1], tracks: tr };
+    }
+    const isPrivate = (e) => !(typeof e.repo === "string" && e.repo.includes("/"));
+    const counts = (e) => !e.nuked || (e.nuked && e.nuked.keepScore === true);
+    function race(efforts) {
+      const ranked = efforts.filter(counts).map((e) => ({ e, ...score(e) }))
+        .sort((a, b) => b.score - a.score || ((b.e.stats && b.e.stats.stars) || 0) - ((a.e.stats && a.e.stats.stars) || 0));
+      const top = ranked.slice(0, 3);
+      const furthest = ranked.reduce((m, r) => Math.max(m, MILESTONES.findIndex(([k]) => k === r.reached)), 0);
+      return { ranked, leader: ranked[0] || null, top3: top.length ? Math.round(top.reduce((a, r) => a + r.score, 0) / top.length * 10) / 10 : 0, furthest: MILESTONES[furthest][1] };
+    }
+    return { race, MILESTONES, isPrivate };
+  })();
+
+  async function loadBoard(refresh) {
+    st.boardBusy = true;
+    try { st.board = await invoke("portwatch_board", { refresh: !!refresh }); st.boardError = null; }
+    catch (e) { st.boardError = errText(e); }
+    st.boardBusy = false;
+    if (st.settingsOpen && st.page === "portwatch") render();
+  }
+
+  function pagePortwatch() {
+    const P = S.portwatch;
+    const b = st.board;
+    if (!b && !st.boardBusy && !st.boardError) loadBoard(false);
+    const site = (path) => () => invoke("open_link", { url: "https://portwatch-vi.xyz/" + (path || "") }).catch(() => {});
+    if (!b) return h("div", { class: "page" }, head(P.title, P.lead), h("p", { class: "faint" }, st.boardError || P.loading));
+    const r = PW.race(b.efforts || []);
+    const L = r.leader;
+    const hist = (b.history || []).filter((x) => Number.isFinite(+x.leader));
+    // The headline's history as a small line (leader % by day).
+    let spark = null;
+    if (hist.length > 1) {
+      const W = 260, Hh = 56, max = 100;
+      const pts = hist.map((x, i) => `${(i / (hist.length - 1) * W).toFixed(1)},${(Hh - (+x.leader / max) * Hh).toFixed(1)}`).join(" ");
+      spark = h("div", { class: "pw-spark", title: P.sparkTip },
+        (() => { const d = document.createElement("div"); d.innerHTML = `<svg viewBox="0 0 ${W} ${Hh}" width="100%" height="${Hh}" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg>`; return d; })(),
+        h("div", { class: "pw-spark-k" }, fmt(P.sparkLabel, { from: hist[0].date, n: hist.length })));
+    }
+    const ladder = h("div", { class: "pw-ladder" },
+      h("div", { class: "pw-ladder-bar" }, h("span", { style: `width:${L ? L.score : 0}%` })),
+      h("div", { class: "pw-ticks" }, PW.MILESTONES.filter(([k]) => k !== "groundwork").map(([k, label, at]) => h("span", { class: "pw-tick" + (L && at <= L.score ? " on" : ""), style: `left:${at}%` }, label))));
+    const exe = b.exe && b.exe.status ? notice(b.exe.status === "released" ? "ok" : "info", fmt(P.exe, { status: b.exe.status, by: b.exe.by || "?" })) : null;
+    const gpuTag = (g) => h("span", { class: "badge" }, g);
+    // Ranks count public efforts only; private builds show without one (as on the site).
+    let rank = 0;
+    const ranks = r.ranked.map((x) => (PW.isPrivate(x.e) ? null : ++rank));
+    const row = (x, i) => h("div", { class: "pw-row" + (i === 0 ? " lead" : "") },
+      h("span", { class: "pw-rank" }, ranks[i] == null ? "–" : String(ranks[i])),
+      h("div", { class: "pw-main" },
+        h("div", { class: "pw-name" }, x.e.name, x.e.nuked ? h("span", { class: "badge warn" }, P.nuked) : null, PW.isPrivate(x.e) ? h("span", { class: "badge" }, P.private) : null, ...(x.e.gpu || []).map(gpuTag)),
+        h("div", { class: "pw-bar" }, h("span", { style: `width:${x.score}%` })),
+        h("div", { class: "pw-sub" }, x.label, x.e.gta && x.e.gta.fps ? ` · ${x.e.gta.fps} fps` : "", x.e.approach ? ` · ${x.e.approach}` : "", x.e.stats && x.e.stats.stars ? ` · ★ ${x.e.stats.stars}` : "")),
+      h("span", { class: "pw-score" }, x.score.toFixed(1) + "%"),
+      typeof x.e.repo === "string" && x.e.repo.includes("/")
+        ? h("button", { class: "btn ghost small", type: "button", onclick: () => invoke("open_link", { url: "https://github.com/" + x.e.repo }).catch(() => {}) }, P.github)
+        : h("span", { class: "pw-gap" }));
+    return h("div", { class: "page" },
+      head(P.title, P.lead),
+      h("div", { class: "pw-hero" },
+        h("div", { class: "pw-big" },
+          h("div", { class: "pw-pct" }, L ? L.score.toFixed(1) : "–", h("span", null, "%")),
+          h("div", { class: "pw-who" }, L ? fmt(P.leader, { name: L.e.name }) : P.noLeader),
+          h("div", { class: "pw-what" }, L ? fmt(P.reached, { m: L.label }) : "")),
+        h("div", { class: "pw-facts" },
+          [[P.top3, r.top3.toFixed(1) + "%"], [P.furthest, r.furthest], [P.tracked, String((b.efforts || []).length)]]
+            .map(([k, v]) => h("div", { class: "stat" }, h("div", { class: "stat-v" }, v), h("div", { class: "stat-k" }, k))),
+          spark)),
+      ladder,
+      exe,
+      card(P.raceTitle, P.raceTip, h("div", { class: "pw-list" }, r.ranked.slice(0, 25).map(row))),
+      ...(b.teamBars || []).map((t) => card(fmt(P.teamTitle, { name: t.name }), null,
+        h("p", { class: "muted" }, t.summary || ""),
+        ...(t.parts || []).map((pt) => {
+          const v = pt.value != null ? c01(pt.value) : pt.target ? Math.min(1, (pt.current || 0) / pt.target) : 0;
+          return h("div", { class: "pw-part" }, h("div", { class: "pw-part-k" }, pt.label, h("span", null, pt.value != null ? Math.round(v * 100) + "%" : `${pt.current} / ${pt.target} ${pt.unit || ""}`)), h("div", { class: "pw-bar" }, h("span", { style: `width:${(v * 100).toFixed(0)}%` })));
+        }))),
+      (b.headlines || []).length > 0 && card(P.headlines, null, h("ul", { class: "news-list" }, b.headlines.map((x) =>
+        h("li", null, h("button", { class: "news-item", type: "button", onclick: () => /^https:\/\//.test(x.link || "") && invoke("open_link", { url: x.link }).catch(() => toast(P.linkBlocked)) },
+          h("span", { class: "news-meta" }, x.outlet || "", x.date ? " · " + String(x.date).slice(0, 10) : ""), h("span", { class: "news-title" }, x.title)))))),
+      h("div", { class: "row" },
+        h("button", { class: "btn", type: "button", onclick: site("") }, icon("link"), P.open),
+        h("button", { class: "btn ghost", type: "button", disabled: !!st.boardBusy, onclick: () => loadBoard(true) }, st.boardBusy ? P.loading : P.refresh),
+        h("span", { class: "faint" }, b.updated ? fmt(P.updated, { when: new Date(b.updated).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) }) : "")));
+  }
+  const c01 = (v) => (Number.isFinite(+v) ? Math.min(1, Math.max(0, +v)) : 0);
+
   // ---- OdysseyVI 1.0.4: updates (from the GitHub releases) and going back ----
   async function checkUpdates(byHand, quiet) {
     const U = S.updates;
@@ -3199,6 +3313,7 @@
     help: pageHelp,
     bench: pageBench,
     activity: pageActivity,
+    portwatch: pagePortwatch,
     captures: pageCaptures,
   };
 
@@ -3226,6 +3341,8 @@
     const ctrlBtn = $("#open-controls");
     ctrlBtn.append(icon("controls"), S.home.controls);
     ctrlBtn.addEventListener("click", () => openSettings("controls"));
+    const pwBtn = $("#open-portwatch");
+    if (pwBtn) { pwBtn.append(icon("portwatch"), S.portwatch.tab); pwBtn.addEventListener("click", () => openSettings("portwatch")); }
     const helpBtn = $("#open-help");
     helpBtn.append(icon("help"), S.help.button);
     helpBtn.addEventListener("click", () => openSettings("help"));
@@ -3262,7 +3379,7 @@
     $("#settings-title").textContent = S.settings.title;
 
     const nav = $("#nav");
-    const GROUPS = [["game", ["graphics", "controls", "bench", "help"]], ["library", ["market", "captures", "activity"]], ["advanced", ["engine", "cache", "advanced"]]];
+    const GROUPS = [["game", ["graphics", "controls", "bench", "help"]], ["library", ["portwatch", "market", "captures", "activity"]], ["advanced", ["engine", "cache", "advanced"]]];
     for (const [group, pages] of GROUPS) {
       nav.append(h("div", { class: "nav-group" }, S.navGroups[group]));
       for (const page of pages) {

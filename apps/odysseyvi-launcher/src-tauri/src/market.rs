@@ -1410,3 +1410,110 @@ pub fn set_beta(on: bool) -> R<()> {
     c.beta = on;
     save_config(&c)
 }
+
+// ---- OdysseyVI 1.0.5: the PortWatch race (their tracker's own data) ----
+
+/// PortWatch's tracker, trimmed to what the launcher's PortWatch page shows:
+/// every effort with its ladder and tracks (scored in the page the way the
+/// site scores them), the headline's history, the executable's status, the
+/// team bars and the latest headlines. Refreshed every 10 minutes.
+pub fn portwatch_board(refresh: bool) -> R<Value> {
+    let path = launcher_dir().join("portwatch-board.json");
+    if !refresh
+        && let Ok(text) = std::fs::read_to_string(&path)
+        && let Ok(v) = serde_json::from_str::<Value>(&text)
+        && now().saturating_sub(v.get("fetched").and_then(Value::as_u64).unwrap_or(0)) < NEWS_SECS
+    {
+        return Ok(v);
+    }
+    let out = quiet(
+        Command::new("curl.exe")
+            .args([
+                "-sSL",
+                "--fail",
+                "--max-time",
+                "25",
+                "-H",
+                "User-Agent: OdysseyVI-Launcher",
+            ])
+            .arg(NEWS_URL),
+    )
+    .output()
+    .map_err(|e| format!("curl.exe could not run: {e}"))?;
+    if !out.status.success() {
+        // Offline: the last one, if there is one.
+        return std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .ok_or_else(|| "PortWatch could not be reached.".into());
+    }
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    let pick = |e: &Value, keys: &[&str]| {
+        let mut o = serde_json::Map::new();
+        for k in keys {
+            if let Some(x) = e.get(*k) {
+                o.insert((*k).to_string(), x.clone());
+            }
+        }
+        Value::Object(o)
+    };
+    let efforts: Vec<Value> = v
+        .get("efforts")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|e| {
+                    let mut o = pick(
+                        e,
+                        &[
+                            "id",
+                            "name",
+                            "repo",
+                            "tier",
+                            "gpu",
+                            "proof",
+                            "gta",
+                            "groundwork",
+                            "manualScore",
+                            "nuked",
+                            "approach",
+                            "target",
+                            "basedOn",
+                            "provenOn",
+                        ],
+                    );
+                    if let Some(st) = e.get("stats") {
+                        o["stats"] = pick(
+                            st,
+                            &["stars", "pushedAt", "commits7d", "archived", "missing"],
+                        );
+                    }
+                    if let Some(sm) = e.get("summary").and_then(Value::as_str) {
+                        o["summary"] = Value::String(sm.chars().take(280).collect());
+                    }
+                    o
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let tail = |k: &str, n: usize| {
+        v.get(k)
+            .and_then(Value::as_array)
+            .map(|a| Value::Array(a.iter().rev().take(n).rev().cloned().collect()))
+            .unwrap_or(Value::Array(Vec::new()))
+    };
+    let board = serde_json::json!({
+        "fetched": now(),
+        "updated": v.get("updated").cloned().unwrap_or(Value::Null),
+        "efforts": efforts,
+        "history": tail("history", 60),
+        "exe": v.get("exe").cloned().unwrap_or(Value::Null),
+        "teamBars": v.get("teamBars").cloned().unwrap_or(Value::Array(Vec::new())),
+        "headlines": v.get("headlines").and_then(Value::as_array).map(|a| Value::Array(a.iter().take(6).cloned().collect())).unwrap_or(Value::Array(Vec::new())),
+    });
+    let _ = std::fs::create_dir_all(launcher_dir());
+    if let Ok(text) = serde_json::to_string(&board) {
+        let _ = std::fs::write(&path, text);
+    }
+    Ok(board)
+}

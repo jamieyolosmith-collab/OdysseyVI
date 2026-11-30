@@ -1286,6 +1286,11 @@ async fn update_roll_back(app: tauri::AppHandle) -> R<()> {
 }
 
 #[tauri::command]
+async fn portwatch_board(refresh: bool) -> R<serde_json::Value> {
+    blocking(move || market::portwatch_board(refresh)).await?
+}
+
+#[tauri::command]
 async fn portwatch_news(refresh: bool) -> R<market::NewsFeed> {
     blocking(move || market::news(refresh)).await
 }
@@ -1456,6 +1461,7 @@ fn main() {
             market_updates_repo,
             market_token,
             portwatch_news,
+            portwatch_board,
             update_check,
             update_install,
             update_beta,
