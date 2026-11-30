@@ -836,6 +836,8 @@ pub struct NewsFeed {
 const NEWS_URL: &str =
     "https://raw.githubusercontent.com/4lwayz/portwatch-vi/main/data/tracker.json";
 const NEWS_SITE: &str = "https://portwatch-vi.xyz";
+/// PortWatch Lab's community-tested scores: since 2026-11-30 the site's main bar and race.
+const LAB_URL: &str = "https://raw.githubusercontent.com/4lwayz/portwatch-vi/main/data/community.json";
 const NEWS_SECS: u64 = 10 * 60;
 const NEWS_MOST: usize = 8;
 
@@ -1566,8 +1568,53 @@ pub fn portwatch_board(refresh: bool) -> R<Value> {
             .map(|a| Value::Array(a.iter().rev().take(n).rev().cloned().collect()))
             .unwrap_or(Value::Array(Vec::new()))
     };
+    // PortWatch Lab (OdysseyVI 1.1.1B14): each open build with its score, testers and tracks, in its
+    // better mode and in each ray-tracing mode. Missing (offline, or not there): no Lab part.
+    let lab = quiet(
+        Command::new("curl.exe")
+            .args(["-sSL", "--fail", "--max-time", "25", "-H", "User-Agent: OdysseyVI-Launcher"])
+            .arg(LAB_URL),
+    )
+    .output()
+    .ok()
+    .filter(|o| o.status.success())
+    .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
+    .map(|c| {
+        const BUILD: &[&str] = &[
+            "name", "repo", "effortId", "status", "rt", "gta", "lab", "testers", "reports", "fpsRange",
+            "worksShare", "crashesPerHour", "byVendor", "burst",
+        ];
+        const MODE: &[&str] = &[
+            "score", "fps", "render", "gta", "lab", "testers", "reports", "worksShare", "crashesPerHour", "byVendor",
+        ];
+        let builds: serde_json::Map<String, Value> = c
+            .get("builds")
+            .and_then(Value::as_object)
+            .map(|all| {
+                all.iter()
+                    .map(|(id, b)| {
+                        let mut o = pick(b, BUILD);
+                        if let Some(modes) = b.get("modes").and_then(Value::as_object) {
+                            let m: serde_json::Map<String, Value> =
+                                modes.iter().map(|(k, x)| (k.clone(), pick(x, MODE))).collect();
+                            o["modes"] = Value::Object(m);
+                        }
+                        (id.clone(), o)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        serde_json::json!({
+            "updated": c.get("updated").cloned().unwrap_or(Value::Null),
+            "reference": c.get("reference").cloned().unwrap_or(Value::Null),
+            "totals": c.get("totals").cloned().unwrap_or(Value::Null),
+            "builds": builds,
+        })
+    })
+    .unwrap_or(Value::Null);
     let board = serde_json::json!({
         "fetched": now(),
+        "lab": lab,
         "updated": v.get("updated").cloned().unwrap_or(Value::Null),
         "efforts": efforts,
         "history": tail("history", 60),

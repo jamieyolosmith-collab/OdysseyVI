@@ -1242,3 +1242,18 @@ body.has-photo .bg-shade {
 .cl-body p { margin: 6px 0; color: var(--muted); }
 .cl-body h4 { margin: 12px 0 4px; font-size: 14px; }
 .cl-body code { font-size: 12px; padding: 1px 5px; border-radius: 5px; background: rgba(255,255,255,.07); }
+
+/* PortWatch Lab (since 2026-11-30 the site's bar and race): the Lab's teal-to-violet. */
+.pw-ladder-bar.lab > span, .pw-bar.lab > span { background: linear-gradient(90deg, #00c2a8 0%, #2f8cff 55%, #7a5cff 100%); }
+.pw-pct.lab { background: linear-gradient(90deg, #4fe0cb, #2f8cff 55%, #9a84ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.pw-row.lab.lead .pw-name { color: #4fe0cb; }
+.pw-zone { position: absolute; top: 24px; transform: translateX(-50%); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.pw-labfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: -8px 6px 18px; font-size: 12.5px; }
+.pw-labfoot .btn { margin-left: auto; }
+.pw-rule { font-weight: 600; color: var(--text); }
+.pw-wait { display: flex; flex-direction: column; gap: 8px; }
+.pw-wait-row { display: grid; grid-template-columns: minmax(0, 1fr) 140px 64px; align-items: center; gap: 12px; padding: 6px 4px; }
+.pw-wait-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pw-bar.small { height: 6px; }
+.pw-bar.small > span { background: linear-gradient(90deg, #00c2a8, #2f8cff); }
+.pw-facts.four { grid-template-columns: repeat(2, 1fr); }

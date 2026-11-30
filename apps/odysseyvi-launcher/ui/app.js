@@ -2764,7 +2764,165 @@
     return { score: sc.score, basis };
   }
 
+  // ---- OdysseyVI 1.1.1B14: PortWatch Lab (since 2026-11-30 the site's main bar and race) ----
+  /// The Lab's scale and rules, as the site's lab-engine.js has them: the ladder squeezed into 0-30%
+  /// (Playable at 30), then frame rate (40%), graphical fidelity (40%, in full from 20 fps) and memory
+  /// use (20%: 60% video memory, 40% RAM). A build needs 25 testers in one ray-tracing mode for a rank.
+  const LAB = (() => {
+    const SHARE = 30, FULL_FPS = 20, MIN_TESTERS = 25;
+    const STEPS = [["loads", "Exe runs", 6], ["boots", "First frame", 12], ["menu", "Main menu", 18], ["world", "In the world", 24], ["playable", "Playable", 30], ["complete", "Complete", 100]];
+    const MEM = { vram: [[8, 1], [10, 0.8], [12, 0.6], [16, 0.3], [20, 0.1], [24, 0]], ram: [[16, 1], [24, 0.7], [32, 0.4], [48, 0.1], [64, 0]] };
+    const slide = (pts, x) => {
+      if (x <= pts[0][0]) return pts[0][1];
+      for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) return pts[i - 1][1] + ((x - pts[i - 1][0]) / (pts[i][0] - pts[i - 1][0])) * (pts[i][1] - pts[i - 1][1]);
+      return pts[pts.length - 1][1];
+    };
+    const cl = (v) => Math.min(1, Math.max(0, +v || 0));
+    // A playable build's score from its frame rate, fidelity and memory (the ladder is all reached).
+    function score({ fps, render, vramGb, ramGb }) {
+      const perf = cl(fps / 30), counted = cl(render) * cl(fps / FULL_FPS);
+      const memory = 0.6 * slide(MEM.vram, vramGb) + 0.4 * slide(MEM.ram, ramGb);
+      return Math.round((SHARE + (100 - SHARE) * (0.4 * perf + 0.4 * counted + 0.2 * memory)) * 10) / 10;
+    }
+    // One build in one mode, testers counting that mode only (the site's modeView).
+    function view(id, b, mode) {
+      const m = b.modes && b.modes[mode];
+      if (b.rt === mode) return { ...b, id, testers: (m && m.testers) || b.testers };
+      if (!(m && m.testers > 0) || !m.lab) return null;
+      return { ...b, ...m, id, rt: mode };
+    }
+    function race(lab) {
+      const ranked = [], waiting = [];
+      for (const [id, b] of Object.entries((lab && lab.builds) || {})) {
+        if ((b.status || "testing") !== "testing") continue;
+        const views = ["on", "off"].map((m) => view(id, b, m)).filter((v) => v && v.lab && Number.isFinite(+v.lab.score));
+        const best = views.filter((v) => v.testers >= MIN_TESTERS).sort((a, c) => c.lab.score - a.lab.score || c.testers - a.testers)[0];
+        if (best) ranked.push(best);
+        else waiting.push({ ...b, id, testers: Math.max(0, ...views.map((v) => v.testers)) });
+      }
+      ranked.sort((a, c) => c.lab.score - a.lab.score || c.testers - a.testers);
+      waiting.sort((a, c) => c.testers - a.testers || String(a.name).localeCompare(String(c.name)));
+      return { ranked, waiting };
+    }
+    const step = (b) => [...STEPS].slice(0, 5).reverse().find(([k]) => (+(b.gta && b.gta[k]) || 0) >= 1);
+    return { score, race, STEPS, MIN_TESTERS, step, reached: (b) => (b.lab && b.lab.reached === "complete" ? "Complete" : (step(b) || [null, "Groundwork"])[1]) };
+  })();
+
+  /// OdysseyVI on this PC by the Lab's rules, estimated: playable; this PC's frame rate turned into
+  /// the Lab's test (1440p rendered, upscaled to 4K) by how many pixels this PC renders; fidelity a
+  /// fixed estimate; memory as it runs here (an 8 GB card full at 1080p, about 12 GB at 4K, and a
+  /// 24 GB PC's RAM all but full).
+  function ourLabEstimate() {
+    const P = S.portwatch;
+    const sessions = JSON.parse(store.get("sessions") || "[]").slice(0, 20);
+    const bench = JSON.parse(store.get("bench") || "[]").slice(0, 5);
+    const fpsOf = bench.length ? bench.map((x) => x.avg) : sessions.filter((x) => x.avg).map((x) => x.avg);
+    const fps = fpsOf.length ? fpsOf.reduce((a, x) => a + x, 0) / fpsOf.length : null;
+    const p = st.profile || {};
+    const [w, hgt] = String(p.output_resolution || "1920x1080").split("x").map(Number);
+    const scale = p.dlss && p.dlss !== "off" ? (p.dlss === "dlaa" ? 1 : p.dlss === "quality" ? 0.667 : 0.58) : 1;
+    const pixels = (w || 1920) * (hgt || 1080) * scale * scale;
+    const factor = Math.min(1, Math.pow(pixels / (2560 * 1440), 0.7));
+    const labFps = (fps == null ? 18 : fps) * factor;
+    const score = LAB.score({ fps: labFps, render: 0.55, vramGb: 12, ramGb: 24 });
+    const basis = fmt(fps == null ? P.labUsBasisNone : P.labUsBasis, { fps: fps == null ? "" : fps.toFixed(0), lab: labFps.toFixed(0) });
+    return { score, basis };
+  }
+
   function pagePortwatch() {
+    const P = S.portwatch;
+    const b = st.board;
+    if (b && b.lab && b.lab.builds) return pageLab(b);
+    // A board saved by an older launcher has no Lab part: fetched again once.
+    if (b && b.lab === undefined && !st.labAsked && !st.boardBusy) { st.labAsked = true; loadBoard(true); }
+    return pagePortwatchTracker();
+  }
+
+  function pageLab(b) {
+    const P = S.portwatch;
+    const L = b.lab;
+    const site = (path) => () => invoke("open_link", { url: "https://portwatch-vi.xyz/" + (path || "") }).catch(() => {});
+    const { ranked, waiting } = LAB.race(L);
+    const top = ranked[0];
+    const us = ourLabEstimate();
+    const usRank = ranked.filter((x) => x.lab.score > us.score).length + 1;
+    const sized = (el, prop, pct) => { el.style[prop] = Math.max(0, Math.min(100, +pct || 0)).toFixed(1) + "%"; return el; };
+    const fill = (pct) => sized(h("span"), "width", pct);
+    const furthest = ranked.reduce((m, x) => Math.max(m, LAB.STEPS.findIndex(([, label]) => label === LAB.reached(x))), -1);
+    const top3 = ranked.slice(0, 3);
+    let lastAt = -100;
+    const ticks = LAB.STEPS.filter(([, , at]) => { const keep = at - lastAt >= 9 || at === 30; if (keep) lastAt = at; return keep; });
+    const ladder = h("div", { class: "pw-ladder" },
+      h("div", { class: "pw-ladder-bar lab" }, fill(top ? top.lab.score : 0)),
+      sized(h("span", { class: "pw-us-mark", title: fmt(P.usMarkTip, { pct: us.score.toFixed(0) }) }, h("span", null, P.usShort)), "left", us.score),
+      h("div", { class: "pw-ticks" }, ticks.map(([k, label, at], i) => sized(h("span", { class: "pw-tick" + (i <= furthest ? " on" : "") }, label), "left", at))),
+      sized(h("span", { class: "pw-zone" }, P.labZone), "left", 65));
+    const rt = (x) => x.rt ? h("span", { class: "badge" }, x.rt === "on" ? P.rtOn : P.rtOff) : null;
+    const vendors = (x) => Object.keys(x.byVendor || {}).map((g) => h("span", { class: "badge" }, g));
+    const row = (x, i) => h("div", { class: "pw-row lab" + (i === 0 ? " lead" : "") },
+      h("span", { class: "pw-rank" }, String(i + 1)),
+      h("div", { class: "pw-main" },
+        h("div", { class: "pw-name" }, x.name, rt(x), ...vendors(x)),
+        h("div", { class: "pw-bar lab" }, fill(x.lab.score)),
+        h("div", { class: "pw-sub" }, [LAB.reached(x),
+          x.gta && x.gta.fps != null ? `${(+x.gta.fps).toFixed(0)} fps` : null,
+          fmt(P.testers, { n: x.testers }),
+          x.crashesPerHour != null ? fmt(P.crashes, { n: (+x.crashesPerHour).toFixed(1) }) : null].filter(Boolean).join(" · "))),
+      h("span", { class: "pw-score" }, (+x.lab.score).toFixed(1) + "%"),
+      typeof x.repo === "string" && x.repo.includes("/")
+        ? h("button", { class: "btn ghost small", type: "button", onclick: () => invoke("open_link", { url: "https://github.com/" + x.repo }).catch(() => {}) }, P.github)
+        : h("span", { class: "pw-gap" }));
+    const ghost = h("div", { class: "pw-row pw-row-us" },
+      h("span", { class: "pw-rank" }, String(usRank)),
+      h("div", { class: "pw-main" },
+        h("div", { class: "pw-name" }, S.app.name, h("span", { class: "badge" }, P.usBadge)),
+        h("div", { class: "pw-bar" }, fill(us.score)),
+        h("div", { class: "pw-sub" }, P.usRowSub)),
+      h("span", { class: "pw-score" }, "≈ " + us.score.toFixed(0) + "%"),
+      h("span", { class: "pw-gap" }));
+    const rows = ranked.map(row);
+    rows.splice(Math.min(usRank - 1, rows.length), 0, ghost);
+    const exe = b.exe && b.exe.status ? notice(b.exe.status === "released" ? "ok" : "info", fmt(P.exe, { status: b.exe.status, by: b.exe.by || "?" })) : null;
+    const totals = L.totals || {};
+    return h("div", { class: "page" },
+      head(P.title, P.labLead),
+      h("div", { class: "pw-hero" },
+        h("div", { class: "pw-big" },
+          h("div", { class: "pw-pct lab" }, top ? top.lab.score.toFixed(1) : "–", h("span", null, "%")),
+          h("div", { class: "pw-who" }, top ? fmt(P.leader, { name: top.name }) : P.noLeader, top && top.rt ? " " : null, top ? rt(top) : null),
+          h("div", { class: "pw-what" }, top ? fmt(P.reached, { m: LAB.reached(top) }) : "")),
+        h("div", { class: "pw-facts four" },
+          [[P.furthest, furthest >= 0 ? LAB.STEPS[furthest][1] : "–"], [P.top3, top3.length ? (top3.reduce((a, x) => a + x.lab.score, 0) / top3.length).toFixed(1) + "%" : "–"],
+           [P.labTesters, totals.testers != null ? Number(totals.testers).toLocaleString() : "–"], [P.labRanked, String(ranked.length)]]
+            .map(([k, v]) => h("div", { class: "stat" }, h("div", { class: "stat-v" }, v), h("div", { class: "stat-k" }, k))))),
+      ladder,
+      h("div", { class: "pw-labfoot" },
+        h("span", { class: "pw-rule" }, P.labRule),
+        totals.reports ? h("span", { class: "faint" }, fmt(P.labFoot, { n: Number(totals.reports).toLocaleString() })) : null,
+        h("button", { class: "btn small primary", type: "button", onclick: site("lab/") }, P.labTest)),
+      exe,
+      h("div", { class: "pw-us" },
+        h("div", { class: "pw-us-pct" }, "≈ " + us.score.toFixed(0), h("span", null, "%")),
+        h("div", { class: "pw-us-main" },
+          h("div", { class: "pw-us-title" }, fmt(P.usTitle, { rank: usRank, of: ranked.length + 1 })),
+          h("div", { class: "pw-bar" }, fill(us.score)),
+          h("div", { class: "pw-sub" }, us.basis))),
+      card(P.raceTitle, P.labRaceTip, h("div", { class: "pw-list" }, rows)),
+      waiting.length > 0 && card(P.labWaiting, fmt(P.labWaitingTip, { n: LAB.MIN_TESTERS }),
+        h("div", { class: "pw-wait" }, waiting.map((x) => h("div", { class: "pw-wait-row" },
+          h("span", { class: "pw-wait-name" }, x.name),
+          h("div", { class: "pw-bar small" }, fill(100 * Math.min(1, x.testers / LAB.MIN_TESTERS))),
+          h("span", { class: "faint" }, `${x.testers} / ${LAB.MIN_TESTERS}`))))),
+      (b.headlines || []).length > 0 && card(P.headlines, null, h("ul", { class: "news-list" }, b.headlines.map((x) =>
+        h("li", null, h("button", { class: "news-item", type: "button", onclick: () => /^https:\/\//.test(x.link || "") && invoke("open_link", { url: x.link }).catch(() => toast(P.linkBlocked)) },
+          h("span", { class: "news-meta" }, x.outlet || "", x.date ? " · " + String(x.date).slice(0, 10) : ""), h("span", { class: "news-title" }, x.title)))))),
+      h("div", { class: "row" },
+        h("button", { class: "btn", type: "button", onclick: site("") }, icon("link"), P.open),
+        h("button", { class: "btn ghost", type: "button", disabled: !!st.boardBusy, onclick: () => loadBoard(true) }, st.boardBusy ? P.loading : P.refresh),
+        h("span", { class: "faint" }, L.updated ? fmt(P.labUpdated, { when: new Date(L.updated).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) }) : "")));
+  }
+
+  function pagePortwatchTracker() {
     const P = S.portwatch;
     const b = st.board;
     if (!b && !st.boardBusy && !st.boardError) loadBoard(false);

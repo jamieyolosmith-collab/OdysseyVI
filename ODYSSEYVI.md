@@ -1,3 +1,13 @@
+# OdysseyVI 1.1.1B14 (beta)
+
+- **PortWatch page follows PortWatch's new site.** Since 30 November PortWatch ranks builds by
+  PortWatch Lab, its community-tested scores, and so does the launcher now: the Lab's bar (the
+  ladder up to Playable at 30%, then frame rate, graphical fidelity and memory use), the leader with
+  its ray-tracing mode, furthest milestone, top-3 average, testers and builds ranked; the race with
+  each build's testers, fps, crashes an hour and GPU brands; "Needs more testers" for builds under 25
+  testers in one mode; and a **Test a build** button that opens the Lab.
+- The "You" estimate uses the Lab's rules too (your frame rate turned into the Lab's 1440p-to-4K test).
+
 # OdysseyVI 1.1.1B13 (beta)
 
 - **What's new** in the menu (under Game): every version's changes, newest first, with the one you
