@@ -717,7 +717,11 @@ impl State {
         // with native keys they could not be closed from the keyboard. In menus, Enter
         // is also the pad's A and Backspace its B (the title merges them with the
         // keyboard's own accept/back, so a menu sees one press).
-        let menu_keys = if *NATIVE && in_menu {
+        #[cfg(windows)]
+        let in_alert = *NATIVE && victory_loader::keyboard_events::IN_ALERT.load(Ordering::Relaxed);
+        #[cfg(not(windows))]
+        let in_alert = false;
+        let menu_keys = if *NATIVE && (in_menu || in_alert) {
             let down = |vk: u8| keys.iter().any(|k| k.virtual_key == vk);
             (if down(0x0D) { A } else { 0 }) | (if down(0x08) { B } else { 0 })
         } else {
@@ -758,6 +762,9 @@ impl State {
                 (p.right_x, p.right_y) = (0.0, 0.0);
             } else if *NATIVE && in_wheel {
                 (p.right_x, p.right_y) = wheel_pos;
+            }
+            if in_alert {
+                p.buttons |= menu_keys;
             }
             p
         };

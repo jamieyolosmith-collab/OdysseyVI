@@ -181,6 +181,12 @@ pub static IN_MAP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// radial right-stick angle instead of velocity-based camera look.
 pub static IN_WHEEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// OdysseyVI 1.1: an alert shows over play (the "autosave is on again" screen): the play action is
+/// still active but so is the frontend's cancel, which play alone does not have. The game reads only
+/// the pad there: Enter and Backspace become A and B, as in menus.
+pub static IN_ALERT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const FRONTEND_CANCEL: u32 = joaat("INPUT_FRONTEND_CANCEL");
+
 /// The player is in a vehicle (used for smooth steering ramp and context re-translation).
 pub static IN_VEHICLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -319,6 +325,7 @@ fn watch_menus(base: usize) {
     let mut rad_next_ptr = 0usize;
     let mut rad_prev_ptr = 0usize;
     let mut rad_tab_ptr = 0usize;
+    let mut cancel_ptr = 0usize;
     let mut was_veh = false;
     loop {
         let ramp_running = STEER_RAMP.lock().unwrap_or_else(|p| p.into_inner()).active;
@@ -347,6 +354,10 @@ fn watch_menus(base: usize) {
                 || action_active(find_action(base, SELECT_NEXT_WHEEL, &mut rad_tab_ptr))
                 || wheel_hold_active(now));
 
+        let alert = !menu && action_active(find_action(base, FRONTEND_CANCEL, &mut cancel_ptr));
+        if IN_ALERT.swap(alert, Ordering::Relaxed) != alert {
+            tracing::info!(target: "keyboard_events", alert, "an alert over play (Enter/Backspace are A/B)");
+        }
         let menu_changed = IN_MENU.swap(menu, Ordering::Relaxed) != menu;
         let map_changed = IN_MAP.swap(map, Ordering::Relaxed) != map;
         let wheel_changed = IN_WHEEL.swap(wheel, Ordering::Relaxed) != wheel;

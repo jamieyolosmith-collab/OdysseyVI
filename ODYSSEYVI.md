@@ -1,3 +1,10 @@
+# OdysseyVI 1.1.0B7 (beta)
+
+- **Backspace closes the "autosave is on again" screen** (and Enter accepts it), as it already did
+  for the "autosave is off" one. That screen shows over play, where the game reads only the pad;
+  the engine now spots it (the frontend's cancel is live while play is) and treats Enter and
+  Backspace as A and B there.
+
 # OdysseyVI 1.1.0B6 (beta)
 
 - **Fixed the grainy picture.** The game draws shadows, hair, foliage and wires dithered and relies
