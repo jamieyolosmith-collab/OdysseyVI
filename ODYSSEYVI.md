@@ -1,3 +1,12 @@
+# OdysseyVI 1.1.0B2 (beta)
+
+- **Player profiles.** On first start, create a profile: a name and a picture (a colour or your
+  own image), saved on this PC only: no email, no password. Your avatar sits at the top right;
+  click it for your Profile page: hours played, sessions, average fps, best benchmark,
+  screenshots and version. Several players can share a PC: each profile keeps its own graphics
+  and control settings, play history and benchmarks (game files and caches are shared).
+  Your existing play history moves to your first profile.
+
 # OdysseyVI 1.1.0B1 (beta: the low-end PC update, part 1)
 
 Graphics has a new **Low-end PC** card; every item has its own switch.

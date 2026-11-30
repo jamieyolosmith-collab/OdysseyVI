@@ -45,6 +45,7 @@
     info: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M12 11v5.5 M12 7.7h.01"],
     captures: ["M4 8.5h3l1.5-2.5h7L17 8.5h3v10H4z M12 11a3 3 0 1 0 0 6a3 3 0 1 0 0-6"],
     activity: ["M3.5 12h4l2.5-6 4 12 2.5-6h4"],
+    profile: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4.5 20.5c1.2-3.6 4.1-5.5 7.5-5.5s6.3 1.9 7.5 5.5"],
     portwatch: ["M4 20V10 M10 20V4 M16 20v-7 M21 20H3"],
     bench: ["M4 19.5h16 M6.5 16V11 M11 16V6.5 M15.5 16v-7 M20 16V9.5"],
     help: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .8-1 1.5v.6 M12 16.8h.01"],
@@ -166,6 +167,7 @@
   async function saveNow(isRestartSetting = false) {
     clearTimeout(saveTimer);
     const r = await invoke("save_profile", { profile: st.profile });
+    players.remember(st.profile);
     st.victory = r.victory;
     st.dlssAvailable = r.dlss_available;
     st.gdkx = r.gdkx || st.gdkx;
@@ -2479,10 +2481,226 @@
   // ------------------------------------------------------------------ runs
 
   // ---- OdysseyVI 1.0.0: checks before Play ----
+  // OdysseyVI 1.1: sessions and benchmark results belong to the player who is signed in.
+  const PER_PLAYER = ["sessions", "bench"];
+  const rawGet = (k) => { try { return localStorage.getItem("odyssey." + k); } catch { return null; } };
+  const rawSet = (k, v) => { try { localStorage.setItem("odyssey." + k, v); } catch {} };
+  const keyFor = (k) => { const id = rawGet("player"); return id && PER_PLAYER.includes(k) ? `p.${id}.${k}` : k; };
   const store = {
-    get(k) { try { return localStorage.getItem("odyssey." + k); } catch { return null; } },
-    set(k, v) { try { localStorage.setItem("odyssey." + k, v); } catch {} },
+    get(k) { return rawGet(keyFor(k)); },
+    set(k, v) { rawSet(keyFor(k), v); },
   };
+
+  // ---- OdysseyVI 1.1: player profiles (saved on this PC; a name and a picture, no password) ----
+  // Settings that stay with the PC, not the player.
+  const PC_FIELDS = ["victory_exe", "game_exe", "cache_dir", "data_dir", "texture_cache_dir", "dlss_sdk_dir", "use_gdkx", "gdkx_path", "version", "best_seen"];
+  const AVATARS = [
+    ["#ff5d8f", "#ffb45e"], ["#7b5cff", "#ff5d8f"], ["#1fc8db", "#2cb5e8"], ["#ff8a4c", "#ffd36e"],
+    ["#22c55e", "#14b8a6"], ["#f43f5e", "#7c3aed"], ["#0ea5e9", "#a855f7"], ["#facc15", "#fb7185"],
+  ];
+  const players = {
+    list() { try { return JSON.parse(rawGet("players") || "[]"); } catch { return []; } },
+    save(list) { rawSet("players", JSON.stringify(list)); },
+    current() { const id = rawGet("player"); return this.list().find((x) => x.id === id) || null; },
+    snapshot(profile) {
+      const out = {};
+      for (const [k, v] of Object.entries(profile || {})) if (!PC_FIELDS.includes(k)) out[k] = v;
+      return out;
+    },
+    remember(profile) {
+      const id = rawGet("player");
+      if (!id) return;
+      const list = this.list();
+      const me = list.find((x) => x.id === id);
+      if (!me) return;
+      me.settings = this.snapshot(profile);
+      this.save(list);
+    },
+    create(name, avatar) {
+      const list = this.list();
+      const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const first = list.length === 0;
+      list.push({ id, name: name.trim().slice(0, 24), avatar, created: Date.now(), settings: st.profile ? this.snapshot(st.profile) : null });
+      this.save(list);
+      if (first) {
+        // The first player keeps the play history made before profiles existed.
+        for (const k of PER_PLAYER) { const old = rawGet(k); if (old) rawSet(`p.${id}.${k}`, old); }
+      }
+      rawSet("player", id);
+      return id;
+    },
+    async switchTo(id) {
+      if (id === rawGet("player")) return;
+      this.remember(st.profile);
+      rawSet("player", id);
+      const me = this.current();
+      if (me && me.settings) {
+        Object.assign(st.profile, me.settings);
+        await saveNow(false).catch((e) => toast(errText(e), true));
+      }
+      renderPlayerChip();
+      render();
+      toast(fmt(S.player.switched, { name: me ? me.name : "" }));
+    },
+    remove(id) {
+      const list = this.list().filter((x) => x.id !== id);
+      this.save(list);
+      for (const k of PER_PLAYER) { try { localStorage.removeItem(`odyssey.p.${id}.${k}`); } catch {} }
+      if (rawGet("player") === id) rawSet("player", list[0] ? list[0].id : "");
+    },
+  };
+
+  function avatarEl(player, size) {
+    const sz = size || 34;
+    const box = h("span", { class: "avatar" });
+    box.style.width = sz + "px";
+    box.style.height = sz + "px";
+    box.style.fontSize = Math.round(sz * 0.42) + "px";
+    const a = player && player.avatar;
+    if (a && a.startsWith("data:image/")) {
+      box.append(h("img", { src: a, alt: "" }));
+    } else {
+      const [c1, c2] = AVATARS[Number(a) || 0] || AVATARS[0];
+      box.style.background = `linear-gradient(135deg, ${c1}, ${c2})`;
+      const name = (player && player.name) || "?";
+      box.textContent = name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+    }
+    return box;
+  }
+
+  // A picture of the player's own, made small (160 px square) so it keeps well.
+  function pickAvatarFile() {
+    return new Promise((resolve) => {
+      const input = h("input", { type: "file", accept: "image/*" });
+      input.addEventListener("change", () => {
+        const f = input.files && input.files[0];
+        if (!f) return resolve(null);
+        const r = new FileReader();
+        r.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const c = document.createElement("canvas");
+            c.width = c.height = 160;
+            const side = Math.min(img.width, img.height);
+            c.getContext("2d").drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 160, 160);
+            resolve(c.toDataURL("image/jpeg", 0.85));
+          };
+          img.onerror = () => resolve(null);
+          img.src = r.result;
+        };
+        r.readAsDataURL(f);
+      });
+      input.click();
+    });
+  }
+
+  function renderPlayerChip() {
+    const chip = document.getElementById("player-chip");
+    if (!chip) return;
+    const me = players.current();
+    chip.replaceChildren(avatarEl(me, 28), h("span", { class: "player-name" }, me ? me.name : S.player.create));
+    chip.title = me ? fmt(S.player.welcome, { name: me.name }) : S.player.create;
+  }
+
+  // Making a profile: on first run, and from the profile page.
+  function profileDialog(onDone) {
+    const P = S.player;
+    let el = document.getElementById("onboard-player");
+    if (!el) { el = h("div", { class: "onboard", id: "onboard-player", role: "dialog", "aria-modal": "true" }); document.body.append(el); }
+    const d = st.newPlayer || (st.newPlayer = { name: "", avatar: String(Math.floor(Math.random() * AVATARS.length)) });
+    const nameIn = h("input", { class: "mk-input player-input", type: "text", maxlength: "24", placeholder: P.namePh, value: d.name, "aria-label": P.nameLabel });
+    nameIn.addEventListener("input", () => { d.name = nameIn.value; create.disabled = !d.name.trim(); preview.replaceChildren(avatarEl({ name: d.name || "?", avatar: d.avatar }, 88)); });
+    const preview = h("div", { class: "player-preview" }, avatarEl({ name: d.name || "?", avatar: d.avatar }, 88));
+    const pick = (a) => { d.avatar = a; profileDialog(onDone); };
+    const create = h("button", { class: "btn primary", type: "button", disabled: !d.name.trim(), onclick: () => {
+      players.create(d.name, d.avatar);
+      st.newPlayer = null;
+      el.remove();
+      renderPlayerChip();
+      render();
+      toast(fmt(P.welcome, { name: players.current().name }));
+      if (onDone) onDone();
+    } }, P.createBtn);
+    const canClose = players.list().length > 0;
+    el.replaceChildren(h("div", { class: "onb-box" },
+      h("div", { class: "onb-top" }, h("img", { src: "assets/logo-v-256.png", alt: "" }), S.app.name),
+      h("h2", null, P.dialogTitle),
+      h("p", null, P.dialogText),
+      h("div", { class: "player-make" },
+        preview,
+        h("div", { class: "player-fields" },
+          h("label", { class: "setting-label" }, P.nameLabel), nameIn,
+          h("div", { class: "setting-label" }, P.pictureLabel),
+          h("div", { class: "avatar-picks" },
+            AVATARS.map((_, i) => h("button", { class: "avatar-pick" + (d.avatar === String(i) ? " on" : ""), type: "button", "aria-label": fmt(P.colourN, { n: i + 1 }), onclick: () => pick(String(i)) }, avatarEl({ name: d.name || "?", avatar: String(i) }, 34))),
+            h("button", { class: "btn ghost small", type: "button", onclick: async () => { const a = await pickAvatarFile(); if (a) pick(a); } }, icon("folder"), P.ownPicture)))),
+      h("div", { class: "onb-actions" },
+        canClose && h("button", { class: "btn ghost", type: "button", onclick: () => { st.newPlayer = null; el.remove(); } }, S.common.cancel || "Cancel"),
+        create)));
+    setTimeout(() => nameIn.focus(), 30);
+  }
+
+  function pageProfile() {
+    const P = S.player;
+    const me = players.current();
+    if (!me) {
+      return h("div", { class: "page" }, head(P.title, P.lead),
+        card(null, null, h("p", null, P.none), h("div", { class: "row" }, h("button", { class: "btn primary", type: "button", onclick: () => profileDialog() }, P.create))));
+    }
+    const sessions = JSON.parse(store.get("sessions") || "[]");
+    const bench = JSON.parse(store.get("bench") || "[]");
+    const total = sessions.reduce((a, x) => a + (x.seconds || 0), 0);
+    const withFps = sessions.filter((x) => x.avg);
+    const avg = withFps.length ? withFps.reduce((a, x) => a + x.avg, 0) / withFps.length : null;
+    const best = bench.reduce((m, x) => Math.max(m, x.avg || 0), 0);
+    const shots = st.captures ? st.captures.length : null;
+    if (!st.captures && !st.capturesBusy) loadCaptures();
+    const nameIn = h("input", { class: "mk-input player-input", type: "text", maxlength: "24", value: me.name, "aria-label": P.nameLabel });
+    nameIn.addEventListener("change", () => {
+      const v = nameIn.value.trim();
+      if (!v) { nameIn.value = me.name; return; }
+      const list = players.list();
+      const x = list.find((y) => y.id === me.id);
+      x.name = v.slice(0, 24);
+      players.save(list);
+      renderPlayerChip();
+      render();
+    });
+    const setAvatar = (a) => { const list = players.list(); list.find((y) => y.id === me.id).avatar = a; players.save(list); renderPlayerChip(); render(); };
+    const others = players.list().filter((x) => x.id !== me.id);
+    return h("div", { class: "page" },
+      head(P.title, P.lead),
+      h("section", { class: "card player-card" },
+        avatarEl(me, 96),
+        h("div", { class: "player-card-main" },
+          h("div", { class: "player-card-name" }, me.name),
+          h("div", { class: "faint" }, fmt(P.since, { date: new Date(me.created).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) })),
+          h("div", { class: "stat-row" },
+            [[P.statHours, total ? dur(total) : "–"], [P.statSessions, String(sessions.length)], [P.statFps, avg ? avg.toFixed(0) : "–"], [P.statBest, best ? best.toFixed(0) + " fps" : "–"], [P.statShots, shots == null ? "…" : String(shots)], [P.statVersion, S.app.version]]
+              .map(([k, v]) => h("div", { class: "stat" }, h("div", { class: "stat-v" }, v), h("div", { class: "stat-k" }, k)))))),
+      card(P.editTitle, null,
+        settingRow([P.nameLabel, P.nameLine], null, nameIn),
+        settingRow([P.pictureLabel, P.pictureLine], null, h("div", { class: "avatar-picks" },
+          AVATARS.map((_, i) => h("button", { class: "avatar-pick" + (me.avatar === String(i) ? " on" : ""), type: "button", "aria-label": fmt(P.colourN, { n: i + 1 }), onclick: () => setAvatar(String(i)) }, avatarEl({ name: me.name, avatar: String(i) }, 30))),
+          h("button", { class: "btn ghost small", type: "button", onclick: async () => { const a = await pickAvatarFile(); if (a) setAvatar(a); } }, icon("folder"), P.ownPicture)))),
+      card(P.othersTitle, P.othersTip,
+        others.length === 0 && h("p", { class: "faint" }, P.onlyYou),
+        others.map((x) => h("div", { class: "setting" },
+          h("div", { class: "row" }, avatarEl(x, 34), h("div", { class: "setting-label" }, x.name)),
+          h("div", { class: "setting-control row end" },
+            h("button", { class: "btn small", type: "button", disabled: isGameRunning(), onclick: () => players.switchTo(x.id) }, P.switchBtn),
+            h("button", { class: "btn ghost small", type: "button", onclick: () => { if (confirmDelete(x.name)) { players.remove(x.id); render(); } } }, P.deleteBtn)))),
+        h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => profileDialog() }, icon("spark"), P.addBtn))),
+    );
+  }
+  function confirmDelete(name) {
+    // A second press within 4 s confirms (no browser dialogs).
+    const now = Date.now();
+    if (st.delAsk && st.delAsk.name === name && now - st.delAsk.at < 4000) { st.delAsk = null; return true; }
+    st.delAsk = { name, at: now };
+    toast(fmt(S.player.deleteAgain, { name }));
+    return false;
+  }
 
   async function startFlow(fromCommandLine) {
     if (st.run && st.run.running) return;
@@ -2975,7 +3193,7 @@
     const step = st.onbStep || 0;
     const p = st.profile;
     const next = () => { st.onbStep = step + 1; onboarding(); };
-    const done = () => { store.set("onboarded", "1"); el.remove(); render(); };
+    const done = () => { store.set("onboarded", "1"); el.remove(); render(); if (players.list().length === 0) profileDialog(); };
     const dots = h("div", { class: "onb-dots" }, [0, 1, 2].map((i) => h("span", { class: i === step ? "on" : i < step ? "done" : "" })));
     let body;
     if (step === 0) {
@@ -3367,6 +3585,7 @@
     activity: pageActivity,
     portwatch: pagePortwatch,
     captures: pageCaptures,
+    profile: pageProfile,
   };
 
   function render() {
@@ -3418,6 +3637,9 @@
     }).catch(() => {});
     newsTick();
     setInterval(newsTick, 5 * 60 * 1000);
+    const chip = $("#player-chip");
+    if (chip) chip.addEventListener("click", () => (players.current() ? openSettings("profile") : profileDialog()));
+    renderPlayerChip();
     const openBtn = $("#open-settings");
     openBtn.append(icon("gear"), S.home.settings);
     openBtn.addEventListener("click", () => openSettings("graphics"));
@@ -3431,7 +3653,7 @@
     $("#settings-title").textContent = S.settings.title;
 
     const nav = $("#nav");
-    const GROUPS = [["game", ["graphics", "controls", "bench", "help"]], ["library", ["portwatch", "market", "captures", "activity"]], ["advanced", ["engine", "cache", "advanced"]]];
+    const GROUPS = [["game", ["graphics", "controls", "bench", "help"]], ["library", ["profile", "portwatch", "market", "captures", "activity"]], ["advanced", ["engine", "cache", "advanced"]]];
     for (const [group, pages] of GROUPS) {
       nav.append(h("div", { class: "nav-group" }, S.navGroups[group]));
       for (const page of pages) {
@@ -3477,6 +3699,7 @@
     invoke("get_system").then((s) => { st.system = s; render(); }).catch(() => {});
     poll();
     if (store.get("onboarded") !== "1" || !st.profile.game_exe) onboarding();
+    else if (players.list().length === 0) profileDialog();
     autoPrepare();
     checkUpdates(false);
     // For the controller (below): Play and Back.
