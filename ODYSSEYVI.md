@@ -1,3 +1,31 @@
+# OdysseyVI 1.1.0: the low-end PC update
+
+Everything from betas 1.1.0B1 to B10.
+
+**Graphics > Low-end PC**
+- Can my PC run it? A verdict from your graphics card, RAM and processor, and a check of your PC's
+  settings (GPU scheduling, Resizable BAR, RAM speed, page file) with how to fix each.
+- Tune for this PC, Lite mode, the OdysseyVI upscaler (720p without DLSS), sharpening, a frame-rate cap.
+- Frame generation (AMD FSR 3), experimental: a generated picture between every two real frames,
+  with the game's own upscaler kept.
+
+**Benchmark auto-tune**: aim for 30, 40 or 60 fps and it lowers settings step by step.
+
+**Shader packs** (Shaders & Tune): download, add or make packs of prepared shaders.
+
+**Player profiles**: a name and picture, your stats, several players per PC.
+
+**Community fixes** page, each off until switched on: fewer memory hitches, room for memory dips,
+smaller copies when memory is full, texture retry after out-of-memory, render targets kept in
+video memory, texture decoder fixes, black world after loading, washed-out surfaces, smoother
+audio, a stats file and timed screenshots.
+
+**Fixes**: the crash after the loading screen at 720p, the grainy picture, Backspace on the
+autosave screens, the logo and background missing, updates not showing when GitHub's limit was
+used up, a warning before Play when apps that use the graphics card are open.
+
+---
+
 # OdysseyVI 1.1.0B10 (beta)
 
 - **Show a smaller copy when memory is full** (Community fixes > Textures,
