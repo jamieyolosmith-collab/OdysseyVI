@@ -701,6 +701,37 @@ fn dump_input(index: u32, context: Context) {
 
 /// Starts the decoding thread on the first enabled voice, and has it fill
 /// rings now: a voice just enabled or read from.
+/// OdysseyVI 1.1 (from crbns/victory-tapin, GPL-3.0): the decoding thread's host priority, from
+/// `VICTORY_XMA_PRIORITY`: unset or `0` normal (as before), `1` highest, `2` time-critical. The
+/// console decodes in hardware, which nothing else on the CPU can delay; at normal priority the
+/// thread waits behind the GPU helpers, the title's job workers and the driver's compile threads
+/// whenever every processor is busy, and the title's rings run dry (crackles, dropouts). Its work
+/// is bounded (it fills rings only as far as the title has read them, then parks).
+fn decoder_priority(setting: Option<&str>) -> Option<i32> {
+    const HIGHEST: i32 = 2;
+    const TIME_CRITICAL: i32 = 15;
+    match setting.map(str::trim) {
+        Some("1") => Some(HIGHEST),
+        Some("2") => Some(TIME_CRITICAL),
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+fn raise_decoder_thread() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
+    let setting = std::env::var("VICTORY_XMA_PRIORITY").ok();
+    let Some(priority) = decoder_priority(setting.as_deref()) else {
+        return;
+    };
+    // SAFETY: the pseudo handle of the calling thread.
+    let ok = unsafe { SetThreadPriority(GetCurrentThread(), priority) } != 0;
+    tracing::info!(priority, ok, "XMA decoder thread priority raised (VICTORY_XMA_PRIORITY)");
+}
+
+#[cfg(not(windows))]
+fn raise_decoder_thread() {}
+
 fn wake_decoder() {
     static DECODER: OnceLock<std::thread::Thread> = OnceLock::new();
     DECODER
@@ -708,6 +739,7 @@ fn wake_decoder() {
             std::thread::Builder::new()
                 .name("victory XMA decoder".into())
                 .spawn(|| {
+                    raise_decoder_thread();
                     loop {
                         xma().pump();
                         // A 256-byte output block lasts 2.7 ms at 48 kHz mono.

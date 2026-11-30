@@ -4618,7 +4618,14 @@ fn fits(texture: &ID3D12Resource, mut format: Option<&mut DXGI_FORMAT>, unordere
         once!(view, own, "view format of another family");
         return false;
     }
-    let resolved = if typeless && !stand_in { DXGI_FORMAT(view as i32) } else { d.Format };
+    // OdysseyVI 1.1 (fxceless #644, as in crbns/victory-tapin; `VICTORY_SRGB_VIEW_CAST=1`, off by
+    // default): a shader view of a typed texture in the sRGB or linear twin of its format keeps
+    // its own format where the card casts fully typed formats. Given the texture's format
+    // instead, an sRGB view of a UNORM texture read its texels unconverted and a linear view of
+    // an sRGB one converted (0.2159 for 0x80 where the console reads 0.5020): washed-out or too
+    // dark surfaces. Unordered access views have no sRGB on the host and stay as they were.
+    let keep_srgb = !typeless && !unordered && view != 0 && !stand_in && srgb_view_cast() && srgb_twins(own, view);
+    let resolved = if (typeless && !stand_in) || keep_srgb { DXGI_FORMAT(view as i32) } else { d.Format };
     // Ask about the format the native call will actually use, after
     // resolving sRGB, typed resources and target stand-ins.
     if unordered && !typed_uav_store(resolved) {
@@ -4631,6 +4638,36 @@ fn fits(texture: &ID3D12Resource, mut format: Option<&mut DXGI_FORMAT>, unordere
         *format = resolved;
     }
     true
+}
+
+/// Whether formats `own` and `view` are an sRGB format and its linear twin
+/// ([`crate::resource::SRGB`]), either way round.
+fn srgb_twins(own: u32, view: u32) -> bool {
+    crate::resource::SRGB.iter().any(|&(s, l)| (s == view && l == own) || (s == own && l == view))
+}
+
+/// `VICTORY_SRGB_VIEW_CAST=1` and the card views fully typed textures in other formats of their
+/// family (Options3 `CastingFullyTypedFormatSupported`); asked once.
+fn srgb_view_cast() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        if !std::env::var_os("VICTORY_SRGB_VIEW_CAST").is_some_and(|v| v == "1") {
+            return false;
+        }
+        let Some(host) = crate::host::host() else { return false };
+        let mut o3 = D3D12_FEATURE_DATA_D3D12_OPTIONS3::default();
+        // SAFETY: a plain query into a structure of the size given.
+        let asked = unsafe {
+            host.device.CheckFeatureSupport(
+                D3D12_FEATURE_D3D12_OPTIONS3,
+                (&raw mut o3).cast(),
+                size_of_val(&o3) as u32,
+            )
+        };
+        let on = asked.is_ok() && o3.CastingFullyTypedFormatSupported.as_bool();
+        tracing::info!(on, "shader views keep their sRGB or linear twin format (VICTORY_SRGB_VIEW_CAST=1)");
+        on
+    })
 }
 
 /// The title's unordered access view of a depth texture, as a view of the

@@ -1246,6 +1246,11 @@ struct Hosted {
     used: std::sync::atomic::AtomicU64,
     /// The host refused to make it: not tried again.
     refused: std::sync::atomic::AtomicBool,
+    /// OdysseyVI 1.1: the host had no memory for it (`VICTORY_TEXTURE_OOM_RETRY=1`): not asked
+    /// for again before this `crate::host::coarse_ms` (0: never refused so), and the refusals for
+    /// want of memory in a row ([`oom_wait_ms`]).
+    retry_at: std::sync::atomic::AtomicU64,
+    out_of_memory: std::sync::atomic::AtomicU32,
     /// Its host copy was let go as idle once.
     gone: std::sync::atomic::AtomicBool,
     /// A texture of [`PLACED_TEXTURES`].
@@ -1763,6 +1768,40 @@ pub(crate) fn host_waits(this: This) -> bool {
         && r.host.made.lock().unwrap_or_else(|e| e.into_inner()).is_none()
 }
 
+/// OdysseyVI 1.1 (from upstream #3276, as ported by crbns/victory-tapin, GPL-3.0): whether a texture
+/// the host refused for want of memory (`E_OUTOFMEMORY`) is asked for again after a wait
+/// (`VICTORY_TEXTURE_OOM_RETRY=1`; off by default: refused for the rest of the run, as before). One
+/// refusal while the card was full at a world's streaming left the texture without a host copy for
+/// good: a sign or a road blank with room to spare later. Any other refusal stays for the run.
+#[cfg(windows)]
+pub(crate) fn oom_retry() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_OOM_RETRY").is_some_and(|v| v == "1"))
+}
+
+/// The wait in milliseconds after the `n`th refusal for want of memory in a row (`n >= 1`):
+/// 500 ms, doubled each time up to 8 s, so a texture the card keeps refusing is not asked for at
+/// every frame.
+#[cfg(windows)]
+fn oom_wait_ms(n: u32) -> u64 {
+    500 << n.saturating_sub(1).min(4)
+}
+
+#[cfg(windows)]
+thread_local! {
+    /// The last host texture this thread asked the host for was refused for want of memory
+    /// ([`host_texture_as`]).
+    static OUT_OF_MEMORY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `VICTORY_TEXTURE_OOM_RETRY` counters since the start: refusals for want of memory; textures so
+/// refused (the first of a run); asks within the wait; textures made after such a refusal.
+const OOM_REFUSED: usize = 0;
+const OOM_TEXTURES: usize = 1;
+const OOM_WAITED: usize = 2;
+const OOM_MADE: usize = 3;
+static OOM_RETRY: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
 /// The host side of title texture `this`: made now if it is not there and
 /// `make` says so. `None` for buffers and for textures the host refuses.
 #[cfg(windows)]
@@ -1777,6 +1816,13 @@ fn hosted(this: This, make: bool) -> Option<Made> {
     let mut made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
     if made.is_none() {
         if !make || r.host.refused.load(Relaxed) {
+            return None;
+        }
+        // Refused for want of memory (`VICTORY_TEXTURE_OOM_RETRY=1`): not asked for again
+        // until its wait is over.
+        let retry_at = r.host.retry_at.load(Relaxed);
+        if retry_at != 0 && crate::host::coarse_ms() < retry_at {
+            OOM_RETRY[OOM_WAITED].fetch_add(1, Relaxed);
             return None;
         }
         let clear = r
@@ -1857,9 +1903,30 @@ fn hosted(this: This, make: bool) -> Option<Made> {
             None => host_texture(&r.desc.levels_from(base), r.host.state, clear),
         };
         let Some(texture) = texture else {
-            r.host.refused.store(true, Relaxed);
+            if oom_retry() && OUT_OF_MEMORY.take() {
+                // The card was full: asked for again after a wait that doubles each time.
+                let n = r.host.out_of_memory.fetch_add(1, Relaxed) + 1;
+                r.host.retry_at.store(crate::host::coarse_ms() + oom_wait_ms(n), Relaxed);
+                OOM_RETRY[OOM_REFUSED].fetch_add(1, Relaxed);
+                if n == 1 {
+                    let textures = OOM_RETRY[OOM_TEXTURES].fetch_add(1, Relaxed) + 1;
+                    if textures == 1 || textures.is_power_of_two() {
+                        tracing::info!(
+                            textures,
+                            made_later = OOM_RETRY[OOM_MADE].load(Relaxed),
+                            "textures the card had no memory for: asked for again later (VICTORY_TEXTURE_OOM_RETRY=1)"
+                        );
+                    }
+                }
+            } else {
+                r.host.refused.store(true, Relaxed);
+            }
             return None;
         };
+        if r.host.retry_at.swap(0, Relaxed) != 0 {
+            r.host.out_of_memory.store(0, Relaxed);
+            OOM_RETRY[OOM_MADE].fetch_add(1, Relaxed);
+        }
         let twin = twin_texture(&r.desc, &texture);
         // One line per depth texture with unordered access: its address is
         // the one target dumps and the captured frame's list of commands
@@ -1889,6 +1956,10 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         if host.filled {
             KINDS[0].fetch_add(1, Relaxed);
             KINDS[1].fetch_add(host.bytes, Relaxed);
+        } else if let Some(h) = crate::host::host() {
+            // A target, depth or unordered access texture: read and written
+            // every frame (OdysseyVI 1.1, `VICTORY_RESIDENCY_PRIORITY=1`).
+            crate::host::keep_high(&h.device, &host.texture);
         }
         if r.host.gone.load(Relaxed) {
             KINDS[4].fetch_add(1, Relaxed);
@@ -2864,6 +2935,7 @@ fn host_texture_as(
     clear: *const c_void,
     reserved: bool,
 ) -> Option<windows::Win32::Graphics::Direct3D12::ID3D12Resource> {
+    OUT_OF_MEMORY.set(false);
     use windows::Win32::Graphics::Direct3D12::*;
     const PC_FLAGS: u32 = 0xf; // render target, depth, UAV, no shader access
     if desc.dimension == BUFFER {
@@ -2971,8 +3043,12 @@ fn host_texture_as(
             )
         }
     };
+    OUT_OF_MEMORY.set(false);
     if let Err(e) = &made {
         crate::residency::allocation_error(e);
+        if e.code() == windows::Win32::Foundation::E_OUTOFMEMORY {
+            OUT_OF_MEMORY.set(true);
+        }
         tracing::warn!(error = %e, desc = ?d, reserved, "no host texture");
     }
     if !reserved
@@ -3127,6 +3203,8 @@ fn hand_out_resource(
             clear: (!clear.is_null()).then(|| unsafe { clear.cast::<[u32; 5]>().read_unaligned() }),
             used: std::sync::atomic::AtomicU64::new(0),
             refused: std::sync::atomic::AtomicBool::new(false),
+            retry_at: std::sync::atomic::AtomicU64::new(0),
+            out_of_memory: std::sync::atomic::AtomicU32::new(0),
             gone: std::sync::atomic::AtomicBool::new(false),
             placed: std::sync::atomic::AtomicBool::new(false),
             wanted: std::sync::atomic::AtomicU32::new(u32::MAX),

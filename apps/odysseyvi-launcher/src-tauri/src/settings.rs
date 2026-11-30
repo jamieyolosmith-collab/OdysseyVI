@@ -272,6 +272,8 @@ pub struct Profile {
     pub fps_cap: u32,
     /// OdysseyVI 1.1: AMD FidelityFX frame generation (FSR 3), experimental (`VICTORY_FSR_FG`).
     pub frame_gen: bool,
+    /// OdysseyVI 1.1: fixes taken from other projects, each on or off ([`COMMUNITY`]).
+    pub community: BTreeMap<String, bool>,
     /// Report honest title physical memory to `XMemGetWorkingSetStatistics` (`VICTORY_TITLE_USED_MB=title`).
     pub honest_title_memory: bool,
     /// Parallelize large 8+ MiB title copies across worker threads (`VICTORY_WIDE_COPY=1`).
@@ -359,6 +361,7 @@ impl Default for Profile {
             lite_mode: false,
             fps_cap: 0,
             frame_gen: false,
+            community: BTreeMap::new(),
             honest_title_memory: true,
             wide_copy: true,
             port_journal: true,
@@ -1162,6 +1165,17 @@ impl Profile {
                 put("VICTORY_FSR_FG_DIR", &s);
             }
         }
+        // Community fixes: each switch's variable (the stats file goes to the launcher's folder).
+        for (key, var, value) in COMMUNITY {
+            if self.community.get(*key).copied().unwrap_or(false) {
+                if *key == "stats_file" {
+                    let path = launcher_dir().join("stats.csv").display().to_string();
+                    put(*var, &path);
+                } else {
+                    put(*var, *value);
+                }
+            }
+        }
         if self.fps_cap > 0 {
             let s = format!("{:.3}", 1000.0 / f64::from(self.fps_cap.clamp(20, 240)));
             put("VICTORY_FRAME_INTERVAL_MS", &s);
@@ -1813,6 +1827,18 @@ impl Profile {
         }
     }
 }
+
+/// OdysseyVI 1.1: the community fixes the launcher can switch: key, variable, value when on.
+/// (Timed screenshots are the launcher's own and set nothing.)
+pub const COMMUNITY: &[(&str, &str, &str)] = &[
+    ("bcpack_fixes", "VICTORY_BCPACK_FIXES", "1"),
+    ("oom_retry", "VICTORY_TEXTURE_OOM_RETRY", "1"),
+    ("residency_priority", "VICTORY_RESIDENCY_PRIORITY", "1"),
+    ("early_exposure", "VICTORY_EARLY_EXPOSURE", "1"),
+    ("srgb_view_cast", "VICTORY_SRGB_VIEW_CAST", "1"),
+    ("xma_priority", "VICTORY_XMA_PRIORITY", "1"),
+    ("stats_file", "VICTORY_FRAMETIME_DUMP", ""),
+];
 
 pub fn launcher_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")

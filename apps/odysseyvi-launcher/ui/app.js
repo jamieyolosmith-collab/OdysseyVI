@@ -40,6 +40,7 @@
     engine: ["M4 17a8 8 0 1 1 16 0 M12 17l4.5-5.5 M7 17h.01 M17 17h.01"],
     cache: ["M13 2.5L4.5 14H11l-1 7.5L19 10h-6.5z"],
     advanced: ["M12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6 M12 2.5v3 M12 18.5v3 M2.5 12h3 M18.5 12h3"],
+    community: ["M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M16 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M2.5 19.5c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5 M13.5 15.2c.8-.2 1.6-.2 2.5-.2 2.5 0 4.7 1.5 5.5 4.5"],
     check: ["M5 12.5l4.5 4.5L19 7.5"],
     warn: ["M12 3.5l9.5 16.5h-19z M12 10v4.5 M12 17.2h.01"],
     info: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M12 11v5.5 M12 7.7h.01"],
@@ -3190,6 +3191,31 @@
         list.length > 0 && h("div", { class: "row" }, h("button", { class: "btn ghost small", type: "button", onclick: () => { store.set("bench", "[]"); render(); } }, B.clear))));
   }
 
+  // ---- OdysseyVI 1.1: community fixes (from other projects), each with a switch ----
+  const COMMUNITY_KEYS = ["oom_retry", "residency_priority", "bcpack_fixes", "early_exposure", "srgb_view_cast", "xma_priority", "stats_file", "timed_shots"];
+  function pageCommunity() {
+    const C = S.community;
+    const p = st.profile;
+    p.community = p.community || {};
+    const rb = restartBadge();
+    const set = (k, v) => { p.community[k] = v; changed(true, k !== "timed_shots"); };
+    const groups = [["textures", ["oom_retry", "residency_priority", "bcpack_fixes"]], ["picture", ["early_exposure", "srgb_view_cast"]], ["smooth", ["xma_priority"]], ["tools", ["stats_file", "timed_shots"]]];
+    const allOn = COMMUNITY_KEYS.every((k) => p.community[k]);
+    return h("div", { class: "page" },
+      head(S.nav.community, C.lead),
+      h("div", { class: "row" },
+        h("button", { class: "btn", type: "button", onclick: () => { for (const k of COMMUNITY_KEYS) p.community[k] = !allOn; changed(true, true); } }, allOn ? C.allOff : C.allOn)),
+      groups.map(([g, keys]) => card(C.groups[g], null, keys.map((k) => boolSetting(C.items[k], !!p.community[k], (v) => set(k, v), [h("span", { class: "badge" }, C.from[k]), k === "timed_shots" ? null : rb])))),
+      card(C.laterTitle, C.laterTip, h("ul", { class: "later-list" }, C.later.map((x) => h("li", null, x)))),
+    );
+  }
+  // Timed screenshots while the game runs (community: timed_shots), every 30 s.
+  setInterval(() => {
+    const p = st.profile;
+    if (!p || !p.community || !p.community.timed_shots || !isGameRunning()) return;
+    invoke("capture_take").then(() => { st.captures = null; }).catch(() => {});
+  }, 30000);
+
   // ---- OdysseyVI 1.1: benchmark auto-tune ----
   // Each step lowers one thing; the first that already holds is skipped.
   const TUNE_STEPS = [
@@ -3689,6 +3715,7 @@
     engine: pageEngine,
     cache: pageCache,
     advanced: pageAdvanced,
+    community: pageCommunity,
     market: pageMarket,
     help: pageHelp,
     bench: pageBench,
@@ -3763,7 +3790,7 @@
     $("#settings-title").textContent = S.settings.title;
 
     const nav = $("#nav");
-    const GROUPS = [["game", ["graphics", "controls", "bench", "help"]], ["library", ["profile", "portwatch", "market", "captures", "activity"]], ["advanced", ["engine", "cache", "advanced"]]];
+    const GROUPS = [["game", ["graphics", "controls", "bench", "help"]], ["library", ["profile", "portwatch", "market", "captures", "activity"]], ["advanced", ["community", "engine", "cache", "advanced"]]];
     for (const [group, pages] of GROUPS) {
       nav.append(h("div", { class: "nav-group" }, S.navGroups[group]));
       for (const page of pages) {

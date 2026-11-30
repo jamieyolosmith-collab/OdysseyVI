@@ -1204,3 +1204,5 @@ body.has-photo .bg-shade {
 .verdict ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
 .onb-box .verdict { margin-top: 12px; }
 .tune-steps { margin: 10px 0 0; padding-left: 20px; color: var(--muted); }
+
+.later-list { margin: 4px 0 0; padding-left: 18px; color: var(--muted); display: grid; gap: 6px; }

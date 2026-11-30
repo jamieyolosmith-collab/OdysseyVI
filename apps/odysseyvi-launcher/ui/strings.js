@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.0B7",
+    version: "1.1.0B8",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -142,6 +142,7 @@ window.STR = {
     activity: "Activity",
     portwatch: "PortWatch",
     profile: "Profile",
+    community: "Community fixes",
   },
   settings: {
     title: "OdysseyVI Menu",
@@ -590,6 +591,32 @@ window.STR = {
   launch: {
     applied: "From command line: {list}",
     error: "Command line error: {e}",
+  },
+  community: {
+    lead: "Fixes other OdysseyVI-style projects made, brought over. Each one is off until you turn it on, and applies when the game next starts. If something looks wrong after turning one on, turn it off again.",
+    allOn: "Turn them all on",
+    allOff: "Turn them all off",
+    groups: { textures: "Textures", picture: "Picture", smooth: "Smoothness", tools: "Tools" },
+    from: { oom_retry: "upstream #3276", residency_priority: "victory-tapin", bcpack_fixes: "Marvisak", early_exposure: "victory-tapin", srgb_view_cast: "fxceless #644", xma_priority: "victory-tapin", stats_file: "OdysseyVI", timed_shots: "victory-tapin" },
+    items: {
+      oom_retry: ["Retry textures after out-of-memory", "A texture the card had no room for is asked for again a moment later, instead of staying blank all session.", "When video memory is full during streaming, a texture can be refused once and then never loaded: a blank sign or road. This retries it after 0.5 s, doubling up to 8 s."],
+      residency_priority: ["Keep render targets in video memory", "Tells Windows which memory matters most, so textures are moved out of video memory first, not the screen's own buffers.", "When the game goes over the card's memory budget, Windows moves something into slower PC memory. This marks the screen, depth and effect buffers as high priority, which keeps frame times steadier on 8 GB cards."],
+      bcpack_fixes: ["Texture decoder fixes", "Two fixes to how compressed textures are unpacked, for garbled or wrong-coloured textures.", "Marvisak's PR #2648 and #2649 to the BCPack decoder: a finished stream no longer takes its neighbour's bytes, and a refill split across a fragment's end is kept."],
+      early_exposure: ["Fix black world after loading", "Prepares the game's brightness and face shaders first, so the world isn't black for up to two minutes after loading.", "The game's auto-exposure shaders waited behind hundreds of others; until they were ready the world drew black (30–150 s). Also covers the face blend-shape shader, which otherwise can leave floating eyes and teeth."],
+      srgb_view_cast: ["Correct washed-out or dark surfaces", "Some surfaces were read with the wrong brightness curve. This reads them the way the console does.", "fxceless #644: an sRGB view of a non-sRGB texture (or the reverse) was given the texture's own format, so 50% grey came out as 22%. Needs a card that supports format casting (any recent one)."],
+      xma_priority: ["Smoother audio when the CPU is busy", "Runs the game's audio decoding ahead of other work, so sound doesn't crackle or drop out at high CPU use.", "The console decodes audio in hardware. Here it's a thread that waits behind everything else when every core is busy. This raises its priority; its work is small and bounded."],
+      stats_file: ["Write a stats file", "Writes frame times and where they went, once a second, to stats.csv in the launcher's folder.", "Useful for sending to whoever helps you: the worst and average frame each second, and the time spent preparing, copying textures and waiting for the card."],
+      timed_shots: ["Timed screenshots", "Takes a screenshot every 30 seconds while the game runs (into Pictures\\OdysseyVI).", "Handy for showing a problem that comes and goes. Turn it off afterwards: the screenshots add up."],
+    },
+    laterTitle: "Not brought over yet",
+    laterTip: "These need bigger changes to OdysseyVI's engine first, so they're coming in later updates.",
+    later: [
+      "Texture pressure skip, newest textures first, DirectStorage upload hold: they rely on a texture queue OdysseyVI doesn't have yet.",
+      "Shader translator speed-ups (two sets): deep changes to how shaders are translated; risky without testing.",
+      "Processor-cluster thread placement: helps Ryzen chips with two clusters only (not a 7600X).",
+      "Lamp and sky-fill lighting, Resizable BAR without flicker, HDR and 32:9 output: rely on parts of the engine that differ here.",
+      "Crash fix bundles: the start-up crash fix is for a send thread OdysseyVI doesn't use, so that crash can't happen here.",
+    ],
   },
   autotune: {
     title: "Auto-tune to a frame rate",

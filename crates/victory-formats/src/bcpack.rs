@@ -100,6 +100,24 @@ pub struct Tables {
     bc5: Vec<Plain>,
     bc6: Vec<(Bc6Ep, Bc6Ix)>,
     bc7: Vec<(Bc7Ep, Bc7Ix)>,
+    /// OdysseyVI 1.1 (`VICTORY_BCPACK_FIXES=1`, [`Tables::builtin_with`]; off: the decoder as
+    /// before): two decoder fixes of other trees, as ported by Xeltax/VIcky and crbns/victory-tapin
+    /// (GPL-3.0): a lane that has delivered its last symbol and its payload starts no header,
+    /// leaving the bytes after it to its peers (Marvisak PR #2648, fbf875e073); a refill that a
+    /// fragment's last byte leaves below 2^24 is kept across the fragment's end and drained for one
+    /// step (Marvisak PR #2649, 422797364e). (The third, the first BC7 dictionary entry keeping all
+    /// 32 indices, fxceless cd4402f405, is always on in this tree.)
+    fixes: bool,
+}
+
+/// Since the start, with the fixes on: lanes that had delivered their last symbol and would have
+/// taken a byte meant for a peer (PR #2648); refills kept across a fragment's end (PR #2649).
+pub static FIX_COUNTS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+fn fix_count(what: usize, n: u64) {
+    if n != 0 {
+        FIX_COUNTS[what].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -122,6 +140,13 @@ impl Tables {
     /// The tables VIctory ships with.
     pub fn builtin() -> Result<Tables, Error> {
         Tables::parse(include_bytes!("bcpack-tables.bin"))
+    }
+
+    /// [`Tables::builtin`], with the decoder fixes (see [`Tables`]' `fixes`) if `fixes`.
+    pub fn builtin_with(fixes: bool) -> Result<Tables, Error> {
+        let mut t = Tables::builtin()?;
+        t.fixes = fixes;
+        Ok(t)
     }
 
     /// Reads the table file: 128 x 9 u16 model frequencies (per bucket, the
@@ -248,6 +273,7 @@ impl Tables {
             rank4,
             rank5,
             ctrl7,
+            fixes: false,
             bc1,
             bc3,
             bc4,
@@ -350,9 +376,8 @@ impl Lane {
             return Ok(());
         }
         let mut x = self.x;
-        if x < LOW
-            && let Some(b) = self.latch.take()
-        {
+        let refill = if x < LOW { self.latch.take() } else { None };
+        if let Some(b) = refill {
             self.left = self.left.wrapping_sub(1);
             x = x << 8 | u32::from(b);
         }
@@ -380,12 +405,22 @@ impl Lane {
             // At exactly 2^24 the lane neither reads nor decodes again; only a
             // lane that has delivered its symbols may end up there.
             self.x = x;
+        } else if t.fixes && refill.is_some() && x < LOW {
+            // With the fixes (Marvisak PR #2649): a final byte that still
+            // leaves x below 2^24 goes through the drain phase for one step
+            // before this lane asks for a header; the refill is kept.
+            fix_count(1, 1);
+            self.x = x;
         } else {
-            // The fragment ends; a byte read in this step does not reach the carried state.
+            // The fragment ends. Without the fixes a byte read in this step
+            // does not reach the carried state; with them it does (PR #2649).
             self.phase = 0;
             self.need = self.latch.is_none();
             if self.reset {
                 self.x = 0;
+            } else if t.fixes && self.x != x {
+                fix_count(1, 1);
+                self.x = x;
             }
         }
         Ok(())
@@ -431,13 +466,26 @@ fn lanes(
     let (mut pos, mut done, mut idle) = (0, 0u32, 0);
     // Where symbol `pos` of lane 0 goes; lane j's is `per * j` further on.
     let mut at = 0;
-    while pos < blocks * per {
+    let symbols = blocks * per;
+    // With the fixes: the lanes that had finished and would have asked for
+    // a byte meant for a peer (each counted once per decode).
+    let mut kept = 0u32;
+    while pos < symbols {
         let (mut taken, mut moved) = (0, false);
         for (j, lane) in lanes.iter_mut().enumerate() {
             let bit = 1 << j;
             let before = taken;
             if !lane.stalled {
                 lane.step(t)?;
+            }
+            // With the fixes (Marvisak PR #2648): a lane may still need the
+            // tail of its current payload after its last symbol. Once both
+            // are exhausted it cannot start a header.
+            if t.fixes && pos + 1 == symbols && done & bit != 0 && lane.left == 0 {
+                if lane.need && taken < ROUND_BYTES {
+                    kept |= bit;
+                }
+                continue;
             }
             let waiting = lane.out.is_some() && done & bit != 0;
             if lane.need && !waiting && taken < ROUND_BYTES {
@@ -472,6 +520,7 @@ fn lanes(
             return Err(Error("the stream ends early or is corrupt"));
         }
     }
+    fix_count(0, u64::from(kept.count_ones()));
     Ok(())
 }
 

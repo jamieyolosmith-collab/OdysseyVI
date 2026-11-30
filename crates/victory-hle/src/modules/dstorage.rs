@@ -1567,10 +1567,18 @@ fn bcpack_tables() -> Result<&'static Tables, HRESULT> {
     }
 }
 
-/// The tables VIctory ships with.
+/// The tables VIctory ships with; OdysseyVI 1.1: with `VICTORY_BCPACK_FIXES=1` (off by default:
+/// the decoder as before) two decoder fixes of other trees (`victory_formats::bcpack::Tables`).
 #[cfg(not(test))]
 fn load_bcpack_tables() -> Result<Tables, String> {
-    Tables::builtin().map_err(|e| format!("the built-in BCPack tables: {e}"))
+    let fixes = std::env::var_os("VICTORY_BCPACK_FIXES").is_some_and(|v| v == "1");
+    if fixes {
+        tracing::info!(
+            "dstorage: BCPack decodes with the fixes: finished lanes leave their peers' bytes (Marvisak PR #2648), \
+             a split refill is kept (PR #2649) (VICTORY_BCPACK_FIXES=1)"
+        );
+    }
+    Tables::builtin_with(fixes).map_err(|e| format!("the built-in BCPack tables: {e}"))
 }
 
 /// Tests decode streams made against tables of their own, from this folder.

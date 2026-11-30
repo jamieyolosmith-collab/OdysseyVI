@@ -1,3 +1,17 @@
+# OdysseyVI 1.1.0B8 (beta)
+
+New **Community fixes** page (menu > Advanced): fixes from other projects, each off until switched on.
+
+- Retry textures after out-of-memory (`VICTORY_TEXTURE_OOM_RETRY`, upstream #3276 via victory-tapin).
+- Keep render targets in video memory (`VICTORY_RESIDENCY_PRIORITY`, victory-tapin).
+- Texture decoder fixes (`VICTORY_BCPACK_FIXES`, Marvisak PR #2648 and #2649 via VIcky/victory-tapin).
+- Fix black world after loading (`VICTORY_EARLY_EXPOSURE`, victory-tapin r16).
+- Correct washed-out or dark surfaces (`VICTORY_SRGB_VIEW_CAST`, fxceless #644).
+- Smoother audio when the CPU is busy (`VICTORY_XMA_PRIORITY`, victory-tapin).
+- Write a stats file (stats.csv in the launcher's folder) and timed screenshots (every 30 s).
+
+Ported code is credited in place; victory-tapin and its sources are GPL-3.0, as OdysseyVI.
+
 # OdysseyVI 1.1.0B7 (beta)
 
 - **Backspace closes the "autosave is on again" screen** (and Enter accepts it), as it already did

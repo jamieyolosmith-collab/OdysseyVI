@@ -145,6 +145,35 @@ fn scene_input(shaders: &[Arc<Shader>]) -> bool {
                 | "2cc4c197ee29e291"
                 | "369cbe906ea72764"
         ) || crate::draw::BAKE_PIXEL_SHADERS.contains(&s.hash.as_str())
+            || early_exposure() && EARLY_COMPUTES.contains(&s.hash.as_str())
+    })
+}
+
+/// OdysseyVI 1.1 (from crbns/victory-tapin r16, GPL-3.0; `VICTORY_EARLY_EXPOSURE=1`, off by
+/// default): more first-scene producers made at creation. The title's auto-exposure computes
+/// (luminance downsample, then the exposure value) queued in the slow lane went behind hundreds
+/// of others at the world's first frame, and their dropped dispatches left the world black for
+/// 30 to 150 s; four other computes the same notes found late in every run; and the compute that
+/// builds the heads' blend-shape map, dispatched once: missed, the faces lose skin, eyes and
+/// teeth for the session (tn1 #586 on an RTX 3070, VIctory-NVIDIA pull request #703).
+const EARLY_COMPUTES: [&str; 7] = [
+    "47d8c225abfcb246",
+    "fdce2a0a9fb1521a",
+    "528278df1274cb33",
+    "477b52e73ddeb6f2",
+    "8b437ab61d8008fe",
+    "17af85f170e66f30",
+    "61e54e90adccaf6a",
+];
+
+fn early_exposure() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("VICTORY_EARLY_EXPOSURE").is_some_and(|v| v == "1");
+        if on {
+            tracing::info!("the auto-exposure and blend-shape computes are made at creation (VICTORY_EARLY_EXPOSURE=1)");
+        }
+        on
     })
 }
 
