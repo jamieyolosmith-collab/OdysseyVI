@@ -1,3 +1,12 @@
+# OdysseyVI 1.1.1B15 (beta)
+
+- **The freezes when moving, the real cause.** The B14 log named it: each command list the engine
+  makes gets three small buffers of its own on the graphics card, and it makes tens of thousands of
+  lists. 118,000 of those buffers were each made resident one at a time: 425 seconds of waiting in
+  one session, 3.5 ms each with the PC's memory full. With "Fix freezes when driving" on, they now
+  come out of blocks made once.
+- Buffer blocks keep at most 2 empty blocks spare, so the pool can't hold on to RAM.
+
 # OdysseyVI 1.1.1B14 (beta)
 
 - **PortWatch page follows PortWatch's new site.** Since 30 November PortWatch ranks builds by

@@ -268,6 +268,9 @@ struct Pool<B> {
     /// Milliseconds a returned piece rests before reuse (`REST`, or
     /// `VICTORY_STAGING_REST_MS` for the staging pool).
     rest: u64,
+    /// The most empty blocks this pool keeps, whatever [`SPARES`] says (the
+    /// buffer pools: their blocks are mostly the PC's memory, which is short).
+    spare_most: usize,
 }
 
 impl<B: Clone> Pool<B> {
@@ -281,6 +284,7 @@ impl<B: Clone> Pool<B> {
             pack: false,
             best_fit: false,
             rest: REST,
+            spare_most: usize::MAX,
         }
     }
 
@@ -432,7 +436,7 @@ impl<B: Clone> Pool<B> {
             }
         }
         // (Without a piece given back too, once there is less room.)
-        let most = limit.min(self.most);
+        let most = limit.min(self.most).min(self.spare_most);
         let previous = std::mem::replace(&mut self.spare, most);
         if sweep || any || most < previous {
             let mut spare = 0;
@@ -1209,7 +1213,9 @@ fn placed_buffer(
     } else {
         (D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON)
     };
-    let taken = lock(pool).take(size, 1 << 16, now(), || {
+    let mut blocks = lock(pool);
+    blocks.spare_most = 2;
+    let taken = blocks.take(size, 1 << 16, now(), || {
         let desc = D3D12_HEAP_DESC {
             SizeInBytes: BLOCK,
             Properties: properties,
@@ -1233,6 +1239,7 @@ fn placed_buffer(
         }
         heap
     });
+    drop(blocks);
     let (piece, heap, again) = taken?;
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,

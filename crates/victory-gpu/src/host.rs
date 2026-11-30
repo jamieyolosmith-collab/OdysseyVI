@@ -530,6 +530,20 @@ fn made_at(kind: u8, size: u64) {
     e.1 += size;
 }
 
+/// OdysseyVI 1.1.1B15: a list's own card buffers (its indirect budget, clamped indirect arguments
+/// and batches), which it writes before the card reads them: cut from blocks made once
+/// (`VICTORY_BUFFER_POOL=1`), else one of their own. Lists are made tens of thousands of times a
+/// session, each with these three: the B14 log had 118,000 of them made resident one by one, 425 s
+/// of waiting (3.5 ms each with the PC's memory full), the freezes when moving.
+#[track_caller]
+fn card_scratch(host: &Host, size: u64) -> Option<ID3D12Resource> {
+    if let Some(buffer) = crate::pool::card_buffer(host, size) {
+        made_at(3, size);
+        return Some(buffer);
+    }
+    host.uav_buffer(size)
+}
+
 /// The six lines of ours that made the most buffers, for the log.
 fn made_at_top() -> String {
     let map = MADE_AT.lock().unwrap_or_else(|e| e.into_inner());
@@ -7895,7 +7909,7 @@ impl HostList {
             return None;
         }
         self.list.cast::<ID3D12GraphicsCommandList2>().ok()?;
-        let buffer = host()?.uav_buffer(256)?;
+        let buffer = card_scratch(host()?, 256)?;
         name(&buffer, || "indirect budget".to_owned());
         Some(buffer)
     }
@@ -7976,7 +7990,7 @@ impl HostList {
             .saturating_mul(2)
             .max(needed)
             .next_multiple_of(64 << 10);
-        let buffer = host()?.uav_buffer(alloc)?;
+        let buffer = card_scratch(host()?, alloc)?;
         name(&buffer, || format!("indirect arguments {alloc:#x}"));
         let old = slot.replace((buffer.clone(), alloc));
         drop(slot);
@@ -7998,7 +8012,7 @@ impl HostList {
         let (buffer, i) = ((args.1 / BATCHES) as usize, args.1 % BATCHES);
         if buffer == args.0.len() {
             let size = u64::from(BATCHES * JOBS * SLOT);
-            let made = host()?.uav_buffer(size)?;
+            let made = card_scratch(host()?, size)?;
             name(&made, || format!("indirect batches {size:#x}"));
             args.0.push(made);
         }
