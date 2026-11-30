@@ -149,9 +149,6 @@
     tune: null,
     doctor: null,
     doctorBusy: false,
-    diagnostics: null,
-    diagPreview: null,
-    diagBusy: false,
     logSize: -1,
     run: null,
     capture: null,
@@ -175,7 +172,6 @@
     if (!st.gdkx.installed) st.profile.use_gdkx = false;
     st.paths = r.paths;
     st.restartNeeded = r.restart_needed;
-    if (r.diagnostics) st.diagnostics = r.diagnostics;
     updateIngameBar();
     if (isRestartSetting && isGameRunning() && r.restart_needed) {
       promptRestartIfRunning();
@@ -936,7 +932,7 @@
     if (st.page === "graphics") refreshLossless();
     if (st.page === "controls") loadNativeControls();
     if (st.page === "cache") refreshCache();
-    if (st.page === "advanced") { refreshLossless(); refreshDiagnostics(); }
+    if (st.page === "advanced") refreshLossless();
     if (st.page === "market") loadMarket(false);
     if (st.page === "graphics" && !st.lossless) refreshLossless().then(render);
     if (st.page === "captures") loadCaptures();
@@ -1002,7 +998,7 @@
       if (page === "graphics") refreshLossless();
       if (page === "controls") loadNativeControls();
       if (page === "cache") refreshCache();
-      if (page === "advanced") { refreshLossless(); refreshDiagnostics(); }
+      if (page === "advanced") refreshLossless();
       if (page === "market") loadMarket(false);
       render();
     });
@@ -2211,10 +2207,6 @@
     if (st.settingsOpen && (st.page === "advanced" || st.page === "graphics")) render();
   }
 
-  async function refreshDiagnostics() {
-    try { st.diagnostics = await invoke("diagnostics_status"); } catch {}
-    if (st.settingsOpen && st.page === "advanced") render();
-  }
 
   function pageAdvanced() {
     const A = S.advanced;
@@ -2306,94 +2298,6 @@
           }, A.losslessWrite),
         ),
       ),
-      (() => {
-        const diag = st.diagnostics || { enabled: p.diagnostics_enabled !== false, endpoint: p.diagnostics_url || "", endpoint_configured: false, last: null };
-        const urlInput = h("input", {
-          type: "url",
-          class: "search-input",
-          placeholder: A.diagUrlPlaceholder,
-          value: p.diagnostics_url || "",
-          onchange: (e) => {
-            p.diagnostics_url = e.target.value.trim();
-            changed(true, false);
-          },
-        });
-        const statusBadge = !p.diagnostics_enabled
-          ? h("span", { class: "badge later" }, "Off")
-          : diag.endpoint_configured
-            ? h("span", { class: "badge ok" }, "Active · HTTPS")
-            : h("span", { class: "badge warn" }, "Endpoint Needed");
-        const lastLine = diag.last
-          ? notice(
-              diag.last.ok ? "ok" : "bad",
-              diag.last.ok
-                ? `Last report ${diag.last.deduplicated ? "deduplicated" : "sent"} (${diag.last.report_id}, HTTP ${diag.last.status_code || 200}) at ${diag.last.sent_at_utc}`
-                : `Last send failed (${diag.last.report_id}): ${diag.last.error || "unknown error"}`,
-            )
-          : (!diag.endpoint_configured && p.diagnostics_enabled ? notice("warn", A.diagUnconfigured) : null);
-
-        return card(
-          A.diagTitle,
-          A.diagTip,
-          h("div", { class: "row" },
-            statusBadge,
-            diag.build_id && h("span", { class: "badge later" }, diag.build_id.replace(/^vertex-/, "v")),
-            h("span", { class: "badge ok" }, "Anonymous · No IP or Personal Data"),
-          ),
-          boolSetting(
-            A.diagToggle,
-            p.diagnostics_enabled !== false,
-            (v) => { p.diagnostics_enabled = v; changed(true, false); },
-            liveBadge(),
-          ),
-          settingRow(
-            A.diagUrl,
-            null,
-            h("div", { class: "row" },
-              urlInput,
-              p.diagnostics_url && h("button", {
-                class: "btn ghost small",
-                onclick: () => { p.diagnostics_url = ""; changed(true, false); },
-              }, S.common.useDefault),
-            ),
-          ),
-          diag.build_logs_dir && h("p", { class: "muted small selectable" }, `Local build logs: ${diag.build_logs_dir}`),
-          h("p", { class: "muted small" }, A.diagPrivacy),
-          lastLine,
-          h("div", { class: "row spacer-top" },
-            h("button", {
-              class: "btn small",
-              disabled: st.diagBusy,
-              onclick: async () => {
-                if (st.diagPreview) { st.diagPreview = null; render(); return; }
-                try {
-                  st.diagPreview = await invoke("preview_diagnostics");
-                  render();
-                } catch (e) { toast(errText(e), true); }
-              },
-            }, st.diagPreview ? A.diagHidePreviewBtn : A.diagPreviewBtn),
-            h("button", {
-              class: "btn primary small",
-              disabled: st.diagBusy || !diag.endpoint_configured,
-              onclick: async () => {
-                st.diagBusy = true; render();
-                try {
-                  await saveNow(false);
-                  const res = await invoke("send_diagnostics_now");
-                  await refreshDiagnostics();
-                  if (res.ok) toast(`Diagnostics report ${res.deduplicated ? "deduplicated" : "sent"} (${res.report_id}).`);
-                  else toast(`Diagnostics send failed: ${res.error || "HTTP " + res.status_code}`, true);
-                } catch (e) {
-                  toast(errText(e), true);
-                }
-                st.diagBusy = false; render();
-              },
-            }, st.diagBusy ? "Sending…" : A.diagSendBtn),
-            h("button", { class: "btn ghost small", onclick: () => openPlace("build-logs") }, icon("folder"), A.diagOpenBuildLogs),
-          ),
-          st.diagPreview && h("pre", { class: "box selectable spacer-top" }, st.diagPreview),
-        );
-      })(),
       card(
         A.doctorTitle,
         null,
@@ -2408,7 +2312,6 @@
             },
           }, st.doctorBusy ? "Checking…" : A.doctorBtn),
           h("button", { class: "btn ghost small", onclick: () => openPlace("log") }, A.openLog),
-          h("button", { class: "btn ghost small", onclick: () => openPlace("build-logs") }, A.openBuildLogs),
           h("button", { class: "btn ghost small", onclick: () => openPlace("keys-folder") }, A.openData),
           h("button", { class: "btn ghost small", onclick: () => openPlace("launcher-folder") }, A.openLauncher),
         ),
@@ -3153,7 +3056,7 @@
   }
 
   // ---- OdysseyVI 1.0.1: settings per port ----
-  const SHARED = ["game_exe", "victory_exe", "gdkx_path", "use_gdkx", "native_keys", "cache_dir", "data_dir", "texture_cache_dir", "texture_cache", "texture_cache_limit_gb", "show_log", "volume", "muted", "diagnostics_enabled", "diagnostics_endpoint", "extra_env", "perf_panel", "lossless", "hotkey"];
+  const SHARED = ["game_exe", "victory_exe", "gdkx_path", "use_gdkx", "native_keys", "cache_dir", "data_dir", "texture_cache_dir", "texture_cache", "texture_cache_limit_gb", "show_log", "volume", "muted", "extra_env", "perf_panel", "lossless", "hotkey"];
   function portSettings(p) {
     const out = {};
     for (const [k, v] of Object.entries(p)) if (!SHARED.includes(k)) out[k] = JSON.parse(JSON.stringify(v));
@@ -3565,7 +3468,7 @@
     if (l.error) { toast(fmt(S.launch.error, { e: l.error }), true); return true; }
     if (l.applied) {
       const s = await invoke("get_start");
-      st.start = s; st.profile = s.profile; st.victory = s.victory; st.paths = s.paths; st.dlssAvailable = s.dlss_available; st.gdkx = s.gdkx || st.gdkx; st.diagnostics = s.diagnostics || st.diagnostics;
+      st.start = s; st.profile = s.profile; st.victory = s.victory; st.paths = s.paths; st.dlssAvailable = s.dlss_available; st.gdkx = s.gdkx || st.gdkx;
       toast(fmt(S.launch.applied, { list: l.notes.join(", ") }));
     }
     if (l.no_music) { st.sessionMute = true; sound.setLevel(); renderAudio(); }
@@ -3897,7 +3800,6 @@
       st.gdkx = st.start.gdkx || st.gdkx;
       st.paths = st.start.paths;
       st.hotkey = st.start.hotkey || st.hotkey;
-      st.diagnostics = st.start.diagnostics || null;
     } catch (e) {
       $("#home").replaceChildren(notice("bad", errText(e)));
       return;

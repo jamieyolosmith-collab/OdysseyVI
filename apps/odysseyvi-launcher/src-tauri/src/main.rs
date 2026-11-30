@@ -8,7 +8,6 @@
 mod best;
 mod captures;
 mod cli;
-mod diagnostics;
 mod discord;
 mod health;
 mod hotkey;
@@ -41,7 +40,6 @@ struct App {
     cli_applied: AtomicBool,
     hotkey: Mutex<Option<hotkey::HotkeyManager>>,
     overlay_open: AtomicBool,
-    last_diag: Arc<Mutex<Option<diagnostics::SendOutcome>>>,
 }
 
 impl App {
@@ -74,7 +72,6 @@ struct Paths {
     keys: String,
     native_keys: String,
     log: String,
-    build_logs: String,
     lossless_settings: String,
     cache: settings::Folder,
     data: settings::Folder,
@@ -104,7 +101,6 @@ struct Start {
     key_names: Vec<String>,
     native_key_names: Vec<String>,
     hotkey: HotkeyStatus,
-    diagnostics: diagnostics::DiagnosticsStatus,
 }
 
 fn workdir(app: &App) -> Option<PathBuf> {
@@ -133,9 +129,6 @@ fn paths(app: &App) -> Paths {
         keys: keys_path(app).display().to_string(),
         native_keys: native.display().to_string(),
         log: runner::log_path().display().to_string(),
-        build_logs: diagnostics::build_logs_dir(vpath.as_deref())
-            .display()
-            .to_string(),
         lossless_settings: lossless::settings_path().display().to_string(),
         cache: profile.cache_folder(wd.as_deref()),
         data,
@@ -219,7 +212,6 @@ fn get_start(app: State<App>) -> Start {
             .iter()
             .map(|s| (*s).to_string()),
     );
-    let diag = diagnostics::status_for(&profile, vpath, app.last_diag.lock().unwrap().clone());
     Start {
         profile,
         victory,
@@ -234,7 +226,6 @@ fn get_start(app: State<App>) -> Start {
         key_names: keys::all_key_names(),
         native_key_names,
         hotkey: hotkey_status(&app),
-        diagnostics: diag,
     }
 }
 
@@ -334,7 +325,6 @@ struct Saved {
     gdkx: settings::GdkxStatus,
     paths: Paths,
     restart_needed: bool,
-    diagnostics: diagnostics::DiagnosticsStatus,
 }
 
 #[tauri::command]
@@ -363,7 +353,6 @@ fn save_profile(app: State<App>, mut profile: Profile) -> R<Saved> {
                 .as_deref()
                 .is_some_and(|sig| sig != profile.restart_signature())
     };
-    let diag = diagnostics::status_for(&profile, vpath, app.last_diag.lock().unwrap().clone());
     *app.profile.lock().unwrap() = profile;
     Ok(Saved {
         victory,
@@ -371,7 +360,6 @@ fn save_profile(app: State<App>, mut profile: Profile) -> R<Saved> {
         gdkx,
         paths: paths(&app),
         restart_needed,
-        diagnostics: diag,
     })
 }
 
@@ -690,48 +678,6 @@ struct Started {
     lossless_error: Option<String>,
 }
 
-/// Builds a callback that always saves a local scrubbed copy into `build-logs`
-/// and asynchronously uploads over HTTPS (Challenge + PoW) when enabled.
-fn make_session_reporter(
-    app: &App,
-    profile: Profile,
-    victory: PathBuf,
-) -> impl FnOnce(runner::RunFinish) + Send + 'static {
-    let sys = app.system();
-    let dlss_available = settings::find_dlss_plugin(Some(&victory)).is_some();
-    let gdkx = settings::detect_gdkx(&profile.gdkx_path, Some(&victory));
-    let last_diag = app.last_diag.clone();
-    let log_file = runner::log_path();
-    let reports_dir = diagnostics::build_logs_dir(Some(&victory));
-    move |finish: runner::RunFinish| {
-        let session = diagnostics::SessionInput::from(&finish);
-        std::thread::spawn(move || {
-            let report = diagnostics::build_report(
-                "session_end",
-                &profile,
-                &sys,
-                Some(&victory),
-                &gdkx,
-                dlss_available,
-                &session,
-                &log_file,
-            );
-            let local_path = diagnostics::save_local_report(&reports_dir, &report)
-                .ok()
-                .map(|p| p.display().to_string());
-            if !profile.diagnostics_enabled {
-                return;
-            }
-            let endpoint = diagnostics::resolve_endpoint(&profile);
-            if diagnostics::parse_collector_url(&endpoint).is_err() {
-                return;
-            }
-            let outcome = diagnostics::send_report(&endpoint, &report, local_path);
-            *last_diag.lock().unwrap() = Some(outcome);
-        });
-    }
-}
-
 fn launch_play_now(app: &App) -> R<Started> {
     let profile = app.profile();
     let game = game_of(&profile)?;
@@ -753,7 +699,6 @@ fn launch_play_now(app: &App) -> R<Started> {
     }
     let args = profile.run_args(&game);
     let threads = app.cpu_threads();
-    let on_done = make_session_reporter(app, profile.clone(), victory.clone());
     runner::start_then(
         &app.run,
         runner::Kind::Play,
@@ -763,7 +708,7 @@ fn launch_play_now(app: &App) -> R<Started> {
         &game,
         &data_dir,
         threads,
-        on_done,
+        |_| {},
     )?;
     Ok(Started {
         command: runner::describe(&victory, &args, &profile, Some(&game), &data_dir, threads),
@@ -846,7 +791,6 @@ async fn start_prebuild(app: State<'_, App>) -> R<Started> {
         warm_mark(&profile, &victory),
         warm_signature(&profile, &victory),
     );
-    let on_diag = make_session_reporter(&app, profile.clone(), victory.clone());
     runner::start_then(
         &app.run,
         runner::Kind::Prebuild,
@@ -860,7 +804,6 @@ async fn start_prebuild(app: State<'_, App>) -> R<Started> {
             if finish.exit_code == Some(0) {
                 let _ = std::fs::write(&mark, &signature);
             }
-            on_diag(finish);
         },
     )?;
     Ok(Started {
@@ -877,7 +820,6 @@ async fn start_translate_shaders(app: State<'_, App>) -> R<Started> {
     let data_dir = resolved_data_dir(&app);
     let args = profile.shader_prebuild_args(&game);
     let threads = app.cpu_threads();
-    let on_diag = make_session_reporter(&app, profile.clone(), victory.clone());
     runner::start_then(
         &app.run,
         runner::Kind::TranslateShaders,
@@ -887,7 +829,7 @@ async fn start_translate_shaders(app: State<'_, App>) -> R<Started> {
         &game,
         &data_dir,
         threads,
-        on_diag,
+        |_| {},
     )?;
     Ok(Started {
         command: runner::describe(&victory, &args, &profile, Some(&game), &data_dir, threads),
@@ -1047,80 +989,9 @@ fn lossless_start() -> R<()> {
     lossless::start()
 }
 
-#[tauri::command]
-fn diagnostics_status(app: State<App>) -> diagnostics::DiagnosticsStatus {
-    let profile = app.profile();
-    let victory = runner::find_victory(&profile.victory_exe)
-        .path
-        .map(PathBuf::from);
-    diagnostics::status_for(
-        &profile,
-        victory.as_deref(),
-        app.last_diag.lock().unwrap().clone(),
-    )
-}
-
-#[tauri::command]
-async fn preview_diagnostics(app: State<'_, App>) -> R<String> {
-    let profile = app.profile();
-    let victory = runner::find_victory(&profile.victory_exe)
-        .path
-        .map(PathBuf::from);
-    let dlss_available = settings::find_dlss_plugin(victory.as_deref()).is_some();
-    let gdkx = settings::detect_gdkx(&profile.gdkx_path, victory.as_deref());
-    let sys = app.system();
-    let session = runner::session_snapshot(&app.run);
-    let report = diagnostics::build_report(
-        "manual_preview",
-        &profile,
-        &sys,
-        victory.as_deref(),
-        &gdkx,
-        dlss_available,
-        &session,
-        &runner::log_path(),
-    );
-    serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn send_diagnostics_now(app: State<'_, App>) -> R<diagnostics::SendOutcome> {
-    let profile = app.profile();
-    let endpoint = diagnostics::resolve_endpoint(&profile);
-    diagnostics::parse_collector_url(&endpoint)?;
-    let victory = runner::find_victory(&profile.victory_exe)
-        .path
-        .map(PathBuf::from);
-    let dlss_available = settings::find_dlss_plugin(victory.as_deref()).is_some();
-    let gdkx = settings::detect_gdkx(&profile.gdkx_path, victory.as_deref());
-    let sys = app.system();
-    let session = runner::session_snapshot(&app.run);
-    let report = diagnostics::build_report(
-        "manual_send",
-        &profile,
-        &sys,
-        victory.as_deref(),
-        &gdkx,
-        dlss_available,
-        &session,
-        &runner::log_path(),
-    );
-    let reports_dir = diagnostics::build_logs_dir(victory.as_deref());
-    let local_path = diagnostics::save_local_report(&reports_dir, &report)
-        .ok()
-        .map(|p| p.display().to_string());
-    let outcome = tauri::async_runtime::spawn_blocking(move || {
-        diagnostics::send_report(&endpoint, &report, local_path)
-    })
-    .await
-    .map_err(|e| format!("diagnostics worker failed: {e}"))?;
-    *app.last_diag.lock().unwrap() = Some(outcome.clone());
-    Ok(outcome)
-}
-
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.1.1B7";
+const BUILD_NAME: &str = "OdysseyVI 1.1.1B8";
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -1410,11 +1281,6 @@ fn open_place(app: State<App>, what: String) -> R<()> {
     let target = match what.as_str() {
         "keys-folder" => Path::new(&p.native_keys).parent().map(Path::to_path_buf),
         "log" => Some(PathBuf::from(&p.log)),
-        "build-logs" => {
-            let dir = PathBuf::from(&p.build_logs);
-            let _ = std::fs::create_dir_all(&dir);
-            Some(dir)
-        }
         "launcher-folder" => Some(settings::launcher_dir()),
         "game-folder" => Path::new(app.profile().game_exe.trim())
             .parent()
@@ -1432,7 +1298,27 @@ fn open_place(app: State<App>, what: String) -> R<()> {
     system::open(&target.display().to_string())
 }
 
+/// OdysseyVI 1.1.1B8: the diagnostics reporter is gone; the copies of its reports it kept in
+/// the launcher's `build-logs` folder go too (only its own files; the folder if then empty).
+fn remove_old_reports() {
+    let dir = settings::launcher_dir().join("build-logs");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if (name.starts_with("vertex-report-") && name.ends_with(".json"))
+            || (name.starts_with("vertex-log-") && name.ends_with(".txt"))
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let _ = std::fs::remove_dir(&dir);
+}
+
 fn main() {
+    remove_old_reports();
     let profile = settings::load();
     let initial_hotkey = profile.ingame_hotkey.clone();
     let app = App {
@@ -1443,7 +1329,6 @@ fn main() {
         cli_applied: AtomicBool::new(false),
         hotkey: Mutex::new(None),
         overlay_open: AtomicBool::new(false),
-        last_diag: Arc::new(Mutex::new(None)),
     };
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !args.is_empty() {
@@ -1584,9 +1469,6 @@ fn main() {
             lossless_write,
             lossless_start,
             open_place,
-            diagnostics_status,
-            preview_diagnostics,
-            send_diagnostics_now,
             take_launch,
             best_offer,
             best_apply,

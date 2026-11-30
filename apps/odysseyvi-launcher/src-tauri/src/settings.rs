@@ -183,10 +183,6 @@ fn old_version() -> u32 {
     1
 }
 
-fn default_true() -> bool {
-    true
-}
-
 /// Valid output resolutions supported by the title's resolution patch (`VICTORY_OUTPUT`).
 pub const OUTPUT_RESOLUTIONS: &[&str] = &[
     "1280x720",
@@ -314,12 +310,6 @@ pub struct Profile {
     pub use_gdkx: bool,
     /// Optional user-specified GDKX install directory or direct `xg_xs.dll` path.
     pub gdkx_path: String,
-    /// Privacy-safe HTTPS diagnostics report sent on completed runs (Build Specs +
-    /// error codes, no IP/username/paths). Toggled ON by default; user can disable anytime.
-    #[serde(default = "default_true")]
-    pub diagnostics_enabled: bool,
-    /// Optional custom HTTPS collector endpoint (overrides compile-time default).
-    pub diagnostics_url: String,
     pub extra_env: BTreeMap<String, String>,
     pub best_seen: String,
     pub lossless: Lossless,
@@ -383,8 +373,6 @@ impl Default for Profile {
             dlss_sdk_dir: String::new(),
             use_gdkx: false,
             gdkx_path: String::new(),
-            diagnostics_enabled: true,
-            diagnostics_url: String::new(),
             extra_env: BTreeMap::new(),
             best_seen: String::new(),
             lossless: Lossless::default(),
@@ -1730,8 +1718,6 @@ impl Profile {
             muted: keep.muted,
             show_log: keep.show_log,
             best_seen: keep.best_seen,
-            diagnostics_enabled: keep.diagnostics_enabled,
-            diagnostics_url: keep.diagnostics_url,
             ..Profile::default()
         };
     }
@@ -2716,16 +2702,5 @@ mod tests {
         }
         .clamped();
         assert_eq!(ls.multiplier, 8);
-    }
-
-    #[test]
-    fn diagnostics_defaults_on_for_new_and_migrated_profiles() {
-        let p = Profile::default();
-        assert!(p.diagnostics_enabled);
-        let parsed: Profile = serde_json::from_str(r#"{"version":3}"#).unwrap();
-        assert!(parsed.diagnostics_enabled);
-        let disabled: Profile =
-            serde_json::from_str(r#"{"version":3,"diagnostics_enabled":false}"#).unwrap();
-        assert!(!disabled.diagnostics_enabled);
     }
 }

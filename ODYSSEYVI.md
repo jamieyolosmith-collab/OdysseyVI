@@ -1,3 +1,10 @@
+# OdysseyVI 1.1.1B8 (beta)
+
+- **Automatic diagnostics reports removed.** The launcher no longer builds or sends session reports
+  anywhere: the reporter, its setting, its collector address and its Advanced card are gone, not just
+  switched off. The local copies it kept (`%LOCALAPPDATA%\OdysseyVI\build-logs`) are deleted on the
+  next start. Your game log (`last-run.log`) stays on your PC as before.
+
 # OdysseyVI 1.1.1B7 (beta)
 
 - **PortWatch: where you stand.** The PortWatch page shows an estimate of OdysseyVI on your PC, scored

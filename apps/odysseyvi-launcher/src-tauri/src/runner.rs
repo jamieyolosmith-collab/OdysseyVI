@@ -342,34 +342,6 @@ pub fn start_then(
     Ok(())
 }
 
-/// Snapshot of the current or most recent session for manual diagnostics preview/send.
-pub fn session_snapshot(shared: &Shared) -> crate::diagnostics::SessionInput {
-    let run = shared.lock().unwrap();
-    let kind = match run.kind {
-        Some(Kind::Play) => "play",
-        Some(Kind::Prebuild) => "prebuild",
-        Some(Kind::TranslateShaders) => "translate-shaders",
-        None => "manual",
-    }
-    .to_string();
-    let duration_secs = if run.running {
-        run.started.map_or(0, |s| s.elapsed().as_secs())
-    } else {
-        run.duration_secs
-    };
-    let fps_avg = (run.fps_samples > 0).then(|| (run.fps_sum / run.fps_samples as f64) as f32);
-    crate::diagnostics::SessionInput {
-        kind,
-        exit_code: run.exit_code,
-        stopped_by_user: run.stop_requested,
-        duration_secs,
-        window_seen: run.window_seen,
-        fps_last: run.fps_last,
-        fps_avg,
-        ms_last: run.ms_last,
-    }
-}
-
 pub fn tail(path: &Path, lines: usize) -> (u64, Vec<String>) {
     let Ok(mut file) = std::fs::File::open(path) else {
         return (0, Vec::new());
