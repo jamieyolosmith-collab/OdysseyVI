@@ -1015,6 +1015,17 @@ impl Profile {
         } else {
             "2560x1440"
         };
+        // OdysseyVI 1.0.5: without DLSS the game's own FidelityFX upscaler only has tables
+        // for 1920x1080 and refuses a smaller output ("maxUpscaleSize must be 1920x1080"),
+        // and the game then stops with a divide by zero right after the loading screen. So
+        // below 1080p, without DLSS, the output stays 1080p (the render scale still lowers
+        // the cost).
+        let below_1080 = matches!(output, "1280x720" | "1664x936");
+        let output = if below_1080 && (self.dlss == DlssMode::Off || dlss_plugin.is_none()) {
+            "1920x1080"
+        } else {
+            output
+        };
         put("VICTORY_OUTPUT", output);
         if self.fullscreen {
             put("VICTORY_FULLSCREEN", "1");
@@ -1965,6 +1976,15 @@ mod tests {
             .into_iter()
             .find(|(k, _)| k == name)
             .map(|(_, v)| v)
+    }
+
+    #[test]
+    fn below_1080p_without_dlss_stays_1080p() {
+        let mut p = Profile::default();
+        p.apply_preset(Preset::Performance);
+        p.output_resolution = "1280x720".into();
+        assert_eq!(val_with_dlss(&p, "VICTORY_OUTPUT", false).as_deref(), Some("1920x1080"));
+        assert_eq!(val_with_dlss(&p, "VICTORY_OUTPUT", true).as_deref(), Some("1280x720"));
     }
 
     #[test]

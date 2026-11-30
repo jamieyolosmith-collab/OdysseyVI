@@ -204,6 +204,9 @@ pub fn diagnose(log: &Path) -> Diagnosis {
     {
         add("temp_folder");
     }
+    if all.contains("maxUpscaleSize must be") {
+        add("fsr_size");
+    }
     if all.contains("unhandled exception") || all.contains("EXCEPTION_ACCESS_VIOLATION") {
         add("crash");
     }

@@ -1020,8 +1020,8 @@
     }));
 
     const resOpts = [
-      { value: "1280x720", title: "1280×720", text: "720p (Max FPS)" },
-      { value: "1664x936", title: "1664×936", text: "936p" },
+      { value: "1280x720", title: "1280×720", text: "720p (needs DLSS; 1080p without it)" },
+      { value: "1664x936", title: "1664×936", text: "936p (needs DLSS; 1080p without it)" },
       { value: "1920x1080", title: "1920×1080", text: "1080p (Performance)" },
       { value: "2560x1440", title: "2560×1440", text: "1440p (Monitor Native)", badge: "Native", badgeKind: "ok" },
       { value: "3840x2160", title: "3840×2160", text: "4K (Series X max)" },

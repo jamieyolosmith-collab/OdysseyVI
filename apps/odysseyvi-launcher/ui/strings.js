@@ -381,6 +381,7 @@ window.STR = {
       gpu_lost: "The graphics card stopped responding: update its driver and close overlays (and undo any overclock).",
       ram: "Memory ran out: close browsers and other programs, then try again.",
       temp_folder: "It ran from a temporary folder: extract the zip to a normal folder first.",
+      fsr_size: "The game's own upscaler only works at 1080p without DLSS: set Resolution to 1920×1080 in Graphics (OdysseyVI 1.0.5 does this for you).",
       crash: "The game itself crashed. If it keeps happening, make a report and send it.",
     },
     report: "Make a report",
