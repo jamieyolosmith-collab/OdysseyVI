@@ -1251,6 +1251,8 @@ struct Hosted {
     /// want of memory in a row ([`oom_wait_ms`]).
     retry_at: std::sync::atomic::AtomicU64,
     out_of_memory: std::sync::atomic::AtomicU32,
+    /// OdysseyVI 1.1: when [`want_level`] last made its copy smaller (`crate::host::now_ms`).
+    shrunk_at: std::sync::atomic::AtomicU64,
     /// Its host copy was let go as idle once.
     gone: std::sync::atomic::AtomicBool,
     /// A texture of [`PLACED_TEXTURES`].
@@ -1432,6 +1434,15 @@ pub(crate) fn want_level(this: This, first: u32) {
         r.host.wanted.fetch_min(first, Relaxed);
         return;
     };
+    // OdysseyVI 1.1 (`VICTORY_TEXTURE_SHRINK=1`): a view without the copy's larger levels, over
+    // the line: looked at again by [`let_go_idle`] ([`shrink_candidates`]), which can ask what every
+    // view shows (not here: the caller may hold a heap's spans).
+    if shrink() && !room_lately() && base_level(&r.desc, first).max(cap_base(r)) > host.base {
+        let mut c = SHRINK_CANDIDATES.lock().unwrap_or_else(|e| e.into_inner());
+        if c.len() < 4096 {
+            c.insert(this as usize, r.data() as u64);
+        }
+    }
     if host.base == 0 || host.base <= base_level(&r.desc, first).max(cap_base(r)) {
         return;
     }
@@ -1444,6 +1455,68 @@ pub(crate) fn want_level(this: This, first: u32) {
     HELD[2].fetch_add(1, Relaxed);
     if let Some(old) = made.take() {
         REPLACED.lock().unwrap_or_else(|e| e.into_inner()).push((crate::host::moment(), old));
+    }
+}
+
+/// `VICTORY_TEXTURE_SHRINK=1`: [`want_level`] makes copies smaller when the title streams detail out.
+#[cfg(windows)]
+fn shrink() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_SHRINK").is_some_and(|v| v == "1"))
+}
+
+/// Copies made smaller by [`shrink_candidates`] since the start.
+static SHRUNK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Textures [`want_level`] saw viewed without their copy's larger levels while over the line.
+#[cfg(windows)]
+static SHRINK_CANDIDATES: std::sync::Mutex<std::collections::BTreeMap<usize, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// OdysseyVI 1.1 (`VICTORY_TEXTURE_SHRINK=1`, off by default): over the line, a copy with larger
+/// levels than any view of the title's now shows is made again without them: the title streamed
+/// that detail out, and the copy held on to it (three quarters of its bytes a level). At most once
+/// in 10 s a texture. In two steps: [`shrink_views`] asks what the views show (the heaps'
+/// locks, before [`textures`]' lock is taken: the order the rest of the tree takes them in), then
+/// this, under it: `all` is every live texture, so a candidate the title released meanwhile is
+/// not in it.
+#[cfg(windows)]
+fn shrink_views() -> Vec<(usize, u32)> {
+    let candidates = std::mem::take(&mut *SHRINK_CANDIDATES.lock().unwrap_or_else(|e| e.into_inner()));
+    if candidates.is_empty() || room_lately() {
+        return Vec::new();
+    }
+    candidates
+        .into_iter()
+        .filter_map(|(at, data)| crate::descriptor::host::first_viewed(data).map(|v| (at, v)))
+        .collect()
+}
+
+#[cfg(windows)]
+fn shrink_candidates(all: &std::collections::BTreeSet<usize>, views: Vec<(usize, u32)>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let now = crate::host::now_ms();
+    for (at, viewed) in views.into_iter().filter(|(at, _)| all.contains(at)) {
+        // SAFETY: a live texture of the title's (in `all`).
+        let r = unsafe { &*(at as *const Resource) };
+        let mut made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((host, _)) = made.as_ref() else { continue };
+        let target = base_level(&r.desc, viewed).max(cap_base(r));
+        if target <= host.base || r.host.shrunk_at.load(Relaxed) + 10_000 > now {
+            continue;
+        }
+        r.host.shrunk_at.store(now, Relaxed);
+        r.host.wanted.store(viewed, Relaxed);
+        host.replaced.store(true, Relaxed);
+        crate::texture::unstage(at as This);
+        r.host.grown.store(true, Relaxed);
+        let n = SHRUNK.fetch_add(1, Relaxed) + 1;
+        if n == 1 || n.is_power_of_two() && n >= 256 {
+            tracing::info!(so_far = n, "copies made again without the levels the title streamed out (VICTORY_TEXTURE_SHRINK=1)");
+        }
+        if let Some(old) = made.take() {
+            REPLACED.lock().unwrap_or_else(|e| e.into_inner()).push((crate::host::moment(), old));
+        }
     }
 }
 
@@ -2564,7 +2637,11 @@ pub(crate) fn let_go_idle() {
     // For the trail (`crate::host::trail`): how many went, their bytes,
     // and the first one.
     let (mut went, mut bytes, mut first) = (0u64, 0u64, None);
+    let views = if shrink() { shrink_views() } else { Vec::new() };
     let all = textures();
+    if !views.is_empty() {
+        shrink_candidates(&all, views);
+    }
     // With a limit, the longest idle first.
     let mut by_age: Vec<(u64, usize)> = Vec::new();
     if most != u64::MAX {
@@ -3244,6 +3321,7 @@ fn hand_out_resource(
             refused: std::sync::atomic::AtomicBool::new(false),
             retry_at: std::sync::atomic::AtomicU64::new(0),
             out_of_memory: std::sync::atomic::AtomicU32::new(0),
+            shrunk_at: std::sync::atomic::AtomicU64::new(0),
             gone: std::sync::atomic::AtomicBool::new(false),
             placed: std::sync::atomic::AtomicBool::new(false),
             wanted: std::sync::atomic::AtomicU32::new(u32::MAX),

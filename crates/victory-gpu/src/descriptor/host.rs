@@ -1183,10 +1183,15 @@ impl TextureQueue {
         fresh.sort_unstable_by(newest_first);
         let mut order: Vec<(u32, u64)> = again.iter().map(|&(_, index, write)| (index, write)).collect();
         let (mut new, mut old) = (0, fresh.len());
+        // OdysseyVI 1.1 (after crbns/victory-tapin, GPL-3.0; `VICTORY_QUEUE_FRESH_FIRST=1`, off by
+        // default): newest writes only, no turns with the oldest. The title writes a slot when it
+        // streams that texture for what is about to be drawn, so the newest are the shot on screen;
+        // with turns, half of every pass went to the backlog's oldest while the card was full.
+        let turns = !fresh_first();
         while new < old && order.len() < max {
             order.push((fresh[new].1, fresh[new].2));
             new += 1;
-            if new < old && order.len() < max {
+            if turns && new < old && order.len() < max {
                 old -= 1;
                 order.push((fresh[old].1, fresh[old].2));
             }
@@ -1765,6 +1770,18 @@ pub(crate) fn probe_view_limit() {
         );
         victory_shader::emit::set_view_heap_limit(views - 1);
     });
+}
+
+/// `VICTORY_QUEUE_FRESH_FIRST=1`: [`TextureQueue::in_order`] serves the newest writes alone.
+fn fresh_first() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("VICTORY_QUEUE_FRESH_FIRST").is_some_and(|v| v == "1");
+        if on {
+            tracing::info!("textures picked by index: the newest writes are served first (VICTORY_QUEUE_FRESH_FIRST=1)");
+        }
+        on
+    })
 }
 
 /// Slots past the title's in a view heap, for tables a draw needs made

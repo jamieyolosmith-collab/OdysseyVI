@@ -1841,6 +1841,9 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("map_group", "VICTORY_MAP_GROUP", "1"),
     ("budget_low", "VICTORY_BUDGET_LOW", "1"),
     ("pressure_skip", "VICTORY_TEXTURE_PRESSURE_SKIP", "1"),
+    ("fresh_first", "VICTORY_QUEUE_FRESH_FIRST", "1"),
+    ("shrink", "VICTORY_TEXTURE_SHRINK", "1"),
+    ("defrag", "VICTORY_TEXTURE_DEFRAG", "1"),
 ];
 
 pub fn launcher_dir() -> PathBuf {

@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.0",
+    version: "1.1.1B1",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -611,11 +611,14 @@ window.STR = {
     allOn: "Turn them all on",
     allOff: "Turn them all off",
     groups: { freezes: "Freezes & memory", textures: "Textures", picture: "Picture", smooth: "Smoothness", tools: "Tools" },
-    from: { pressure_skip: "victory-tapin", map_group: "OdysseyVI", budget_low: "OdysseyVI", oom_retry: "upstream #3276", residency_priority: "victory-tapin", bcpack_fixes: "Marvisak", early_exposure: "victory-tapin", srgb_view_cast: "fxceless #644", xma_priority: "victory-tapin", stats_file: "OdysseyVI", timed_shots: "victory-tapin" },
+    from: { fresh_first: "victory-tapin", shrink: "OdysseyVI", defrag: "OdysseyVI", pressure_skip: "victory-tapin", map_group: "OdysseyVI", budget_low: "OdysseyVI", oom_retry: "upstream #3276", residency_priority: "victory-tapin", bcpack_fixes: "Marvisak", early_exposure: "victory-tapin", srgb_view_cast: "fxceless #644", xma_priority: "victory-tapin", stats_file: "OdysseyVI", timed_shots: "victory-tapin" },
     items: {
       map_group: ["Fewer memory hitches", "New video memory is checked in batches instead of one piece at a time, which cuts the small hitches while new areas load.", "Before a new texture can be used, the engine waits for Windows to finish setting up its memory. Your log showed 104,800 such waits (21 seconds, up to 37 ms each), one at a time. Now one wait covers every texture made before it."],
       budget_low: ["Leave room for memory dips", "Plans video memory for the lowest amount Windows allowed in the last 30 seconds, so a dip doesn't push the game over the limit.", "When another program uses the card, Windows briefly lowers the game's allowance (yours swung between 6.8 and 7.2 GB). Anything over it is moved to slower PC memory. This keeps that margin free; if the allowance stays higher for 30 seconds, it's used again."],
       pressure_skip: ["Show a smaller copy when memory is full", "When video memory is full, new textures load one detail level smaller straight away, instead of waiting while the old texture shows.", "Without this, a texture that arrives when the card is full is held back for seconds at a time, and its spot shows whatever was there before: wrong-coloured road markings, black roads, chrome cars, blank signs. With it, the right texture shows at once, a little soft. Stops at 97% of video memory."],
+      fresh_first: ["Load what's on screen first", "Textures the game just asked for load before the backlog, so what you're looking at sharpens first.", "The texture queue normally takes turns between the newest and the oldest waiting textures. The newest are what the game is about to draw; with this on, they always go first."],
+      shrink: ["Shrink textures the game dropped detail on", "When video memory is full, textures the game now only shows at lower detail give back their larger copy.", "The game streams detail out of things far away, but the engine kept the full-size copy. This replaces it with a smaller one (at most once every 10 seconds per texture), freeing room for what's close."],
+      defrag: ["Pack texture memory tightly", "New textures go into the fullest memory block, in the smallest gap that fits, so free memory doesn't end up in scattered gaps too small to use.", "Without it, 250–930 MB of an 8 GB card can end up free but unusable between textures. This fills small gaps first and lets emptier blocks drain and be given back."],
       oom_retry: ["Retry textures after out-of-memory", "A texture the card had no room for is asked for again a moment later, instead of staying blank all session.", "When video memory is full during streaming, a texture can be refused once and then never loaded: a blank sign or road. This retries it after 0.5 s, doubling up to 8 s."],
       residency_priority: ["Keep render targets in video memory", "Tells Windows which memory matters most, so textures are moved out of video memory first, not the screen's own buffers.", "When the game goes over the card's memory budget, Windows moves something into slower PC memory. This marks the screen, depth and effect buffers as high priority, which keeps frame times steadier on 8 GB cards."],
       bcpack_fixes: ["Texture decoder fixes", "Two fixes to how compressed textures are unpacked, for garbled or wrong-coloured textures.", "Marvisak's PR #2648 and #2649 to the BCPack decoder: a finished stream no longer takes its neighbour's bytes, and a refill split across a fragment's end is kept."],

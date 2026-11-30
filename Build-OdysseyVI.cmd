@@ -3,7 +3,7 @@ rem OdysseyVI release build. Builds once on this PC and makes OdysseyVI-<version
 rem a ready-to-run program anyone can unzip and start (no Rust needed on their PC).
 rem The engine is built for any AVX2 CPU (Intel 2013+, AMD Ryzen), not just this one.
 setlocal
-set "VERSION=1.1.0"
+set "VERSION=1.1.1B1"
 cd /d "%~dp0"
 
 if not exist Cargo.toml (
@@ -74,6 +74,11 @@ rem OdysseyVI 1.1: AMD's FidelityFX frame generation DLL (FSR 3), for the Frame 
 echo Fetching AMD FidelityFX frame generation ...
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\get-fidelityfx.ps1 -To "%CD%\dist\OdysseyVI\bin\FidelityFX"
 if errorlevel 1 echo WARNING: could not fetch it: Frame generation will stay off in this build.
+
+rem OdysseyVI 1.1: the DLSS plugin, built against NVIDIA's public DLSS SDK, for RTX cards.
+echo Building the DLSS plugin ...
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-dlss.ps1 -Out "%CD%\dist\OdysseyVI\bin"
+if errorlevel 1 echo WARNING: the DLSS plugin did not build: DLSS will stay off in this build.
 
 echo.
 echo === 4/4  Zip ===

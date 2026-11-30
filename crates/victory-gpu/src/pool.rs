@@ -189,6 +189,27 @@ impl Ranges {
         Some(at)
     }
 
+    /// [`Ranges::take`] from the smallest range that fits (best fit): larger ranges stay whole
+    /// for larger pieces, and small gaps fill first (OdysseyVI 1.1, `VICTORY_TEXTURE_DEFRAG=1`).
+    fn take_best(&mut self, len: u64, align: u64) -> Option<u64> {
+        let (start, size, at) = self
+            .0
+            .iter()
+            .filter_map(|(&start, &size)| {
+                let at = start.next_multiple_of(align);
+                (at + len <= start + size).then_some((start, size, at))
+            })
+            .min_by_key(|&(_, size, _)| size)?;
+        self.0.remove(&start);
+        if at > start {
+            self.0.insert(start, at - start);
+        }
+        if at + len < start + size {
+            self.0.insert(at + len, start + size - at - len);
+        }
+        Some(at)
+    }
+
     fn give(&mut self, mut start: u64, mut len: u64) {
         if let Some((&before, &size)) = self.0.range(..start).next_back()
             && before + size == start
@@ -242,6 +263,8 @@ struct Pool<B> {
     /// When true, prefer the fullest block that fits so sparse blocks empty
     /// and can be returned to the OS (`VICTORY_STAGING_PACK=1`).
     pack: bool,
+    /// Pieces from the smallest free range that fits ([`Ranges::take_best`]).
+    best_fit: bool,
     /// Milliseconds a returned piece rests before reuse (`REST`, or
     /// `VICTORY_STAGING_REST_MS` for the staging pool).
     rest: u64,
@@ -256,6 +279,7 @@ impl<B: Clone> Pool<B> {
             most,
             retry_growth_at: 0,
             pack: false,
+            best_fit: false,
             rest: REST,
         }
     }
@@ -296,8 +320,9 @@ impl<B: Clone> Pool<B> {
                 .collect();
             order.sort_unstable();
             for (_, i) in order {
+                let best = self.best_fit;
                 if let Some(block) = self.blocks[i].as_mut()
-                    && let Some(start) = block.free.take(len, align)
+                    && let Some(start) = if best { block.free.take_best(len, align) } else { block.free.take(len, align) }
                 {
                     block.room = block.room.saturating_sub(len);
                     found = Some((i, start));
@@ -462,6 +487,21 @@ impl Drop for StagingPiece {
     fn drop(&mut self) {
         lock(&STAGING).give(self.0, now());
     }
+}
+
+/// OdysseyVI 1.1 (`VICTORY_TEXTURE_DEFRAG=1`, off by default): texture pieces go into the fullest
+/// block with room, at the smallest free range that fits, so free memory gathers in whole ranges
+/// and emptier blocks drain and are let go, rather than being left as gaps between textures that
+/// no new texture fits (250 to 930 MB of an 8 GB card's blocks so, in crbns/victory-tapin's notes).
+fn texture_defrag() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("VICTORY_TEXTURE_DEFRAG").is_some_and(|v| v == "1");
+        if on {
+            tracing::info!("texture blocks: fullest first, smallest gap that fits (VICTORY_TEXTURE_DEFRAG=1)");
+        }
+        on
+    })
 }
 
 fn staging_rest() -> u64 {
@@ -777,7 +817,12 @@ pub(crate) unsafe fn texture(
         return None;
     }
     #[cfg_attr(not(feature = "diagnostics"), allow(unused_variables))]
-    let (piece, heap, again) = lock(&TEXTURES).take_ripe(info.SizeInBytes, info.Alignment.max(1), now(), Ripe::now(), || {
+    let mut textures = lock(&TEXTURES);
+    if texture_defrag() {
+        textures.pack = true;
+        textures.best_fit = true;
+    }
+    let (piece, heap, again) = textures.take_ripe(info.SizeInBytes, info.Alignment.max(1), now(), Ripe::now(), || {
         let desc = D3D12_HEAP_DESC {
             SizeInBytes: BLOCK,
             Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
@@ -798,6 +843,7 @@ pub(crate) unsafe fn texture(
         }
         heap
     })?;
+    drop(textures);
     let mut made: Option<ID3D12Resource> = None;
     // SAFETY: the piece is no one else's; the heap lives while a piece of
     // it is taken.

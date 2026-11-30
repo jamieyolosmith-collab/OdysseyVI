@@ -1,3 +1,13 @@
+# OdysseyVI 1.1.1B1 (beta)
+
+- **DLSS on RTX cards.** OdysseyVI now builds NVIDIA's DLSS add-on (`plugins/dlss`, built against
+  NVIDIA's public DLSS SDK at a fixed version) and ships it with NVIDIA's signed `nvngx_dlss.dll` and
+  licence in `bin\`. Graphics > DLSS turns it on; the game's upscale goes to DLSS instead.
+- Community fixes > Textures, each off until switched on:
+  - **Load what's on screen first** (`VICTORY_QUEUE_FRESH_FIRST=1`, after victory-tapin).
+  - **Shrink textures the game dropped detail on** (`VICTORY_TEXTURE_SHRINK=1`).
+  - **Pack texture memory tightly** (`VICTORY_TEXTURE_DEFRAG=1`): fullest block first, best fit.
+
 # OdysseyVI 1.1.0: the low-end PC update
 
 Everything from betas 1.1.0B1 to B10.
