@@ -2795,8 +2795,13 @@ fn wc_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
         return None;
     }
     let host = host()?;
+    // The same line as a card side of a copy with two sides (`card_room_for`):
+    // a mapped copy takes no more of the card than that, and saves the PC's
+    // side. (Eight tenths turned nearly all down on an 8 GB card, whose use
+    // sits near nine tenths in the world.)
+    let hundredths = if card_room_kept_on() { 97 } else { 80 };
     if let Some([budget, used, ..]) = host.video_memory()
-        && used + size > budget / 10 * 8
+        && used + size > budget / 100 * hundredths
     {
         return None;
     }

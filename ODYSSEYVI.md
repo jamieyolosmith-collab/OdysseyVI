@@ -1,3 +1,11 @@
+# OdysseyVI 1.1.1B6 (beta)
+
+- **Use less RAM** (Community fixes > Freezes & memory): textures from the disk cache held in RAM
+  128 MB (not 384), idle copies of game memory 1 GB (not 2).
+- **Game buffers straight into video memory** now saves RAM on 8 GB cards too: it was turned down
+  whenever video memory was over 80 % used, which in the world it nearly always is. It now follows
+  the same line as the card copies it replaces, and each one it makes has no copy in RAM.
+
 # OdysseyVI 1.1.1B5 (beta)
 
 - **Fix freezes when driving** (Community fixes > Freezes & memory, `VICTORY_BUFFER_POOL=1`): while

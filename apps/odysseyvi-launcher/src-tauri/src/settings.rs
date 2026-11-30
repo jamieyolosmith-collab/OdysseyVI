@@ -1171,6 +1171,10 @@ impl Profile {
                 if *key == "stats_file" {
                     let path = launcher_dir().join("stats.csv").display().to_string();
                     put(*var, &path);
+                } else if *key == "ram_saver" {
+                    // Textures kept in RAM from the disk cache 128 MB; idle copies of game memory 1 GB.
+                    put(*var, *value);
+                    put("VICTORY_WINDOW_BUDGET_MB", "1024");
                 } else if *key == "wc_bar" {
                     // At most 512 MB of an 8 GB card; past it, copies as before.
                     put(*var, *value);
@@ -1370,6 +1374,12 @@ impl Profile {
             if self.texture_cache {
                 put("VICTORY_TEXTURE_STORE_KEPT_MB", "256");
             }
+        }
+
+        // Community "Use less RAM" over the presets' own figures.
+        if self.community.get("ram_saver").copied().unwrap_or(false) {
+            put("VICTORY_TEXTURE_STORE_KEPT_MB", "128");
+            put("VICTORY_WINDOW_BUDGET_MB", "1024");
         }
 
         // User-supplied extra switches override everything above.
@@ -1855,6 +1865,7 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("windows_bar", "VICTORY_WINDOWS_BAR_MB", "1024"),
     // OdysseyVI 1.1.1B5: the freezes when driving.
     ("buffer_pool", "VICTORY_BUFFER_POOL", "1"),
+    ("ram_saver", "VICTORY_TEXTURE_STORE_KEPT_MB", "128"),
 ];
 
 pub fn launcher_dir() -> PathBuf {
