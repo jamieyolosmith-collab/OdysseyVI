@@ -1,3 +1,11 @@
+# OdysseyVI 1.1.1B7 (beta)
+
+- **PortWatch: where you stand.** The PortWatch page shows an estimate of OdysseyVI on your PC, scored
+  with PortWatch's own rules: a "You" mark on the progress bar, a card with the estimated score and
+  rank, and a dashed row in the race at that rank. It uses your recent benchmarks (or your sessions'
+  average frame rate) and how many recent sessions crashed; story and rendering are fixed estimates.
+  It's labelled as an estimate and never sent anywhere.
+
 # OdysseyVI 1.1.1B6 (beta)
 
 - **Use less RAM** (Community fixes > Freezes & memory): textures from the disk cache held in RAM

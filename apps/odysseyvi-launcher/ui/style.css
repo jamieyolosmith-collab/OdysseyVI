@@ -1215,3 +1215,14 @@ body.has-photo .bg-shade {
 .pc-tips li.ok svg { color: var(--ok); }
 .pc-tips li.warn svg { color: var(--warn); }
 .pointer { cursor: pointer; }
+
+/* PortWatch: where OdysseyVI on this PC stands (an estimate). */
+.pw-us-mark { position: absolute; top: -4px; width: 2px; height: 18px; background: var(--text); transform: translateX(-1px); border-radius: 1px; }
+.pw-us-mark > span { position: absolute; top: -20px; left: 50%; transform: translateX(-50%); font-size: 11px; font-weight: 700; color: var(--text); background: rgba(0,0,0,.55); padding: 1px 6px; border-radius: 6px; white-space: nowrap; }
+.pw-us { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: center; margin: 0 0 18px; padding: 14px 18px; border-radius: 14px; border: 1px dashed rgba(255,255,255,.22); background: rgba(255,255,255,.03); }
+.pw-us-pct { font-family: var(--display); font-size: 34px; line-height: 1; color: var(--text); white-space: nowrap; }
+.pw-us-pct > span { font-size: 18px; color: var(--muted); margin-left: 2px; }
+.pw-us-title { font-weight: 600; margin-bottom: 8px; }
+.pw-us .pw-bar > span { background: rgba(255,255,255,.55); }
+.pw-row-us { border: 1px dashed rgba(255,255,255,.2); border-radius: 10px; background: rgba(255,255,255,.025); }
+.pw-row-us .pw-bar > span { background: rgba(255,255,255,.45); }

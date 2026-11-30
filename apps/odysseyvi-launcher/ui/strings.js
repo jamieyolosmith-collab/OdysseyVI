@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.1B6",
+    version: "1.1.1B7",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -357,6 +357,15 @@ window.STR = {
     open: "Open PortWatch VI",
     refresh: "Refresh",
     updated: "PortWatch updated {when}. Checked every 10 minutes.",
+    usShort: "You",
+    usMarkTip: "OdysseyVI on this PC: about {pct}% (an estimate)",
+    usTitle: "OdysseyVI on this PC would rank about #{rank} of {of}",
+    usBadge: "You · estimate",
+    usRowSub: "Estimated on this PC, not scored by PortWatch",
+    usBasis: "An estimate using PortWatch's rules: playable, {fps} fps ({from}), {crashes} of your last {n} sessions crashed; story and rendering estimated.",
+    usBasisNone: "An estimate using PortWatch's rules: playable, with a typical frame rate until you've played or run a benchmark; story and rendering estimated.",
+    usFromBench: "your benchmarks",
+    usFromSessions: "average of {n} sessions",
   },
   navGroups: { game: "Game", library: "Library", advanced: "Advanced" },
   ready: {

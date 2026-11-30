@@ -2829,7 +2829,7 @@
       const furthest = ranked.reduce((m, r) => Math.max(m, MILESTONES.findIndex(([k]) => k === r.reached)), 0);
       return { ranked, leader: ranked[0] || null, top3: top.length ? Math.round(top.reduce((a, r) => a + r.score, 0) / top.length * 10) / 10 : 0, furthest: MILESTONES[furthest][1] };
     }
-    return { race, MILESTONES, isPrivate };
+    return { race, score, MILESTONES, isPrivate };
   })();
 
   async function loadBoard(refresh) {
@@ -2840,6 +2840,26 @@
     if (st.settingsOpen && st.page === "portwatch") render();
   }
 
+  /// OdysseyVI's own place, estimated with PortWatch's rules from this PC's sessions and
+  /// benchmarks: playable (it reaches the world and drives); performance from the recent
+  /// average frame rate; stability from how many recent sessions crashed; story and rendering
+  /// are fixed estimates (no measure of them here).
+  function ourEstimate() {
+    const P = S.portwatch;
+    const sessions = JSON.parse(store.get("sessions") || "[]").slice(0, 20);
+    const bench = JSON.parse(store.get("bench") || "[]").slice(0, 5);
+    const fpsOf = bench.length ? bench.map((x) => x.avg) : sessions.filter((x) => x.avg).map((x) => x.avg);
+    const fps = fpsOf.length ? fpsOf.reduce((a, x) => a + x, 0) / fpsOf.length : null;
+    const crashes = sessions.filter((x) => x.crashed).length;
+    const stability = sessions.length >= 3 ? Math.max(0, 1 - 2.5 * crashes / sessions.length) : "sometimes";
+    const e = { gta: { loads: true, boots: true, menu: true, world: true, playable: true, story: 0.3, render: 0.65, fps: fps == null ? 18 : fps, stability } };
+    const sc = PW.score(e);
+    const basis = fps == null
+      ? P.usBasisNone
+      : fmt(P.usBasis, { fps: fps.toFixed(0), from: bench.length ? P.usFromBench : fmt(P.usFromSessions, { n: fpsOf.length }), crashes, n: sessions.length });
+    return { score: sc.score, basis };
+  }
+
   function pagePortwatch() {
     const P = S.portwatch;
     const b = st.board;
@@ -2848,6 +2868,9 @@
     if (!b) return h("div", { class: "page" }, head(P.title, P.lead), h("p", { class: "faint" }, st.boardError || P.loading));
     const r = PW.race(b.efforts || []);
     const L = r.leader;
+    const us = ourEstimate();
+    // Where we would rank among the efforts PortWatch counts.
+    const usRank = r.ranked.filter((x) => x.score > us.score).length + 1;
     const hist = (b.history || []).filter((x) => Number.isFinite(+x.leader));
     // The headline's history as a small line (leader % by day).
     let spark = null;
@@ -2867,6 +2890,7 @@
     const ticks = PW.MILESTONES.filter(([k]) => k !== "groundwork").filter(([, , at]) => { const keep = at - lastAt >= 9; if (keep) lastAt = at; return keep; });
     const ladder = h("div", { class: "pw-ladder" },
       h("div", { class: "pw-ladder-bar" }, fill(L ? L.score : 0)),
+      sized(h("span", { class: "pw-us-mark", title: fmt(P.usMarkTip, { pct: us.score.toFixed(0) }) }, h("span", null, P.usShort)), "left", us.score),
       h("div", { class: "pw-ticks" }, ticks.map(([k, label, at]) => sized(h("span", { class: "pw-tick" + (L && at <= L.score ? " on" : "") }, label), "left", at))));
     const exe = b.exe && b.exe.status ? notice(b.exe.status === "released" ? "ok" : "info", fmt(P.exe, { status: b.exe.status, by: b.exe.by || "?" })) : null;
     const gpuTag = (g) => h("span", { class: "badge" }, g);
@@ -2896,7 +2920,25 @@
           spark)),
       ladder,
       exe,
-      card(P.raceTitle, P.raceTip, h("div", { class: "pw-list" }, r.ranked.slice(0, 25).map(row))),
+      h("div", { class: "pw-us" },
+        h("div", { class: "pw-us-pct" }, "≈ " + us.score.toFixed(0), h("span", null, "%")),
+        h("div", { class: "pw-us-main" },
+          h("div", { class: "pw-us-title" }, fmt(P.usTitle, { rank: usRank, of: r.ranked.length + 1 })),
+          h("div", { class: "pw-bar" }, fill(us.score)),
+          h("div", { class: "pw-sub" }, us.basis))),
+      card(P.raceTitle, P.raceTip, h("div", { class: "pw-list" }, (() => {
+        const rows = r.ranked.slice(0, 25).map(row);
+        const ghost = h("div", { class: "pw-row pw-row-us" },
+          h("span", { class: "pw-rank" }, String(usRank)),
+          h("div", { class: "pw-main" },
+            h("div", { class: "pw-name" }, S.app.name, h("span", { class: "badge" }, P.usBadge)),
+            h("div", { class: "pw-bar" }, fill(us.score)),
+            h("div", { class: "pw-sub" }, P.usRowSub)),
+          h("span", { class: "pw-score" }, "≈ " + us.score.toFixed(0) + "%"),
+          h("span", { class: "pw-gap" }));
+        if (usRank - 1 <= rows.length) rows.splice(usRank - 1, 0, ghost);
+        return rows;
+      })())),
       ...(b.teamBars || []).map((t) => card(fmt(P.teamTitle, { name: t.name }), null,
         h("p", { class: "muted" }, t.summary || ""),
         ...(t.parts || []).map((pt) => {
