@@ -1039,7 +1039,7 @@ impl Profile {
         // below 1080p, without DLSS, the output stays 1080p (the render scale still lowers
         // the cost).
         let below_1080 = matches!(output, "1280x720" | "1664x936");
-        let own_up = self.own_upscaler != "off" || self.frame_gen;
+        let own_up = self.own_upscaler != "off";
         let output = if below_1080 && !own_up && (self.dlss == DlssMode::Off || dlss_plugin.is_none()) {
             "1920x1080"
         } else {
@@ -1151,8 +1151,8 @@ impl Profile {
             put("VICTORY_UPSCALE_SHARP", &s);
         }
         // Frame generation: a generated picture between rendered frames (any DX12 card). It
-        // takes the depth and motion vectors where our upscaler takes the game's upscale, so
-        // the engine uses our upscaler with it. Series S presents its interface as a plane
+        // copies the depth and motion vectors at the game's upscale, whichever upscaler
+        // takes it (the game's own keeps its temporal smoothing). Series S presents its interface as a plane
         // of its own ("1"); Series X presents one plane ("all": the interface is interpolated
         // with the scene).
         if self.frame_gen {

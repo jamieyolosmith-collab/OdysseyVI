@@ -1045,10 +1045,10 @@
     let tier;
     if (vram <= 4 || ram <= 12) {
       tier = "t4";
-      Object.assign(p, { lite_mode: true, own_upscaler: "always", output_resolution: "1280x720", render_scale: 0.58, upscale_sharp: 50, fps_cap: 30, low_memory: true });
+      Object.assign(p, { lite_mode: true, own_upscaler: "fallback", output_resolution: "1920x1080", render_scale: 0.58, upscale_sharp: 40, fps_cap: 30, low_memory: true });
     } else if (vram <= 6 || ram <= 16) {
       tier = "t6";
-      Object.assign(p, { lite_mode: true, own_upscaler: "always", output_resolution: "1920x1080", render_scale: 0.58, upscale_sharp: 45, fps_cap: 30, low_memory: true });
+      Object.assign(p, { lite_mode: true, own_upscaler: "fallback", output_resolution: "1920x1080", render_scale: 0.6667, upscale_sharp: 40, fps_cap: 30, low_memory: true });
     } else if (vram <= 10) {
       tier = "t8";
       Object.assign(p, { lite_mode: false, own_upscaler: "fallback", output_resolution: "1920x1080", render_scale: 0.6667, upscale_sharp: 40, fps_cap: 0, low_memory: ram <= 24 });
@@ -1075,8 +1075,8 @@
     }));
 
     const resOpts = [
-      { value: "1280x720", title: "1280×720", text: "720p (Max FPS; needs DLSS or our upscaler)" },
-      { value: "1664x936", title: "1664×936", text: "936p (needs DLSS or our upscaler)" },
+      { value: "1280x720", title: "1280×720", text: "720p (grainy without DLSS)" },
+      { value: "1664x936", title: "1664×936", text: "936p (grainy without DLSS)" },
       { value: "1920x1080", title: "1920×1080", text: "1080p (Performance)" },
       { value: "2560x1440", title: "2560×1440", text: "1440p (Monitor Native)", badge: "Native", badgeKind: "ok" },
       { value: "3840x2160", title: "3840×2160", text: "4K (Series X max)" },
@@ -3193,10 +3193,8 @@
   // ---- OdysseyVI 1.1: benchmark auto-tune ----
   // Each step lowers one thing; the first that already holds is skipped.
   const TUNE_STEPS = [
-    ["upscaler", (p) => p.dlss === "off" && p.own_upscaler !== "always" && (p.own_upscaler = "always")],
     ["scale", (p) => p.dlss === "off" && (p.render_scale == null || p.render_scale > 0.6) && (p.render_scale = 0.58)],
     ["lite", (p) => !p.lite_mode && (p.lite_mode = true)],
-    ["res", (p) => p.output_resolution !== "1280x720" && (p.own_upscaler !== "off" || p.dlss !== "off") && (p.output_resolution = "1280x720")],
   ];
   function autotuneStep(result) {
     const t = st.autotune;
@@ -3810,6 +3808,17 @@
 
     invoke("get_system").then((s) => { st.system = s; render(); }).catch(() => {});
     poll();
+    // OdysseyVI 1.1.0B6: the betas before it could set our upscaler to Always or 720p without
+    // DLSS (Tune for this PC, auto-tune, frame generation), which skips the game's smoothing and
+    // looks grainy. Once: back to the clean settings.
+    if (store.get("grainFixed") !== "1") {
+      store.set("grainFixed", "1");
+      const p = st.profile;
+      let fixed = false;
+      if (p.own_upscaler === "always") { p.own_upscaler = "fallback"; fixed = true; }
+      if (p.dlss === "off" && (p.output_resolution === "1280x720" || p.output_resolution === "1664x936")) { p.output_resolution = "1920x1080"; fixed = true; }
+      if (fixed) { changed(true, true); toast(S.lowend.grainFixed); }
+    }
     if (store.get("onboarded") !== "1" || !st.profile.game_exe) onboarding();
     else if (players.list().length === 0) profileDialog();
     autoPrepare();

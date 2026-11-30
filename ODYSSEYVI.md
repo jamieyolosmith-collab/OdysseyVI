@@ -1,3 +1,13 @@
+# OdysseyVI 1.1.0B6 (beta)
+
+- **Fixed the grainy picture.** The game draws shadows, hair, foliage and wires dithered and relies
+  on its own upscaler (FidelityFX) to smooth them over several frames. Our upscaler set to Always,
+  720p without DLSS, and frame generation (which used ours) skipped that, so everything looked
+  grainy. Now frame generation copies its motion data at the game's own upscale and leaves the
+  game's upscaler running; Tune for this PC and auto-tune no longer pick Always or 720p; and an
+  update from an earlier beta sets those back once (1080p, our upscaler Where needed).
+- Always is labelled "grainy"; 720p and 936p say they're grainy without DLSS.
+
 # OdysseyVI 1.1.0B5 (beta)
 
 - **Updates always show.** When GitHub's hourly API limit is used up (the Market's scans share
@@ -18,7 +28,7 @@
 - **Can my PC run it?** The Low-end PC card (Graphics) and the first-run guide give a verdict from
   the graphics card, RAM and processor, with what to set.
 - **Benchmark auto-tune** (Benchmark page): pick 30, 40 or 60 fps. It benchmarks; if short, it
-  lowers one thing (our upscaler always on, 58 % render scale, Lite mode, 720p), restarts the
+  lowers one thing (58 % render scale, then Lite mode), restarts the
   game, and measures again once you're back in the world, until the target is reached.
 - **Shader packs** (Shaders & Tune): download the newest published pack, add one from a zip, or
   make one from this PC's prepared shaders to share. Only translated shaders are packed (they

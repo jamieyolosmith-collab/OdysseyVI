@@ -1139,6 +1139,20 @@ pub fn fsr_fg_copy(this: *const std::ffi::c_void, d: &crate::dlss::Dispatch, t: 
     });
 }
 
+/// OdysseyVI 1.1: [`fsr_fg_copy`] for an upscale the title's own upscaler takes: written down at
+/// its place on a thin list (made at its translation), else made at once. The title's upscaler
+/// then reads the same textures, so its temporal smoothing stays.
+#[cfg(windows)]
+pub fn fsr_fg_copy_title(this: *const std::ffi::c_void, d: &crate::dlss::Dispatch, t: &crate::dlss::Textures) {
+    if !crate::fsr_fg::copying() {
+        return;
+    }
+    if thin::on() && thin::fsr_fg_copy(this.cast(), d, t) {
+        return;
+    }
+    fsr_fg_copy(this, d, t);
+}
+
 /// The title's upscale dispatch on a list whose calls are written down (`VICTORY_THIN=1`): it goes
 /// into the list's stream and runs at its place there, by DLSS or else the stretch, on the list of
 /// ours that stream is translated onto. False if `this` is not such a list: then the dispatch is

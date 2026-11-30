@@ -532,6 +532,9 @@ const CLEAR_RTV: u64 = after(14);
 const CLEAR_DSV: u64 = after(15);
 const COPY_TEXTURE: u64 = after(16);
 const UPSCALE: u64 = after(17);
+/// OdysseyVI 1.1: frame generation's copy of an upscale's depth and motion vectors, where the
+/// title's own upscaler takes the dispatch (the words as [`UPSCALE`]'s).
+const FG_COPY: u64 = after(18);
 
 /// The bytes of `count` things at `items` (none if null).
 fn bytes_of<'a, T>(items: *const T, count: usize) -> &'a [u8] {
@@ -862,7 +865,7 @@ fn translate<const SPLIT: bool>(
                     at(w, 2 + 2 * step, boxed),
                 );
             }
-            UPSCALE => {
+            UPSCALE | FG_COPY => {
                 // The title's upscale dispatch, at its place among the list's calls: DLSS if it
                 // takes it, else the stretch (`victory_hle::modules::ffx`).
                 let two = |x: u64| [f32::from_bits(x as u32), f32::from_bits((x >> 32) as u32)];
@@ -887,7 +890,9 @@ fn translate<const SPLIT: bool>(
                 let list = list.cast::<std::ffi::c_void>();
                 // OdysseyVI 1.1: frame generation's copy of depth and motion vectors first.
                 super::fsr_fg_copy(list, &d, &t);
-                if !super::upscale_dlss(list, &d, &t) && !super::upscale_stretch(list, t.colour, t.output, d.render) {
+                if op == FG_COPY {
+                    // Only the copy: the title's own upscaler's calls follow in the stream.
+                } else if !super::upscale_dlss(list, &d, &t) && !super::upscale_stretch(list, t.colour, t.output, d.render) {
                     static TOLD: std::sync::Once = std::sync::Once::new();
                     TOLD.call_once(|| tracing::warn!("an upscale written down was neither DLSS nor stretched"));
                 }
@@ -902,6 +907,17 @@ fn translate<const SPLIT: bool>(
 /// The title's upscale dispatch on recording `list`, written down to run at its place among the
 /// list's calls (see [`translate`]). False if `list` is not being recorded this way.
 pub(crate) fn upscale(list: This, d: &crate::dlss::Dispatch, t: &crate::dlss::Textures) -> bool {
+    write_upscale(UPSCALE, list, d, t)
+}
+
+/// OdysseyVI 1.1: frame generation's copy of the depth and motion vectors of an upscale the
+/// title's own upscaler takes, written down at its place (before the upscaler's own calls).
+/// False if `list` is not being recorded this way.
+pub(crate) fn fsr_fg_copy(list: This, d: &crate::dlss::Dispatch, t: &crate::dlss::Textures) -> bool {
+    write_upscale(FG_COPY, list, d, t)
+}
+
+fn write_upscale(op: u64, list: This, d: &crate::dlss::Dispatch, t: &crate::dlss::Textures) -> bool {
     let f = front(list);
     if f.recording.is_none() || f.closed {
         return false;
@@ -921,7 +937,7 @@ pub(crate) fn upscale(list: This, d: &crate::dlss::Dispatch, t: &crate::dlss::Te
         t.exposure as u64,
         t.output as u64,
     ];
-    f.put(UPSCALE, &words);
+    f.put(op, &words);
     true
 }
 

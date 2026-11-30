@@ -217,8 +217,7 @@ extern "system" fn dispatch(context: *mut *mut c_void, desc: *const Header) -> u
             let ours = dlss()
                 || REAL.load(Ordering::Relaxed) == 0
                 || own(id_of(context))
-                || own_upscaler() == OwnUpscaler::Always
-                || frame_generation();
+                || own_upscaler() == OwnUpscaler::Always;
             // FidelityFX frame generation takes the dispatch's camera values with the copy.
             #[cfg(windows)]
             victory_gpu::fsr_fg::camera(d.frame_time, d.camera);
@@ -263,6 +262,14 @@ extern "system" fn dispatch(context: *mut *mut c_void, desc: *const Header) -> u
             }
             if first {
                 tracing::warn!("upscale dispatch not stretched: left to the title's upscaler");
+            }
+            // Frame generation with the title's own upscaler (its temporal smoothing kept): the
+            // depth and motion vectors are copied before its calls.
+            #[cfg(windows)]
+            if !ours {
+                let id = unsafe { context.as_ref() }.map_or(0, |&c| c as usize);
+                let (dispatch, textures) = for_dlss(id, d);
+                victory_gpu::list::fsr_fg_copy_title(d.list, &dispatch, &textures);
             }
         } else if first {
             tracing::info!(
@@ -858,8 +865,8 @@ pub fn own_upscaler() -> OwnUpscaler {
     })
 }
 
-/// Whether FidelityFX frame generation is asked for (`VICTORY_FSR_FG`): it needs our
-/// upscaler to take the dispatches (their depth and motion vectors are copied there).
+/// Whether FidelityFX frame generation is asked for (`VICTORY_FSR_FG`): the title's context
+/// calls are looked at for its flags; its copies are made whichever upscaler runs.
 pub fn frame_generation() -> bool {
     #[cfg(windows)]
     return victory_gpu::fsr_fg::wanted();
