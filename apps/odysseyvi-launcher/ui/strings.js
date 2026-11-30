@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.1B3",
+    version: "1.1.1B4",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -610,9 +610,13 @@ window.STR = {
     lead: "Fixes other OdysseyVI-style projects made, brought over. Each one is off until you turn it on, and applies when the game next starts. If something looks wrong after turning one on, turn it off again.",
     allOn: "Turn them all on",
     allOff: "Turn them all off",
-    groups: { freezes: "Freezes & memory", textures: "Textures", picture: "Picture", smooth: "Smoothness", tools: "Tools" },
-    from: { timeline: "OdysseyVI", fresh_first: "victory-tapin", shrink: "OdysseyVI", defrag: "OdysseyVI", pressure_skip: "victory-tapin", map_group: "OdysseyVI", budget_low: "OdysseyVI", oom_retry: "upstream #3276", residency_priority: "victory-tapin", bcpack_fixes: "Marvisak", early_exposure: "victory-tapin", srgb_view_cast: "fxceless #644", xma_priority: "victory-tapin", stats_file: "OdysseyVI", timed_shots: "victory-tapin" },
+    groups: { memory: "Shared memory (CPU ↔ card)", freezes: "Freezes & memory", textures: "Textures", picture: "Picture", smooth: "Smoothness", tools: "Tools" },
+    from: { wc_bar: "victory-tapin", keep_written: "victory-tapin", inplace_readonly: "victory-tapin r33", windows_bar: "VIctoryUnified", timeline: "OdysseyVI", fresh_first: "victory-tapin", shrink: "OdysseyVI", defrag: "OdysseyVI", pressure_skip: "victory-tapin", map_group: "OdysseyVI", budget_low: "OdysseyVI", oom_retry: "upstream #3276", residency_priority: "victory-tapin", bcpack_fixes: "Marvisak", early_exposure: "victory-tapin", srgb_view_cast: "fxceless #644", xma_priority: "victory-tapin", stats_file: "OdysseyVI", timed_shots: "victory-tapin" },
     items: {
+      wc_bar: ["Game buffers straight into video memory", "Buffers the game only writes from the processor go straight into video memory through Resizable BAR, instead of being kept twice and copied over every frame.", "The console's processor and graphics card share one memory; a PC keeps a copy on each side and checks for changes every frame (your log: about 150 hash passes and 390 compare passes a frame). With this, those buffers have one copy on the card that the processor writes into directly: no PC-side copy, no checks, no copy back. Small buffers shaders also write keep two copies, which avoids the flicker the first version of this had. Uses at most 512 MB of video memory and only while 20% is free. Needs Resizable BAR on (see Your PC); without it nothing changes."],
+      keep_written: ["Don't overwrite what the card wrote", "When the game updates a buffer, the parts the graphics card wrote and kept are left alone instead of being copied over.", "Goes with the option above and with results that stay on the card. Without it, refreshing a whole 64 KB page could put the processor's older bytes back over the card's newer ones: flickering ground, glitchy hair. Rarely, a value the game resets itself may not reset."],
+      inplace_readonly: ["Read small buffers where the game keeps them", "Small buffers that shaders never write are read by the card straight from the game's memory, like on the console: no copy at all.", "Up to 1 MB each. These are mostly constants the game rewrites every frame, so copying and checking them is pure overhead. The card reads them across the PCIe bus instead, which suits small buffers. If anything looks wrong, turn it off."],
+      windows_bar: ["Game memory windows in video memory", "Keeps up to 1 GB of the game memory shaders read in video memory the processor writes directly, on every quality mode (Performance already does).", "Measured on an RTX 4060 8 GB: 59.8 → 48.8 ms a frame. Needs Resizable BAR; without it the engine keeps them where they were."],
       map_group: ["Fewer memory hitches", "New video memory is checked in batches instead of one piece at a time, which cuts the small hitches while new areas load.", "Before a new texture can be used, the engine waits for Windows to finish setting up its memory. Your log showed 104,800 such waits (21 seconds, up to 37 ms each), one at a time. Now one wait covers every texture made before it."],
       budget_low: ["Leave room for memory dips", "Plans video memory for the lowest amount Windows allowed in the last 30 seconds, so a dip doesn't push the game over the limit.", "When another program uses the card, Windows briefly lowers the game's allowance (yours swung between 6.8 and 7.2 GB). Anything over it is moved to slower PC memory. This keeps that margin free; if the allowance stays higher for 30 seconds, it's used again."],
       pressure_skip: ["Show a smaller copy when memory is full", "When video memory is full, new textures load one detail level smaller straight away, instead of waiting while the old texture shows.", "Without this, a texture that arrives when the card is full is held back for seconds at a time, and its spot shows whatever was there before: wrong-coloured road markings, black roads, chrome cars, blank signs. With it, the right texture shows at once, a little soft. Stops at 97% of video memory."],
@@ -635,7 +639,8 @@ window.STR = {
       "Texture pressure skip, newest textures first, DirectStorage upload hold: they rely on a texture queue OdysseyVI doesn't have yet.",
       "Shader translator speed-ups (two sets): deep changes to how shaders are translated; risky without testing.",
       "Processor-cluster thread placement: helps Ryzen chips with two clusters only (not a 7600X).",
-      "Lamp and sky-fill lighting, Resizable BAR without flicker, HDR and 32:9 output: rely on parts of the engine that differ here.",
+      "Lamp and sky-fill lighting, HDR and 32:9 output: rely on parts of the engine that differ here.",
+      "Copy-back on demand and learned memory classification: need the processor read probe, a large engine change; next on the shared-memory list.",
       "Crash fix bundles: the start-up crash fix is for a send thread OdysseyVI doesn't use, so that crash can't happen here.",
     ],
   },

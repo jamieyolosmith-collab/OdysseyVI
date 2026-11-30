@@ -1171,6 +1171,10 @@ impl Profile {
                 if *key == "stats_file" {
                     let path = launcher_dir().join("stats.csv").display().to_string();
                     put(*var, &path);
+                } else if *key == "wc_bar" {
+                    // At most 512 MB of an 8 GB card; past it, copies as before.
+                    put(*var, *value);
+                    put("VICTORY_WC_BAR_MB", "512");
                 } else {
                     put(*var, *value);
                 }
@@ -1844,6 +1848,11 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("fresh_first", "VICTORY_QUEUE_FRESH_FIRST", "1"),
     ("shrink", "VICTORY_TEXTURE_SHRINK", "1"),
     ("defrag", "VICTORY_TEXTURE_DEFRAG", "1"),
+    // OdysseyVI 1.1.1B4: shared memory (the console's CPU and card share one memory; a PC's don't).
+    ("wc_bar", "VICTORY_WC_BAR", "1"),
+    ("keep_written", "VICTORY_WC_KEEP_WRITTEN", "1"),
+    ("inplace_readonly", "VICTORY_INPLACE_READONLY", "1"),
+    ("windows_bar", "VICTORY_WINDOWS_BAR_MB", "1024"),
 ];
 
 pub fn launcher_dir() -> PathBuf {

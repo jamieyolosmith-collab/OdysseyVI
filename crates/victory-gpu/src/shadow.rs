@@ -55,6 +55,9 @@ pub(crate) struct Shadow {
     /// Ranges shaders of a submission not yet copied back may be writing:
     /// title memory there is older than the copy.
     pending: Mutex<Vec<(usize, usize)>>,
+    /// Ranges whose shader writes stay on the card, which refreshes leave
+    /// alone (`VICTORY_WC_KEEP_WRITTEN`), in order and joined.
+    owned: Mutex<Vec<(usize, usize)>>,
     /// With [`relay`]: how many submissions not yet copied back declared
     /// each range of `pending` ([`Flights`]). Locked inside `pending`'s
     /// lock.
@@ -2786,6 +2789,11 @@ fn wc_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
     if size >= 1 << 30 {
         return None;
     }
+    if WC_BAR_LIVE[WCL_ALIVE_BYTES].load(Ordering::Relaxed).saturating_add(size) > wc_bar_most() {
+        WC_BAR_LIVE[WCL_CAPPED].fetch_add(1, Ordering::Relaxed);
+        WC_BAR_LIVE[WCL_CAPPED_BYTES].fetch_add(size, Ordering::Relaxed);
+        return None;
+    }
     let host = host()?;
     if let Some([budget, used, ..]) = host.video_memory()
         && used + size > budget / 10 * 8
@@ -2799,8 +2807,130 @@ fn wc_mapped_for(size: u64) -> Option<(ID3D12Resource, *mut u8)> {
     let made = host.mapped_card_buffer(size, true);
     if made.is_none() {
         CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
+    } else {
+        WC_BAR_LIVE[WCL_ALIVE].fetch_add(1, Ordering::Relaxed);
+        WC_BAR_LIVE[WCL_ALIVE_BYTES].fetch_add(size, Ordering::Relaxed);
     }
     made
+}
+
+/// `VICTORY_WC_BAR_LEAVE_ALL=1`: [`wc_bar`] as first made (every
+/// write-combined buffer mapped, whatever shaders do, and all their writes
+/// left on the card). That flickered (the ground, maybe hair).
+fn wc_bar_leave_all() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_WC_BAR_LEAVE_ALL").is_some_and(|v| v == "1"))
+}
+
+/// `VICTORY_WC_BAR_READONLY=1`: only buffers shaders may not write (made
+/// without unordered access) go to the mapping; the rest keep two sides.
+fn wc_bar_readonly() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_WC_BAR_READONLY").is_some_and(|v| v == "1"))
+}
+
+/// The smallest buffer shaders may write that goes to the mapping, in bytes
+/// (`VICTORY_WC_BAR_WRITTEN_MIN_KB`). Unset: with `VICTORY_WC_NO_BACK=1` its
+/// `VICTORY_WC_NO_BACK_MIN_KB`, else none (`u64::MAX`).
+fn wc_bar_written_min() -> u64 {
+    static MIN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MIN.get_or_init(|| {
+        match std::env::var("VICTORY_WC_BAR_WRITTEN_MIN_KB").ok().and_then(|v| v.trim().parse::<u64>().ok()) {
+            Some(kb) => kb.saturating_mul(1024),
+            None if wc_no_back() => wc_no_back_min(),
+            None => u64::MAX,
+        }
+    })
+}
+
+/// Whether [`wc_bar`] maps a write-combined title buffer of `len` bytes;
+/// `unordered`: shaders may write it. One it does not keeps two sides.
+fn wc_bar_takes(len: u64, unordered: bool) -> bool {
+    let takes = wc_bar_leave_all() || !unordered || !wc_bar_readonly() && len >= wc_bar_written_min();
+    if !takes {
+        WC_BAR[WCB_KEPT].fetch_add(1, Ordering::Relaxed);
+        WC_BAR[WCB_KEPT_BYTES].fetch_add(len, Ordering::Relaxed);
+    }
+    takes
+}
+
+/// The most bytes of card memory [`wc_bar`]'s mapped copies take
+/// (`VICTORY_WC_BAR_MB`; unset: no cap of their own, only [`card_limits`]).
+/// Past it a new write-combined buffer gets a copy as without it.
+fn wc_bar_most() -> u64 {
+    static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *MOST.get_or_init(|| {
+        std::env::var("VICTORY_WC_BAR_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).map_or(u64::MAX, |mb| mb << 20)
+    })
+}
+
+/// [`wc_bar`]'s counts: buffers mapped that shaders may not write (count,
+/// bytes) and may (count, bytes); kept with two sides as shaders may write
+/// them (count, bytes); bytes declared written in mapped copies fetched
+/// back since the last frame-rate line.
+static WC_BAR: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+const WCB_KEPT: usize = 4;
+const WCB_KEPT_BYTES: usize = 5;
+const WCB_BACK: usize = 6;
+
+/// [`wc_bar`]'s mapped copies alive (count, bytes of card memory), and since
+/// the start those not made for [`wc_bar_most`] (count, bytes).
+static WC_BAR_LIVE: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+const WCL_ALIVE: usize = 0;
+const WCL_ALIVE_BYTES: usize = 1;
+const WCL_CAPPED: usize = 2;
+const WCL_CAPPED_BYTES: usize = 3;
+
+/// `VICTORY_WC_KEEP_WRITTEN=1`: of a copy whose shader writes stay on the
+/// card (`VICTORY_WC_NO_BACK`, [`wc_bar`]), the ranges shaders were ever
+/// declared to write are left alone by refreshes: what the title has there
+/// is older than what the card has, and a refresh of the page took the
+/// card's back (the ground's flicker). What it risks: a value the title
+/// itself writes there (a counter set to 0 again) does not go up.
+fn wc_keep_written() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_WC_KEEP_WRITTEN").is_some_and(|v| v == "1"))
+}
+
+/// Bytes refreshes left alone under owned ranges, since the last line.
+static WC_OWNED_SKIPPED: AtomicU64 = AtomicU64::new(0);
+
+/// The frame-rate line's [`wc_bar`] part (`frames` since the last).
+pub(crate) fn wc_bar_line(frames: f64) {
+    let skipped = WC_OWNED_SKIPPED.swap(0, Ordering::Relaxed) as f64 / 1e6 / frames;
+    if wc_keep_written() && skipped > 0.0 {
+        tracing::info!("{skipped:.2} MB a frame left alone by refreshes under ranges shaders own (VICTORY_WC_KEEP_WRITTEN)");
+    }
+    if crate::inplace::read_only_sizes().is_some() {
+        let r = |i: usize| crate::inplace::READ_ONLY[i].load(Ordering::Relaxed);
+        tracing::info!(
+            "write-combined buffers shaders cannot write read in place (VICTORY_INPLACE_READONLY): {} ({:.1} MB), {} turned down",
+            r(0),
+            r(1) as f64 / 1e6,
+            r(2)
+        );
+    }
+    if !wc_bar() {
+        return;
+    }
+    let read = |i: usize| WC_BAR[i].load(Ordering::Relaxed);
+    let live = |i: usize| WC_BAR_LIVE[i].load(Ordering::Relaxed);
+    let back = WC_BAR[WCB_BACK].swap(0, Ordering::Relaxed) as f64 / 1e6 / frames;
+    tracing::info!(
+        "write-combined buffers mapped on the card (VICTORY_WC_BAR): {} shaders may not write ({:.1} MB), {} they may ({:.1} MB); \
+         {} kept with two sides as shaders may write them ({:.1} MB); alive {} ({:.1} MB of card memory), {} turned down for \
+         VICTORY_WC_BAR_MB ({:.1} MB); {back:.2} MB a frame declared written in mapped copies fetched back",
+        read(0),
+        read(1) as f64 / 1e6,
+        read(2),
+        read(3) as f64 / 1e6,
+        read(WCB_KEPT),
+        read(WCB_KEPT_BYTES) as f64 / 1e6,
+        live(WCL_ALIVE),
+        live(WCL_ALIVE_BYTES) as f64 / 1e6,
+        live(WCL_CAPPED),
+        live(WCL_CAPPED_BYTES) as f64 / 1e6,
+    );
 }
 
 /// Whether a refresh of a copy in the card's memory takes, and sends up,
@@ -3379,6 +3509,8 @@ impl Drop for Shadow {
         } else if self.mapped {
             // A write-combined buffer's (`wc_bar`), counted with card sides.
             CARD_BYTES[0].fetch_sub(self.width(), Ordering::Relaxed);
+            WC_BAR_LIVE[WCL_ALIVE].fetch_sub(1, Ordering::Relaxed);
+            WC_BAR_LIVE[WCL_ALIVE_BYTES].fetch_sub(self.width(), Ordering::Relaxed);
         }
         if let Some(card) = &mut self.card {
             if self.by_address_card {
@@ -3989,6 +4121,7 @@ impl Shadow {
             ranged: Mutex::default(),
             watched: AtomicU8::new(0),
             pending: Mutex::default(),
+            owned: Mutex::default(),
             flights: Mutex::default(),
             before: Mutex::default(),
             merging: RwLock::default(),
@@ -4041,11 +4174,18 @@ impl Shadow {
         // which the CPU would read through the bus): what shaders write stays
         // on the card, except sub-ranges also held by another host copy
         // (`held_elsewhere`), which are still copied back for coherence.
-        if (self.card.is_some() && wc_no_back() && self.len >= wc_no_back_min() || self.mapped && !self.window)
-            && self.write_combined()
-        {
+        // A mapped copy's (`VICTORY_WC_BAR`) are under the same rule as one
+        // with two sides (but with `VICTORY_WC_BAR_LEAVE_ALL=1`): small
+        // results the title reads back, and bytes a refresh of a shared page
+        // would put back over, are fetched back.
+        let no_back = wc_no_back() && self.len >= wc_no_back_min();
+        let bar = self.mapped && !self.window;
+        if (self.card.is_some() && no_back || bar && (no_back || wc_bar_leave_all())) && self.write_combined() {
             self.written.store(true, Ordering::Relaxed);
             let span_len = len.min(self.left(address));
+            if wc_keep_written() && span_len > 0 {
+                self.own(address as usize, span_len as usize);
+            }
             if self.card.is_some() && !self.mapped && wc_no_back_shared() && span_len > 0 {
                 let start = address as usize;
                 let shared = held_elsewhere_now(self.id, start, start + span_len as usize);
@@ -4062,7 +4202,32 @@ impl Shadow {
         }
         self.written.store(true, Ordering::Relaxed);
         let len = len.min(self.left(address));
+        if bar {
+            // Fetched back as from a copy in the PC's memory: the snapshot
+            // and the compare read the mapping (slow over the bus).
+            WC_BAR[WCB_BACK].fetch_add(len, Ordering::Relaxed);
+        }
         list.defer_gpu_write(self, address as usize, len as usize);
+    }
+
+    /// [`wc_keep_written`]: title `[address, address + len)` is the card's
+    /// from now on (joined with the ranges noted before).
+    fn own(&self, address: usize, len: usize) {
+        let (from, to) = (address, address + len);
+        let mut owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
+        if owned.iter().any(|&(a, e)| a <= from && to <= e) {
+            return;
+        }
+        owned.push((from, to));
+        owned.sort_unstable();
+        let mut joined: Vec<(usize, usize)> = Vec::with_capacity(owned.len());
+        for &(a, e) in owned.iter() {
+            match joined.last_mut() {
+                Some(last) if a <= last.1 => last.1 = last.1.max(e),
+                _ => joined.push((a, e)),
+            }
+        }
+        *owned = joined;
     }
 
     /// Whether all of the copy's title memory was asked for write-combined
@@ -4809,6 +4974,16 @@ impl Shadow {
             .copied()
             .filter(|&(a, e)| a < to && e > from)
             .collect();
+        // Ranges whose shader writes stay on the card (`VICTORY_WC_KEEP_WRITTEN`).
+        if wc_keep_written() {
+            let owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
+            let before = busy.len();
+            busy.extend(owned.iter().copied().filter(|&(a, e)| a < to && e > from));
+            if busy.len() > before {
+                let skipped: usize = owned.iter().map(|&(a, e)| e.min(to).saturating_sub(a.max(from))).sum();
+                WC_OWNED_SKIPPED.fetch_add(skipped as u64, Ordering::Relaxed);
+            }
+        }
         if !busy.is_empty() {
             // Around ranges shaders are writing: the gaps, each as below
             // (in the world most submissions have such ranges; copying the
@@ -5878,6 +6053,8 @@ mod land_tests {
 struct Entry {
     end: u64,
     shadow: Option<Arc<Shadow>>,
+    /// Shaders may write it (its title resource allows unordered access).
+    unordered: bool,
 }
 
 /// Title buffers by (start address, resource), with their copy once made.
@@ -5951,13 +6128,21 @@ fn buffers_read() -> std::sync::RwLockReadGuard<'static, BTreeMap<(u64, usize), 
     BUFFERS.read().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A title buffer exists at `start` (`len` bytes).
+/// A title buffer exists at `start` (`len` bytes), one shaders may write
+/// for all that is known.
 pub(crate) fn register(resource: usize, start: u64, len: u64) {
+    register_buffer(resource, start, len, true);
+}
+
+/// [`register`], saying whether shaders may write the buffer (`unordered`:
+/// its title resource allows unordered access).
+pub(crate) fn register_buffer(resource: usize, start: u64, len: u64, unordered: bool) {
     buffers().insert(
         (start, resource),
         Entry {
             end: start + len,
             shadow: None,
+            unordered,
         },
     );
 }
@@ -6118,13 +6303,31 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
             entry.shadow = Some(Arc::new(Shadow::placed(placed, key.0, len, false)));
             return entry.shadow.clone();
         }
+        // `VICTORY_INPLACE_READONLY=1`: write-combined memory shaders cannot
+        // write (made without unordered access) is read by the card where
+        // the title keeps it: no copy, no refresh.
+        if !entry.unordered
+            && let Some((min, max)) = crate::inplace::read_only_sizes()
+            && (min..=max).contains(&len)
+            && is_write_combined(key.0, len)
+            && let Some(placed) = crate::inplace::place_read_only(key.0, len)
+        {
+            entry.shadow = Some(Arc::new(Shadow::placed(placed, key.0, len, false)));
+            return entry.shadow.clone();
+        }
         // Write-combined memory with `VICTORY_WC_BAR`: one buffer in the card's
         // memory that the CPU maps, no CPU's side, nothing sent, and what
         // shaders write stays there ([`wc_bar`]).
+        // Not one shaders may write that `wc_bar_takes` keeps with two sides
+        // (the flicker fix: a refresh of a whole page took back what shaders
+        // wrote in small buffers the title reads again).
         if wc_bar()
             && is_write_combined(key.0, len)
+            && wc_bar_takes(len, entry.unordered)
             && let Some((buffer, data)) = wc_mapped_for(size)
         {
+            WC_BAR[if entry.unordered { 2 } else { 0 }].fetch_add(1, Ordering::Relaxed);
+            WC_BAR[if entry.unordered { 3 } else { 1 }].fetch_add(len, Ordering::Relaxed);
             crate::host::name(&buffer, || {
                 format!("title buffer {:#x}+{len:#x} mapped on the card", key.0)
             });

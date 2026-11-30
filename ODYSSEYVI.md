@@ -1,3 +1,23 @@
+# OdysseyVI 1.1.1B4 (beta)
+
+**Shared memory.** On the console the processor and graphics card share one memory; on a PC each has
+its own, so OdysseyVI keeps the game's buffers twice and checks and copies them every frame. New in
+Community fixes > Shared memory (CPU ↔ card), each off until switched on:
+
+- **Game buffers straight into video memory** (`VICTORY_WC_BAR`, from victory-tapin): buffers the game
+  only writes from the processor get one copy, in video memory the processor writes through Resizable
+  BAR: no PC-side copy, no hash or compare passes, nothing copied back. Small buffers shaders also
+  write keep two copies (the flicker fix); at most 512 MB, only while 20% of video memory is free.
+  Needs Resizable BAR.
+- **Don't overwrite what the card wrote** (`VICTORY_WC_KEEP_WRITTEN`): a refresh skips the ranges
+  whose card-written results stay on the card, instead of putting older bytes back over them.
+- **Read small buffers where the game keeps them** (`VICTORY_INPLACE_READONLY`): buffers up to 1 MB
+  that shaders can never write are read by the card straight from game memory, like the console.
+- **Game memory windows in video memory** (`VICTORY_WINDOWS_BAR_MB=1024`) on every quality mode,
+  not only Performance.
+
+The log now has a line for each: how many buffers went where and how many MB.
+
 # OdysseyVI 1.1.1B3 (beta)
 
 - **PortWatch page fixed**: every bar showed full and the steps under the main bar were drawn on top

@@ -244,6 +244,50 @@ pub(crate) fn place_for(start: u64, len: u64, window: bool) -> Option<Placed> {
     place_for_with(Switches::process(), start, len, window)
 }
 
+/// `VICTORY_INPLACE_READONLY=1`, and the sizes it takes
+/// (`VICTORY_INPLACE_READONLY_MIN_KB`, 0; `_MAX_KB`, 1024): write-combined
+/// title buffers shaders cannot write are read by the card where the title
+/// keeps them, as the console's card does: no copy, no refresh, no hashes.
+/// The card reads them across the bus, so only small ones.
+pub(crate) fn read_only_sizes() -> Option<(u64, u64)> {
+    static ON: std::sync::OnceLock<Option<(u64, u64)>> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        if !std::env::var_os("VICTORY_INPLACE_READONLY").is_some_and(|v| v == "1") {
+            return None;
+        }
+        let kb = |name: &str, or: u64| {
+            std::env::var(name).ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(or) << 10
+        };
+        let (min, max) = (kb("VICTORY_INPLACE_READONLY_MIN_KB", 0), kb("VICTORY_INPLACE_READONLY_MAX_KB", 1024));
+        tracing::info!(
+            min_kb = min >> 10,
+            max_kb = max >> 10,
+            "VICTORY_INPLACE_READONLY=1: write-combined title buffers shaders cannot write are read by the card in title memory \
+             (no copy, no refresh)"
+        );
+        Some((min, max))
+    })
+}
+
+/// [`read_only_sizes`]: title buffer `[start, start + len)`, which shaders
+/// cannot write, in place under the checks [`place_for`] makes at level 2.
+/// Late waits do not refuse it: what they guard against is shader writes
+/// the flights cannot see, and there are none. `None` leaves the caller to
+/// make a copy, as before.
+pub(crate) fn place_read_only(start: u64, len: u64) -> Option<Placed> {
+    let placed = place_for_with(Switches { level: 2, late: false }, start, len, false);
+    let at = if placed.is_some() { 0 } else { 2 };
+    READ_ONLY[at].fetch_add(1, Ordering::Relaxed);
+    if placed.is_some() {
+        READ_ONLY[1].fetch_add(len, Ordering::Relaxed);
+    }
+    placed
+}
+
+/// [`place_read_only`] since the start: buffers, bytes; asked and turned down.
+pub(crate) static READ_ONLY: [std::sync::atomic::AtomicU64; 3] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
 /// [`place_for`] with the switches given, so tests reach the refusals that
 /// the environment normally decides.
 fn place_for_with(switches: Switches, start: u64, len: u64, window: bool) -> Option<Placed> {

@@ -10011,6 +10011,7 @@ impl Meter {
             #[cfg(feature = "diagnostics")]
             spans::line(frames);
             crate::shadow::back_line(frames);
+            crate::shadow::wc_bar_line(frames);
             #[cfg(feature = "diagnostics")]
             split_line(frames);
             let (card_passes, card_compares) = {
