@@ -1,3 +1,9 @@
+# OdysseyVI 1.1.1B10 (beta)
+
+- The log's memory-wait line now names which parts of OdysseyVI make the buffers that are waited for
+  (the B9 log: 193,000 buffers, 57 s of waiting; textures and blocks were only a few hundred), so
+  the next freeze fix can pool exactly those.
+
 # OdysseyVI 1.1.1B9 (beta)
 
 - **"Don't overwrite what the card wrote" removed.** In a test it left about 1.6 GB of the game's own

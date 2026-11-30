@@ -499,7 +499,7 @@ pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> window
         let by = |i: usize| RESIDENT_BY[i].load(Ordering::Relaxed);
         tracing::info!(
             "new memory waited for (VICTORY_WAIT_RESIDENT=0: not), since the start: {n} times, {:.1} ms, the longest {:.1} ms; \
-             of them blocks {} ({:.1} ms), buffers {} ({:.1} ms), textures {} ({:.1} ms)",
+             of them blocks {} ({:.1} ms), buffers {} ({:.1} ms), textures {} ({:.1} ms); buffers made most by: {}",
             RESIDENT[1].load(Ordering::Relaxed) as f64 / 1000.0,
             RESIDENT[2].load(Ordering::Relaxed) as f64 / 1000.0,
             by(0),
@@ -508,6 +508,7 @@ pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> window
             by(3) as f64 / 1000.0,
             by(4),
             by(5) as f64 / 1000.0,
+            made_at_top(),
         );
     }
     made
@@ -515,6 +516,39 @@ pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> window
 
 /// Times, microseconds and the longest of [`resident`].
 static RESIDENT: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// Buffers made, by the line of ours that asked (`#[track_caller]`) and the kind (upload,
+/// shared, mapped card, card): how many and their bytes. For the memory waits' line: which
+/// asks make the thousands of buffers a minute that are each made resident and waited for.
+static MADE_AT: Mutex<Option<std::collections::HashMap<(&'static str, u32, u8), (u64, u64)>>> = Mutex::new(None);
+
+#[track_caller]
+fn made_at(kind: u8, size: u64) {
+    let at = std::panic::Location::caller();
+    let mut map = MADE_AT.lock().unwrap_or_else(|e| e.into_inner());
+    let e = map.get_or_insert_with(Default::default).entry((at.file(), at.line(), kind)).or_default();
+    e.0 += 1;
+    e.1 += size;
+}
+
+/// The six lines of ours that made the most buffers, for the log.
+fn made_at_top() -> String {
+    let map = MADE_AT.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(map) = map.as_ref() else {
+        return String::new();
+    };
+    let mut all: Vec<_> = map.iter().collect();
+    all.sort_unstable_by(|a, b| b.1.0.cmp(&a.1.0));
+    all.iter()
+        .take(6)
+        .map(|((file, line, kind), (n, bytes))| {
+            let kind = ["upload", "shared", "mapped card", "card"][usize::from(*kind).min(3)];
+            let file = file.rsplit(['/', '\\']).next().unwrap_or(file);
+            format!("{file}:{line} {kind} {n} ({} MB)", bytes >> 20)
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// [`resident`] by what was made resident: heaps, buffers, textures (times, microseconds each).
 static RESIDENT_BY: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
@@ -9789,7 +9823,9 @@ impl Host {
         }
     }
 
+    #[track_caller]
     pub(crate) fn upload_buffer(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
+        made_at(0, size);
         MADE[0].fetch_add(1, Ordering::Relaxed);
         MADE[1].fetch_add(size, Ordering::Relaxed);
         let heap = D3D12_HEAP_PROPERTIES {
@@ -10882,7 +10918,9 @@ impl Host {
     /// it is fast too) and shaders read and write: for host copies of title
     /// memory that shaders write, which upload memory cannot be. Starts in
     /// the common state (buffers move out of it implicitly).
+    #[track_caller]
     pub(crate) fn shared_buffer(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
+        made_at(1, size);
         MADE[2].fetch_add(1, Ordering::Relaxed);
         MADE[3].fetch_add(size, Ordering::Relaxed);
         let heap = D3D12_HEAP_PROPERTIES {
@@ -10966,7 +11004,9 @@ impl Host {
     /// A buffer in the card's own memory that the CPU maps, shaders read and
     /// (with `written`) may write. The CPU should only write it: a read of the
     /// mapping crosses the bus a few bytes at a time.
+    #[track_caller]
     pub(crate) fn mapped_card_buffer(&self, size: u64, written: bool) -> Option<(ID3D12Resource, *mut u8)> {
+        made_at(2, size);
         if !self.mapped_card_memory() {
             return None;
         }
@@ -11025,7 +11065,9 @@ impl Host {
 
     /// A device-local buffer shaders may write (unordered access) and indirect
     /// execution may read, starting in the common state.
+    #[track_caller]
     pub(crate) fn uav_buffer(&self, size: u64) -> Option<ID3D12Resource> {
+        made_at(3, size);
         MADE[4].fetch_add(1, Ordering::Relaxed);
         MADE[5].fetch_add(size, Ordering::Relaxed);
         let heap = D3D12_HEAP_PROPERTIES {
