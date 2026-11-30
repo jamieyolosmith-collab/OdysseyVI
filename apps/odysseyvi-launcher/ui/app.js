@@ -1005,6 +1005,57 @@
 
   // ------------------------------------------------------------- Graphics
 
+  // OdysseyVI 1.1: everything for low-end PCs in one card, each with its own switch.
+  function lowEndCard() {
+    const p = st.profile;
+    const L = S.lowend;
+    const rb = restartBadge();
+    const own = p.own_upscaler || "fallback";
+    const cap = p.fps_cap || 0;
+    return card(
+      L.title,
+      L.tip,
+      h("div", { class: "row" }, h("button", { class: "btn", onclick: tuneForPc }, L.tune)),
+      boolSetting(L.lite, !!p.lite_mode, (v) => { p.lite_mode = v; changed(true, true); }, rb),
+      settingRow(L.upTitle, rb, seg(["off", "fallback", "always"].map((k) => [L.upOpts[k], own === k, () => { p.own_upscaler = k; changed(true, true); }]))),
+      own !== "off" && sliderRow({
+        triple: L.sharp,
+        value: p.upscale_sharp == null ? 40 : p.upscale_sharp,
+        min: 0, max: 100, step: 5, unit: "{v}%",
+        badges: rb,
+        onCommit: (v) => { p.upscale_sharp = v; changed(true, true); },
+      }),
+      settingRow(L.cap, rb, seg([0, 30, 40, 60, 1000].map((k) => [L.capOpts[k], cap === k || (k === 1000 && cap >= 240), () => { p.fps_cap = k === 1000 ? 240 : k; changed(true, true); }]))),
+    );
+  }
+
+  // Picks settings from the graphics card's memory and the PC's RAM.
+  function tuneForPc() {
+    const p = st.profile;
+    const L = S.lowend;
+    const sys = st.system;
+    const g = sys && sys.gpu;
+    if (!g || !g.vram_mb) { toast(L.tuneNone, true); return; }
+    const vram = Math.round(g.vram_mb / 1024);
+    const ram = Math.round((sys.ram_mb || 0) / 1024);
+    let tier;
+    if (vram <= 4 || ram <= 12) {
+      tier = "t4";
+      Object.assign(p, { lite_mode: true, own_upscaler: "always", output_resolution: "1280x720", render_scale: 0.58, upscale_sharp: 50, fps_cap: 30, low_memory: true });
+    } else if (vram <= 6 || ram <= 16) {
+      tier = "t6";
+      Object.assign(p, { lite_mode: true, own_upscaler: "always", output_resolution: "1920x1080", render_scale: 0.58, upscale_sharp: 45, fps_cap: 30, low_memory: true });
+    } else if (vram <= 10) {
+      tier = "t8";
+      Object.assign(p, { lite_mode: false, own_upscaler: "fallback", output_resolution: "1920x1080", render_scale: 0.6667, upscale_sharp: 40, fps_cap: 0, low_memory: ram <= 24 });
+    } else {
+      tier = "t12";
+      Object.assign(p, { lite_mode: false, own_upscaler: "fallback", output_resolution: "2560x1440", upscale_sharp: 35, fps_cap: 0, low_memory: ram <= 24 });
+    }
+    changed(true, true);
+    toast(fmt(L.tuneDone, { gpu: g.name.replace(/^NVIDIA GeForce /, ""), vram, ram, tier: L.tiers[tier] }));
+  }
+
   function pageGraphics() {
     const p = st.profile;
     const G = S.graphics;
@@ -1020,8 +1071,8 @@
     }));
 
     const resOpts = [
-      { value: "1280x720", title: "1280×720", text: "720p (needs DLSS; 1080p without it)" },
-      { value: "1664x936", title: "1664×936", text: "936p (needs DLSS; 1080p without it)" },
+      { value: "1280x720", title: "1280×720", text: "720p (Max FPS; needs DLSS or our upscaler)" },
+      { value: "1664x936", title: "1664×936", text: "936p (needs DLSS or our upscaler)" },
       { value: "1920x1080", title: "1920×1080", text: "1080p (Performance)" },
       { value: "2560x1440", title: "2560×1440", text: "1440p (Monitor Native)", badge: "Native", badgeKind: "ok" },
       { value: "3840x2160", title: "3840×2160", text: "4K (Series X max)" },
@@ -1055,6 +1106,7 @@
       head(S.nav.graphics, G.lead, rb),
       st.restartNeeded && notice("warn", S.ingame.pendingBanner),
       card(G.modeTitle, G.modeTip, tiles(modeOpts, p.preset, (v) => applyMode(v))),
+      lowEndCard(),
       card(G.resTitle, G.resTip, tiles(resOpts, p.output_resolution, (v) => { p.output_resolution = v; changed(true, true); })),
       card(
         G.dlssTitle,

@@ -1,3 +1,18 @@
+# OdysseyVI 1.1.0B1 (beta: the low-end PC update, part 1)
+
+Graphics has a new **Low-end PC** card; every item has its own switch.
+
+- **Tune for this PC**: reads the graphics card's memory and the RAM and picks a tier
+  (4 GB, 6 GB, 8 GB, 12 GB+ cards).
+- **OdysseyVI upscaler** (Off / Where needed / Always): our own upscale answers the contexts the
+  game's FidelityFX refuses, so 720p and 936p work without DLSS; *Always* stops the game's
+  FidelityFX running at all (faster, slightly softer in motion). `VICTORY_OWN_UPSCALER`.
+- **Upscale sharpening** (0-100 %): Catmull-Rom upscaling with contrast-adaptive sharpening,
+  clamped to nearby texels so edges do not ring. `VICTORY_UPSCALE_SHARP`.
+- **Lite mode**: textures up to 1024, 512 MB card buffers, less kept in RAM, 58 % render scale.
+- **Frame-rate cap**: game's own, 30, 40, 60 or unlocked (`VICTORY_FRAME_INTERVAL_MS`).
+- **Fixed**: the logo (top left) and the default background were missing from GitHub builds.
+
 # OdysseyVI 1.0.5
 
 - **Betas.** Help > Version & updates has **Get beta versions**. Turning it on opens the beta menu:

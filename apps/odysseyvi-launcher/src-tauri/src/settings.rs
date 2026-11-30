@@ -259,6 +259,17 @@ pub struct Profile {
     /// OdysseyVI 1.0.2: smaller spare buffers the engine keeps in the PC's
     /// memory (for PCs with 24 GB or less, where memory runs out first).
     pub low_memory: bool,
+    /// OdysseyVI 1.1: our own upscaler: "off", "fallback" (only where the game's refuses,
+    /// so 720p works without DLSS) or "always" (the game's FidelityFX never runs: faster,
+    /// a little softer in motion) (`VICTORY_OWN_UPSCALER`).
+    pub own_upscaler: String,
+    /// OdysseyVI 1.1: sharpening of our upscale, 0 to 100 (`VICTORY_UPSCALE_SHARP`).
+    pub upscale_sharp: u32,
+    /// OdysseyVI 1.1: Lite mode for low-end PCs: textures capped at 1024, smaller card
+    /// buffers, the lowest safe render scale.
+    pub lite_mode: bool,
+    /// OdysseyVI 1.1: a steady frame-rate cap (0 = the game's own) (`VICTORY_FRAME_INTERVAL_MS`).
+    pub fps_cap: u32,
     /// Report honest title physical memory to `XMemGetWorkingSetStatistics` (`VICTORY_TITLE_USED_MB=title`).
     pub honest_title_memory: bool,
     /// Parallelize large 8+ MiB title copies across worker threads (`VICTORY_WIDE_COPY=1`).
@@ -341,6 +352,10 @@ impl Default for Profile {
             texture_cache_dir: String::new(),
             texture_cache_limit_gb: 200,
             low_memory: true,
+            own_upscaler: "fallback".into(),
+            upscale_sharp: 40,
+            lite_mode: false,
+            fps_cap: 0,
             honest_title_memory: true,
             wide_copy: true,
             port_journal: true,
@@ -1021,7 +1036,8 @@ impl Profile {
         // below 1080p, without DLSS, the output stays 1080p (the render scale still lowers
         // the cost).
         let below_1080 = matches!(output, "1280x720" | "1664x936");
-        let output = if below_1080 && (self.dlss == DlssMode::Off || dlss_plugin.is_none()) {
+        let own_up = self.own_upscaler != "off";
+        let output = if below_1080 && !own_up && (self.dlss == DlssMode::Off || dlss_plugin.is_none()) {
             "1920x1080"
         } else {
             output
@@ -1120,6 +1136,20 @@ impl Profile {
                 "VICTORY_TEXTURE_STORE_KEPT_MB",
                 if self.low_memory { "384" } else { "768" },
             );
+        }
+        // --- OdysseyVI 1.1: own upscaler, sharpening, Lite mode, frame cap ---
+        match self.own_upscaler.as_str() {
+            "fallback" => put("VICTORY_OWN_UPSCALER", "fallback"),
+            "always" => put("VICTORY_OWN_UPSCALER", "always"),
+            _ => {}
+        }
+        if self.own_upscaler != "off" && self.upscale_sharp > 0 {
+            let s = format!("{:.2}", f64::from(self.upscale_sharp.min(100)) / 100.0);
+            put("VICTORY_UPSCALE_SHARP", &s);
+        }
+        if self.fps_cap > 0 {
+            let s = format!("{:.3}", 1000.0 / f64::from(self.fps_cap.clamp(20, 240)));
+            put("VICTORY_FRAME_INTERVAL_MS", &s);
         }
         if self.low_memory {
             // Kept snapshots 128 MB, not 256; DirectStorage staging 128 MB, not 256;
@@ -1294,9 +1324,33 @@ impl Profile {
             put("VICTORY_DATA_DIR", &s);
         }
 
+        // OdysseyVI 1.1 Lite mode (low-end PCs, 4-6 GB cards): textures above 1024 texels
+        // stay off the card, smaller card buffers, less kept in RAM, the lowest render scale
+        // the game takes (0.58), and the backlog catch-up on.
+        if self.lite_mode {
+            put("VICTORY_TEXTURE_MAX_SIZE", "1024");
+            put("VICTORY_CARD_BUFFERS_MB", "512");
+            put("VICTORY_CARD_WINDOWS_MB", "512");
+            put("VICTORY_TEXTURE_CATCHUP", "1");
+            put("VICTORY_KEEP_SNAPSHOTS_MB", "128");
+            put("VICTORY_DSTORAGE_STAGING_MB", "128");
+            if self.texture_cache {
+                put("VICTORY_TEXTURE_STORE_KEPT_MB", "256");
+            }
+        }
+
         // User-supplied extra switches override everything above.
         for (name, value) in &self.extra_env {
             put(name, value);
+        }
+
+        // Lite mode: the lowest render scale the game takes.
+        if self.lite_mode {
+            for name in ["VICTORY_RENDER_SCALE", "VICTORY_FFX_SCALE"] {
+                if let Some(value) = map.get_mut(name) {
+                    *value = "0.58".to_string();
+                }
+            }
         }
 
         // Always enforce the Series S 58% scale floor even on manual overrides.
@@ -1979,10 +2033,23 @@ mod tests {
     }
 
     #[test]
+    fn own_upscaler_lets_720p_through_and_lite_caps_textures() {
+        let mut p = Profile::default();
+        p.apply_preset(Preset::Performance);
+        p.output_resolution = "1280x720".into();
+        p.own_upscaler = "fallback".into();
+        p.lite_mode = true;
+        assert_eq!(val_with_dlss(&p, "VICTORY_OUTPUT", false).as_deref(), Some("1280x720"));
+        assert_eq!(val_with_dlss(&p, "VICTORY_OWN_UPSCALER", false).as_deref(), Some("fallback"));
+        assert_eq!(val_with_dlss(&p, "VICTORY_TEXTURE_MAX_SIZE", false).as_deref(), Some("1024"));
+    }
+
+    #[test]
     fn below_1080p_without_dlss_stays_1080p() {
         let mut p = Profile::default();
         p.apply_preset(Preset::Performance);
         p.output_resolution = "1280x720".into();
+        p.own_upscaler = "off".into();
         assert_eq!(val_with_dlss(&p, "VICTORY_OUTPUT", false).as_deref(), Some("1920x1080"));
         assert_eq!(val_with_dlss(&p, "VICTORY_OUTPUT", true).as_deref(), Some("1280x720"));
     }

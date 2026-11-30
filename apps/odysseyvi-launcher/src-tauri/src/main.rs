@@ -1058,7 +1058,7 @@ async fn send_diagnostics_now(app: State<'_, App>) -> R<diagnostics::SendOutcome
 
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.0.5";
+const BUILD_NAME: &str = "OdysseyVI 1.1.0B1";
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)

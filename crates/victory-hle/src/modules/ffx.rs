@@ -129,7 +129,7 @@ extern "system" fn create(
     // The console's upscaler refused it (an output it has no tables for): with DLSS the context is ours.
     // SAFETY: the title's description chain.
     if code != 0
-        && dlss()
+        && takes_contexts()
         && let Some(made) = unsafe { upscale_in(desc) }
         && make_own(context, made)
     {
@@ -137,7 +137,7 @@ extern "system" fn create(
             max_render = ?made.max_render,
             max_upscale = ?made.max_upscale,
             refused = code,
-            "the console's upscaler refused an upscale context: DLSS answers it"
+            "the console's upscaler refused an upscale context: DLSS or OdysseyVI's upscaler answers it"
         );
         return 0;
     }
@@ -210,10 +210,16 @@ extern "system" fn dispatch(context: *mut *mut c_void, desc: *const Header) -> u
                     "upscale dispatch"
                 );
             }
+            // OdysseyVI: our own upscaler answers contexts the console refused (and, asked
+            // for always, every dispatch): the title's FidelityFX then does not run.
+            let ours = dlss()
+                || REAL.load(Ordering::Relaxed) == 0
+                || own(id_of(context))
+                || own_upscaler() == OwnUpscaler::Always;
             // A list whose calls are written down (VICTORY_THIN=1) has no host list to record
             // into now: the upscale goes into its stream and runs at its place there.
             #[cfg(windows)]
-            if dlss() || REAL.load(Ordering::Relaxed) == 0 {
+            if ours {
                 let id = unsafe { context.as_ref() }.map_or(0, |&c| c as usize);
                 let (dispatch, textures) = for_dlss(id, d);
                 if victory_gpu::list::upscale_later(d.list, &dispatch, &textures) {
@@ -233,7 +239,7 @@ extern "system" fn dispatch(context: *mut *mut c_void, desc: *const Header) -> u
             // the title's own upscaler only when there is none: without a DLSS plugin the
             // title's FidelityFX runs as it did before this hook.
             #[cfg(windows)]
-            if (dlss() || REAL.load(Ordering::Relaxed) == 0)
+            if ours
                 && victory_gpu::list::upscale_stretch(
                 d.list,
                 d.colour.resource,
@@ -357,7 +363,7 @@ fn series_s() -> bool {
 }
 
 pub fn query_hook() -> bool {
-    dlss() || (series_s() && REAL_QUERY.load(Ordering::Relaxed) != 0)
+    takes_contexts() || (series_s() && REAL_QUERY.load(Ordering::Relaxed) != 0)
 }
 
 /// Apply the Series S floor even to sizes the real FidelityFX DLL returns.
@@ -806,6 +812,40 @@ mod tests {
 /// for the dispatches passed on.
 pub fn dispatch_address() -> usize {
     dispatch as *const () as usize
+}
+
+/// OdysseyVI's own upscaler (`VICTORY_OWN_UPSCALER`): off; `fallback` answers the upscale
+/// contexts the console's FidelityFX refuses (outputs other than 1920x1080 without DLSS);
+/// `always` also takes every dispatch, so the title's FidelityFX never runs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OwnUpscaler {
+    Off,
+    Fallback,
+    Always,
+}
+
+pub fn parse_own_upscaler(spec: Option<&str>) -> OwnUpscaler {
+    match spec.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("1" | "on" | "fallback") => OwnUpscaler::Fallback,
+        Some("always" | "2") => OwnUpscaler::Always,
+        _ => OwnUpscaler::Off,
+    }
+}
+
+pub fn own_upscaler() -> OwnUpscaler {
+    static MODE: std::sync::OnceLock<OwnUpscaler> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        let mode = parse_own_upscaler(std::env::var("VICTORY_OWN_UPSCALER").ok().as_deref());
+        if mode != OwnUpscaler::Off {
+            tracing::info!(?mode, "OdysseyVI's own upscaler (VICTORY_OWN_UPSCALER)");
+        }
+        mode
+    })
+}
+
+/// Whether the title's context calls are taken (DLSS, or our own upscaler).
+pub fn takes_contexts() -> bool {
+    dlss() || own_upscaler() != OwnUpscaler::Off
 }
 
 /// Whether a DLSS plugin was asked for and loaded.

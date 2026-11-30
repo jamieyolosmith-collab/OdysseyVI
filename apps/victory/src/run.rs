@@ -133,7 +133,7 @@ pub fn run(
             victory_hle::modules::ffx::set_real_dispatch(real);
             // With a DLSS plugin the title's context calls are looked at, and contexts the
             // console's DLL refuses are answered (`victory_hle::modules::ffx`).
-            if victory_hle::modules::ffx::dlss() {
+            if victory_hle::modules::ffx::takes_contexts() {
                 if let Some(real) = dll.export("ffxCreateContext") {
                     victory_hle::modules::ffx::set_real_create(real);
                 }
@@ -216,10 +216,10 @@ pub fn run(
                 victory_pe::ImportSymbol::Name { name, .. } if dll.eq_ignore_ascii_case(ffx::LOADER) => {
                     match name.as_str() {
                         "ffxDispatch" => Some(ffx::dispatch_address()),
-                        "ffxCreateContext" if ffx::dlss() => Some(ffx::create_address()),
-                        "ffxDestroyContext" if ffx::dlss() => Some(ffx::destroy_address()),
+                        "ffxCreateContext" if ffx::takes_contexts() => Some(ffx::create_address()),
+                        "ffxDestroyContext" if ffx::takes_contexts() => Some(ffx::destroy_address()),
                         "ffxQuery" if ffx::query_hook() => Some(ffx::query_address()),
-                        "ffxConfigure" if ffx::dlss() => Some(ffx::configure_address()),
+                        "ffxConfigure" if ffx::takes_contexts() => Some(ffx::configure_address()),
                         _ => None,
                     }
                 }

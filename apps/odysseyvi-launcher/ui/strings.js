@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.0.5",
+    version: "1.1.0B1",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -589,6 +589,20 @@ window.STR = {
   launch: {
     applied: "From command line: {list}",
     error: "Command line error: {e}",
+  },
+  lowend: {
+    title: "Low-end PC",
+    tip: "Settings for weaker PCs. Each one can be turned on or off; they apply the next time the game starts.",
+    tune: "Tune for this PC",
+    tuneDone: "Tuned for {gpu} ({vram} GB), {ram} GB RAM: {tier}.",
+    tuneNone: "Couldn't read this PC's graphics card: set things by hand below.",
+    tiers: { t4: "Lite mode, 720p, our upscaler", t6: "Lite mode, 1080p, our upscaler", t8: "1080p, our upscaler where needed", t12: "1440p, full textures" },
+    lite: ["Lite mode", "Textures up to 1024, smaller buffers, lowest render scale. For 4–6 GB cards and 16 GB RAM.", "Cuts video memory use a lot so textures stop going black, at the cost of sharpness up close."],
+    upTitle: ["OdysseyVI upscaler", "Lets 720p work without DLSS, or replaces the game's upscaler entirely.", "Off: the game's own upscaler (1080p only without DLSS). Where needed: ours takes over only when the game's refuses (720p, 936p, 1440p). Always: the game's FidelityFX never runs, which is faster but slightly softer in motion."],
+    upOpts: { off: "Off", fallback: "Where needed", always: "Always" },
+    sharp: ["Upscale sharpening", "How crisp our upscaler's image is (0 is a plain stretch).", "Contrast-adaptive sharpening, limited so edges don't ring or halo."],
+    cap: ["Frame-rate cap", "A steady cap feels smoother than a frame rate that keeps jumping.", "The game normally runs its clock at 30. A cap of 40 or 60 lets it go faster when your PC can; Unlocked removes the limit."],
+    capOpts: { 0: "Game's own", 30: "30", 40: "40", 60: "60", 1000: "Unlocked" },
   },
   graphics: {
     lead: "Resolution, NVIDIA DLSS upscaling, frame generation, sharpness, and display.",

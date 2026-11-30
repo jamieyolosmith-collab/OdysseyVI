@@ -325,10 +325,49 @@ pub(crate) fn record(
 /// shortcut: no temporal accumulation, sharpening or use of the depth and
 /// motion inputs: an image, not the upscaler's quality.
 const STRETCH: &str = r#"
-cbuffer Sizes : register(b0) { float2 scale; float2 texel; };
+cbuffer Sizes : register(b0) { float2 scale; float2 texel; float4 tune; };
 Texture2D<float4> source : register(t0);
 RWTexture2D<float4> target : register(u0);
 SamplerState bilinear : register(s0);
+float luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
+// OdysseyVI: a sharper upscale (tune.x > 0): Catmull-Rom from five bilinear taps, then
+// contrast-adaptive sharpening of what it adds over the plain filter, kept inside the
+// four nearest texels' range so edges do not ring. tune.x is the strength, 0 to 1.
+float4 sharp(float2 at, float2 size) {
+    float2 pos = at * size;
+    float2 base = floor(pos - 0.5) + 0.5;
+    float2 f = pos - base;
+    float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    float2 w3 = f * f * (-0.5 + 0.5 * f);
+    float2 w12 = w1 + w2;
+    float2 inv = 1.0 / size;
+    float2 t0 = (base - 1.0) * inv;
+    float2 t3 = (base + 2.0) * inv;
+    float2 t12 = (base + w2 / w12) * inv;
+    float4 c = source.SampleLevel(bilinear, float2(t12.x, t0.y), 0) * (w12.x * w0.y)
+             + source.SampleLevel(bilinear, float2(t0.x, t12.y), 0) * (w0.x * w12.y)
+             + source.SampleLevel(bilinear, t12, 0) * (w12.x * w12.y)
+             + source.SampleLevel(bilinear, float2(t3.x, t12.y), 0) * (w3.x * w12.y)
+             + source.SampleLevel(bilinear, float2(t12.x, t3.y), 0) * (w12.x * w3.y);
+    float wsum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    c /= max(wsum, 1e-5);
+    int2 p = int2(base - 0.5);
+    int2 hi = int2(size) - 1;
+    float4 a = source.Load(int3(clamp(p, 0, hi), 0));
+    float4 b = source.Load(int3(clamp(p + int2(1, 0), 0, hi), 0));
+    float4 d = source.Load(int3(clamp(p + int2(0, 1), 0, hi), 0));
+    float4 e = source.Load(int3(clamp(p + int2(1, 1), 0, hi), 0));
+    float4 lo4 = min(min(a, b), min(d, e));
+    float4 hi4 = max(max(a, b), max(d, e));
+    float4 soft = source.SampleLevel(bilinear, at, 0);
+    // Flat areas sharpen fully, high-contrast edges less (as CAS does), by luma ratio so
+    // it holds for HDR colour too.
+    float adapt = saturate(luma(lo4.rgb) / max(luma(hi4.rgb), 1e-4));
+    float4 outc = c + (c - soft) * (tune.x * 1.5 * sqrt(adapt));
+    return clamp(outc, lo4, hi4);
+}
 [numthreads(8, 8, 1)]
 void stretch(uint3 id : SV_DispatchThreadID) {
     // Groups are 8 by 8: the last ones reach past a size that is not a
@@ -342,7 +381,11 @@ void stretch(uint3 id : SV_DispatchThreadID) {
     uint sw, sh;
     source.GetDimensions(sw, sh);
     at = min(at, scale - 0.5 / float2(sw, sh));
-    target[id.xy] = source.SampleLevel(bilinear, at, 0);
+    if (tune.x > 0.0) {
+        target[id.xy] = sharp(at, float2(sw, sh));
+    } else {
+        target[id.xy] = source.SampleLevel(bilinear, at, 0);
+    }
 }
 "#;
 
@@ -379,7 +422,7 @@ fn make_stretch(device: &ID3D12Device) -> windows::core::Result<Stretch> {
             Constants: D3D12_ROOT_CONSTANTS {
                 ShaderRegister: 0,
                 RegisterSpace: 0,
-                Num32BitValues: 4,
+                Num32BitValues: 8,
             },
         },
         ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
@@ -418,6 +461,23 @@ fn make_stretch(device: &ID3D12Device) -> windows::core::Result<Stretch> {
             next: 0,
         })
     }
+}
+
+/// OdysseyVI: the sharper upscale's strength (`VICTORY_UPSCALE_SHARP`, 0 to 1; 0 or unset is
+/// the plain bilinear stretch).
+fn sharpness() -> f32 {
+    static SHARP: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *SHARP.get_or_init(|| {
+        let v = std::env::var("VICTORY_UPSCALE_SHARP")
+            .ok()
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .map_or(0.0, |v| v.clamp(0.0, 1.0));
+        if v > 0.0 {
+            tracing::info!(strength = v, "the upscaler's stretch is sharpened (VICTORY_UPSCALE_SHARP)");
+        }
+        v
+    })
 }
 
 /// A typeless colour format as the typed one shaders read and write.
@@ -483,6 +543,10 @@ pub(crate) fn record_stretch(
         rendered[1] as f32 / from.Height as f32,
         1.0 / width as f32,
         1.0 / height as f32,
+        sharpness(),
+        0.0,
+        0.0,
+        0.0,
     ];
     let read = D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: typed(from.Format),
@@ -515,7 +579,7 @@ pub(crate) fn record_stretch(
         list.SetDescriptorHeaps(&[Some(p.views.clone())]);
         list.SetComputeRootSignature(&p.root);
         list.SetPipelineState(&p.pipeline);
-        list.SetComputeRoot32BitConstants(0, 4, sizes.as_ptr().cast(), 0);
+        list.SetComputeRoot32BitConstants(0, 8, sizes.as_ptr().cast(), 0);
         list.SetComputeRootDescriptorTable(1, gpu);
         list.Dispatch(width.div_ceil(8), height.div_ceil(8), 1);
     }

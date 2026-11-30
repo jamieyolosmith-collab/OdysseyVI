@@ -8,4 +8,7 @@ src-tauri/gen/
 dist/
 # Copied by the build from the launcher assets folder (src-tauri/build.rs):
 # the owner's art and sound, kept out of the text-only repository.
-ui/assets/
+ui/assets/*
+# OdysseyVI's own logo and background are committed, so every build has them.
+!ui/assets/logo-v-256.png
+!ui/assets/default-bg.jpg
