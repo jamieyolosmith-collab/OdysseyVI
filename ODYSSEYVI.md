@@ -1,0 +1,486 @@
+# OdysseyVI 1.0.4
+
+- **Updates itself.** Each time the launcher opens it asks this repository's GitHub Releases for the
+  newest version (one request). A newer one is offered: Update now / Later / Skip this version.
+  Update now downloads the release zip, unpacks it, and a small script waits for the launcher to
+  close, keeps a copy of the current version (%LOCALAPPDATA%\\OdysseyVI\\previous), copies the new one
+  over the install and starts it again. Settings, saves, ports and caches are elsewhere and stay.
+- **Going back.** Help > Version & updates: Check for updates, Update to …, Go back to (the version
+  kept before the last update), All versions. After an update the launcher says how it went.
+- Builds now run on GitHub (Actions) for every push; a version tag publishes the release.
+
+# OdysseyVI 1.0.3
+
+- **Textures while driving now works on a controller too**: without native keyboard controls a
+  small watcher reads the game's own vehicle action (4 times a second) and tells texture streaming
+  when you're driving.
+- **Saving, traced further**: besides XGameSave, every write the game makes on its own drives (its
+  storage drive Z:) is logged: each refused one as "title storage: write refused" with Windows'
+  reason, and the first 40 that work. Between this and 1.0.2's "game save" lines, the next
+  "Couldn't autosave" shows where it goes wrong.
+
+# OdysseyVI 1.0.2
+
+- **Autosave: every save step is logged** (lines "game save": provider, quota, container, submit
+  with sizes, and "game save: refused" with the code when something says no). The last log showed
+  no save errors at all, so this is to see where "Couldn't autosave" comes from on the next run.
+- **Low memory mode** (Engine & Textures, on by default): kept snapshots 128 MB (was 256),
+  DirectStorage staging 128 MB (was 256), spare uploads at most 256 MB on High Quality / 4K (was
+  512), texture cache in memory 384 MB (was 768). About 1 GB less of the PC's memory.
+- **Textures while driving**: with textures waiting (64+ due), driving gets twice the texture
+  bytes and time per frame (VICTORY_TEXTURE_DRIVE_BOOST=0: off). Driving is told by native keyboard
+  controls (the game's vehicle actions); with a controller only, it stays as before.
+- **Frame generation**: the Graphics page's Lossless Scaling row now has Get Lossless Scaling
+  (Steam) and how to use it; its status is checked when Graphics opens. (FSR 3 frame generation from
+  the tapin fork needs their FidelityFX and present layers, about 2,000 lines on parts this engine
+  doesn't have, so it isn't ported blind.)
+- **Screenshots page** (Library): the launcher takes screenshots itself (in game: Win+Alt+V >
+  Screenshot; it goes back to the game first) into Pictures\OdysseyVI, and lists those with Windows'
+  own (Pictures\Screenshots, Videos\Captures), newest first, with thumbnails; Open, Copy (to paste
+  into Discord), Delete, Open folder. (F12 in the engine was never implemented.)
+- **Activity page** (Library): every session's length, average fps, version/port, mode and whether
+  it closed early; totals (all, this week, sessions, average fps, early closes).
+- **Discord status**: "Playing OdysseyVI 1.0.2 · Performance · 58 fps" with a timer, through the
+  Discord app's local connection; needs a (free) Discord application ID, with steps on the page.
+
+# OdysseyVI 1.0.1
+
+- **Installer**: the release zip has Install.cmd. It installs to %LOCALAPPDATA%\Programs\OdysseyVI
+  (no administrator), adds Start menu and desktop shortcuts and an entry in Settings > Apps (Uninstall,
+  which asks before removing settings and caches and always keeps saves), then starts it. Running it
+  from inside the zip says to extract first. Updating = running a newer Install.cmd.
+- **Benchmark** (menu > Game > Benchmark): 60 seconds of play, average fps, worst 5% and lowest, kept
+  with version, port, mode and a note; the fastest highlighted. Readings come from the game window's
+  frame counter every 0.4 s while it runs.
+- **Settings per port**: switching ports in Your ports keeps the current port's settings and brings
+  back the next one's (paths, GDKX, texture cache, keys and launcher options stay shared).
+- **Controller in the launcher**: D-pad/left stick moves between buttons, A presses, B goes back,
+  Start plays, LB/RB scroll. Only while the game isn't running.
+- **After an update**: the first launch prepares graphics in the background (prebuild) when the cache
+  is cold; Play turns into "Play when ready" and starts the game as soon as it's done.
+- Help: two more entries (installing/updating/uninstalling, comparing with Benchmark).
+
+# OdysseyVI 1.0.0
+
+From here on there's one product with version numbers (1.0.0, 1.0.1, …) instead of numbered test
+builds. `Build-OdysseyVI.cmd` builds it (for any AVX2 CPU) and makes `OdysseyVI-1.0.0.zip`, ready to
+share; `dist\OdysseyVI\OdysseyVI.exe` runs it here. Update checks compare versions (a release tagged
+`1.0.1` or `OdysseyVI 1.0.1` is newer than this).
+
+## New in 1.0.0
+- **First-run guide**: three steps (choose the game, check this PC, pick how it looks), shown until
+  the game is chosen.
+- **Checks before Play**: Windows 10 without the Direct3D 12 runtime (with an Install button), running
+  from a temporary/zip folder, less than 6 GB of memory free (naming the programs using the most),
+  less than 4 GB free on the game's or a cache's drive. Play anyway / Not now / Don't check again.
+- **Each port keeps its own shader cache** (`%LOCALAPPDATA%\victory\cache-odyssey` for this one,
+  `cache-<name>-<hash>` for others; set with VICTORY_CACHE_DIR), so one never picks up another's.
+  (The first run after updating prepares graphics once.)
+- **Crash catcher**: if the game closes within 90 s, the launcher reads the log and says why
+  (Windows 10 runtime, no AVX2, graphics card lost, memory, temporary folder, a crash), with
+  **Make a report**: a zip in Downloads with the log, settings (no tokens) and PC details.
+- **Graphics preparing**: the stats window opens by itself while pipelines are being made and closes
+  ~6 s after they're done (unless you press F10; VICTORY_OVERLAY_AUTO=0 turns it off).
+- **Looks**: covers for each port, one entrance on start, menus that slide in, Last session time
+  under Play, the menu grouped into Game / Library / Advanced, version beside the name.
+
+# OdysseyVI
+
+- Help page (top bar Help, or the menu): 17 common problems we have met, each a row that opens to
+  why it happens and the steps to fix it, with buttons to the right place (log, Setup, Market,
+  Controls, Graphics). Search box and Close all.
+
+# OdysseyVI
+
+- The home screen keeps the whole dashboard on the right again (This PC, PortWatch news,
+  Before you drive off, Keys, Setup): two columns on wide windows (1920 px), one scrolling column on
+  smaller ones. The drawer holds only the game's files and options.
+
+# OdysseyVI: a game launcher, not a tool
+
+- Home page rebuilt like a game launcher: the key art fills the window with a cinematic fade; the
+  title set large in Bahnschrift Condensed (Windows' own face); one warm Play button with the
+  graphics mode (a segmented control, ★ marks the best for this PC) beside it; Your ports below;
+  PortWatch news on the right. Glows, grain and the animated ribbons are gone.
+- Game files & options drawer: game folder, console profile, GDKX, engine, This PC, Setup, tips and keys.
+  Setup stays on the front page only when this PC can't play without it (Windows 10 runtime).
+- Top bar: quiet text tabs (Market, Controls, Settings).
+- Menus and Market in the same style (sun-coloured main buttons, quiet panels, display headings).
+- Microsoft GDKX shown as Optional: "Not needed: the game runs without it, using the built-in tiling."
+
+# OdysseyVI
+
+## Your ports (home screen)
+A row above Play with every port this launcher can run:
+- this build (its own engine),
+- every Market fork you've downloaded and built (found in %LOCALAPPDATA%\OdysseyVI\market),
+- builds you add by hand with **+ Add** (pick any bin\victory.exe, e.g. an older Odyssey; named after its folder).
+Click one to use it (the Play button then starts it); its ▶ selects and plays at once; ✕ removes a
+hand-added one from the list (files stay). Saved in market.json (`saved_engines`). Refreshes after
+Market downloads/builds.
+
+# OdysseyVI
+
+- Keyboard: screens that read only the pad (the "Couldn't autosave" alert) can now be closed:
+  in menus (native controls), Enter is also the pad's A and Backspace its B. Keys card says so.
+
+# OdysseyVI
+
+## Windows 10 fix (from tiadiff/VIctory-NVIDIA-LowStutter)
+Windows 10's own Direct3D 12 stops at shader model 6.5; the engine's shaders are 6.6, so every
+pipeline was refused and the game closed within seconds (a friend's RTX 3070 log: "Unsupported
+bit-flag set (root signature flags c00)"). victory.exe now exports D3D12SDKVersion / D3D12SDKPath
+(.\D3D12\), delay-loads d3d12.dll and, first thing in main, asks Windows for the version of the
+D3D12Core.dll beside it, or for Windows' own where there is none (as LowStutter learned the hard way).
+The build script fetches Microsoft's D3D12Core.dll 1.614.1 from nuget.org (SHA-256 and signature checked).
+
+## Setup card (home screen)
+Checks this PC and installs with one click (an administrator PowerShell window you can watch):
+- Direct3D 12 runtime: needed on Windows 10 (shown at the top in amber when missing), into the engine's D3D12 folder.
+- Git, Rust, Visual Studio C++ Build Tools: only for building Market forks; "Install all three".
+Uses winget; says so if winget (App Installer) is missing. "Check again" re-checks.
+
+# OdysseyVI
+
+- Texture cache limit 200 GB by default (slider up to 400 GB). New profile field
+  `texture_cache_limit_gb`, so a saved 100 from Odyssey19 doesn't carry over.
+
+# OdysseyVI (test build, VI look)
+
+Carries on from the OdysseyVI release look; tuned for this PC again (Zen 4 code).
+
+## Texture cache on disk (Engine & Textures → Texture cache)
+The engine's texture store (`VICTORY_TEXTURE_STORE`), now on by default: every texture read whole
+has its full-detail levels kept on disk; when the title later views it from a smaller level
+(streamed in again, this run or a later one) the host copy is made whole at once from the cache
+instead of waiting seconds for the larger levels.
+- Folder: automatic `D:\OdysseyCache\textures` (or `%LOCALAPPDATA%\OdysseyVI\texture-cache` with no D:),
+  or any folder you choose.
+- Size limit (default 200 GB, up to 400): at each start the least recently used files go until it's
+  under 90%; while running, nothing more is written once full. Index rewritten without removed files.
+- RAM: holds 768 MB of it in memory (`VICTORY_TEXTURE_STORE_KEPT_MB`; the engine default was 4 GB),
+  at most 512 MB queued for writing (more is skipped, never waited for).
+- Page shows used / files / free space, Refresh, Clear cache.
+- It fills as you play: first visit to an area is as before; later visits are sharp at once.
+- Its line is in the memory log lines ("texture store ... folder N MB of G GB").
+
+## Market: PortWatch submissions
+The launcher reads PortWatch VI's GitHub issues (all of them the first time, then only those
+changed since) and lists every repo linked in them under "Submitted on PortWatch", newest first,
+with the issue title, a Submission link and Add to my list. Stays updated on its own with the
+Market's checks (1 extra request per check). PortWatch chip filter added.
+
+# OdysseyVI (release, for reference)
+
+A normal program anyone can run: unzip, start OdysseyVI.exe, pick the game's .exe, press Play.
+
+## Making the release zip (once, on a PC with Rust)
+Run `Build-OdysseyVI.cmd`. It builds the engine (for any AVX2 CPU, not just a Ryzen 7600X),
+the launcher, and makes **OdysseyVI-Release.zip** (OdysseyVI.exe, bin\victory.exe, README.txt).
+That zip is what you share: nobody else needs Rust or to build anything.
+
+## What's new over Odyssey18
+- New name, synthwave sunset look (pink/orange), new VI logo (window icon too).
+- Built-in sunset background; **Change background** (bottom-left) picks your own, **Default background** goes back.
+- **PortWatch news** on the home screen: the latest posts from PortWatch VI (from its public
+  tracker on GitHub, every 10 minutes), click to read, plus Follow on X.
+  (Reading X itself needs a paid X API key, so the feed comes from PortWatch's own data.)
+- **Market, expanded**: 11 forks listed (Belobug removed: GitHub took it down), filters
+  (NVIDIA, AMD, Has a release, Downloaded, This week), sort (updated, stars, A–Z), "Fork of" shown.
+  Repo details come from GitHub's search API (its own allowance), so without a token it checks every
+  31 minutes; with a free token every minute, and it also finds forks of every fork in your list.
+  If GitHub's limit runs out mid-check, the last good list stays.
+- Update check: release tags like `OdysseyVI-2` are offered as updates.
+
+# OdysseyVI (emerald)
+
+## New: Market
+A **Market** button (top bar) lists other people's VIctory ports from GitHub:
+your list (tapin, LowStutter, Marvisak's VIctory, the AMD forks and more) plus
+**Discovered**: recently pushed forks of VIctory and Vertex.
+
+Each fork shows its stars, last update, newest commits and release. Buttons:
+- **Download**: their latest release (zip or exe) if they publish one, otherwise their source,
+  into `%LOCALAPPDATA%\OdysseyVI\market\<owner>__<repo>`.
+- **Build**: for source downloads, opens a window running `cargo build --release -p victory`
+  (needs Rust and the VS Build Tools). Press **Check GitHub** when it says Finished.
+- **Use this engine**: the launcher starts the game with that fork's `victory.exe`.
+- **Back to Odyssey engine**: one click back.
+- Re-download, Folder, GitHub, Delete, Hide. **Add a fork** takes any GitHub link.
+
+Nothing is merged into Odyssey and nothing runs until you choose it. Forks are unchecked
+code with full access to your PC: use ones you trust.
+
+**Odyssey updates**: put the repo where you publish Odyssey releases in the Market page;
+when a release numbered higher than 18 appears, the Market button glows and offers the download.
+
+The Market re-checks GitHub by itself while the launcher is open: every 35 minutes without a token
+(GitHub allows 60 requests an hour; one check is about 33), or every minute with a free GitHub token
+(5000 an hour; paste it in the Market page, it needs no permissions). The token is kept in
+`%LOCALAPPDATA%\\OdysseyVI\\market.json` and is passed to curl on stdin, not the command line.
+Uses Windows' built-in `curl.exe` and `tar.exe`: no new crates.
+
+## Also
+- Odyssey17's fix stays: E5 render targets back to RGBA16F (black patches).
+- Background picture: `background.jpg/.png/.webp` in `%LOCALAPPDATA%\OdysseyVI`.
+
+# OdysseyVI
+
+Indigo launcher. Each new build goes up one number and gets a new colour.
+
+## What OdysseyVI changes
+
+| Change | Why |
+|---|---|
+| Upload buffers reused (`host.rs`, `HostList::upload`) | Every texture copy the engine recorded made a brand-new upload buffer, made it resident and (with card steps on) waited for it to be mapped, then threw it away; the code itself said "one buffer per copy; pool them once uploads are frequent". Now buffers up to 16 MB come from a pool by power-of-two size and go back when the list is reset (its work done on the card); up to 96 MB of each kind kept, none when Windows' commit is critical. `VICTORY_UPLOAD_POOL=0` undoes it. |
+| Launcher home page redesigned | Two columns: the controls, plus a dashboard with this PC's hardware (RAM shown in amber below 32 GB), what to do before driving off, and the keys. The mode that fits your graphics card is marked "Best for your PC" (it said Balanced was recommended). Mode cards say "Game upscaler" when the DLSS plugin is not there. The stats key shown is F10. Warning badges are amber again. |
+
+## Odyssey14 changes (from the Odyssey12 run log, 29 Nov 2026 03:27-03:47)
+
+The log of your last session showed where the remaining freezes come from: new GPU and upload memory made resident
+was waited for 451,000 times, 266 seconds in total over about 20 minutes, the longest wait 0.75 s. Much of that
+memory is pool blocks of 64 MB that were freed and made again, because under the PC's memory pressure (which a 24 GB PC
+is in all the time) the pools kept only 1-2 empty blocks.
+
+| Change | Why |
+|---|---|
+| Empty texture blocks are kept under RAM pressure while the card has room (`pool.rs`) | They are VRAM, not RAM: dropping them freed no RAM, and making them again cost a resident wait each time. Up to the Performance mode's 6 spare blocks while VRAM is under 85 %. Undo: `VICTORY_POOL_KEEP_PRESSED=0`. |
+| 3 empty staging blocks kept under RAM pressure (was 1) | Fewer 64 MB upload blocks made and freed while textures stream in, for up to 128 MB more RAM. `VICTORY_STAGING_PRESSED_SPARES=1` undoes it. |
+| `VICTORY_TEXTURE_LOOK_MS=1000` | A texture whose memory had not arrived was looked at again only every ~4 s: the log had a mean of 5.2 s from the last such look to its upload. Now at least once a second, so textures appear sooner while driving. |
+| Profile version 9 -> 10 | Saved settings pick these up. |
+
+Everything from Odyssey13 is kept (R11G11B10 lighting targets, Resizable BAR windows, the optional trainer build).
+
+## Odyssey13 changes
+
+| Change | Why |
+|---|---|
+| `VICTORY_E5_TARGETS=r11g11b10` (ported from VIctoryUnified, `resource.rs`) | The game renders some lighting targets in a format PCs cannot render to. The stand-in was 64-bit RGBA16F; now it is 32-bit R11G11B10, half the memory and bandwidth. VIctoryUnified measured 60.2 -> 51.2 ms a frame on an RTX 4060 8 GB with no banding. Undo: `VICTORY_E5_TARGETS=0`. |
+| `VICTORY_WINDOWS_BAR_MB=1024` | Up to 1 GB of the game memory that shaders read is kept in VRAM that the CPU writes directly, instead of copied up each frame. Needs **Resizable BAR** (see below); without it nothing changes. VIctoryUnified measured 59.8 -> 48.8 ms on a 4060. Undo: `VICTORY_WINDOWS_BAR_MB=0`. |
+| Trainer (new, opt-in build: `Build-OdysseyVI.cmd trainer`) | See "Trainer" below. |
+| Profile version 8 -> 9 | Saved launcher settings pick these up. |
+
+### Resizable BAR
+
+Check: NVIDIA Control Panel -> System Information -> "Resizable BAR: Yes". If it says No: enter the BIOS and turn on
+"Above 4G Decoding" and "Re-Size BAR Support" (on AM5 boards often under Advanced -> PCI Subsystem), and make sure Windows
+boots in UEFI mode (CSM off). Your RTX 3070 Ti supports it.
+
+### Trainer (experimental)
+
+Build it with `Build-OdysseyVI.cmd trainer` (the normal build has no trainer). Hold **Ctrl** with the game in front:
+
+| Keys | Does |
+|---|---|
+| Ctrl+F5 | health and armour (the game's own cheat) |
+| Ctrl+F6 / Ctrl+Shift+F6 | clear the wanted level / never wanted on-off |
+| Ctrl+F7 | raise the wanted level by one |
+| Ctrl+F8 | spawn a vehicle in front of you (the game's nine vehicle cheats in turn) |
+| Ctrl+F9 / Ctrl+Shift+F9 | next weather / let the weather run again |
+| Ctrl+F12 / Ctrl+Shift+F12 | one hour later / stop or start the clock |
+
+How: ported from Leonida Continued's game actions (ProjectLeonida/mandy, GPL-3.0). The game's own cheat functions are
+found by their code and run on the game's own thread, where its typed cheats run. Neither Leonida nor this port has been
+tried in the running game yet, and it was not compiled here: if the trainer build fails, use the normal build. What it
+did is logged to `%TEMP%\odyssey-trainer\log.txt`. Back up your saves first: the game may mark a save as cheated.
+
+**Money:** no money function has been found in the game's code yet. For testing, Cheat Engine works because the game's
+code runs inside `victory.exe`: attach to `victory.exe`, search your cash as a 4-byte value, spend or earn some, search
+the new value, and edit the address that is left. Single player only.
+
+## Odyssey12 changes (from the Odyssey11 run log, 29 Nov 2026 03:00-03:15)
+
+After the shader queue was empty the picture was right, but textures could not keep up while driving. The log shows
+why: our side uploads each texture within about 70 ms of it being there, but half-streamed textures took 28 s on
+average to be shown whole, and textures waiting for the game to stream them in 27 s. The game's streaming is the slow
+part. On the console its files are unpacked by hardware; here our DirectStorage workers read and unpack them (zlib,
+BCPack) on the CPU, and with every core busy they only got an ordinary share of it.
+
+| Change | Why |
+|---|---|
+| `VICTORY_DSTORAGE_PRIORITY=above` (new engine switch, `dstorage.rs`) | Half of the 12 streaming workers run above normal priority, so the game's files are read and unpacked ahead of other work. The other half stay normal so a streaming burst cannot take every core from the frame. Expect a small fps cost while streaming hard. `VICTORY_DSTORAGE_PRIORITY=0` undoes it. |
+| Partly streamed textures read again every 3 frames (was 6) | Newly streamed sharper levels appear sooner. Costs some CPU for the extra reads. |
+| Profile version 7 → 8 | Your saved launcher settings pick these up on first start. |
+
+## Odyssey11 changes
+
+| Change | Why |
+|---|---|
+| Default build is the fast engine again (no diagnostics) | Odyssey8's fast build ran smoother; Odyssey9/10 went back to the diagnostics build only to get the F2 panel. |
+| Stats without diagnostics: the engine's own stats window (`VICTORY_DEV_OVERLAY=1`, F10 hides it) | Shows FPS, frame time, the last 30 s low/high/mean, CPU per core, GPU, VRAM and RAM, sampled twice a second on its own thread. It was in the engine but switched off. The launcher turns it on with the Performance HUD setting. |
+| `Build-OdysseyVI.cmd hud` still builds the detailed F2 panel | In that build the stats window stays off so the two do not overlap (`overlay.rs`). |
+| Landing threads 3 → 4 on a 12-thread CPU | Landing what shaders wrote took 10-14 ms a frame in your Odyssey9 log; more landing threads measured 17.1 → 22.0 fps upstream (AnyXboxX #469, bigger CPU). `VICTORY_LAND_THREADS=3` undoes it. |
+| Profile version 6 → 7 | Your saved launcher settings pick these up on first start. |
+
+Everything from Odyssey10 is kept: texture cap 2048 (shorter VRAM residency waits), 24 ms texture staging, backlog
+catch-up, faster in-game texture upgrades, shader compile threads at below-normal priority.
+
+## Odyssey10 changes (from the Odyssey9 run log, 29 Nov 2026 02:26-02:37)
+
+Odyssey9 worked: the shader queue emptied in the menu. Two problems remained.
+
+**Freezes.** Each time the game creates new GPU memory, the engine waits for Windows to make it resident (a safety step
+against crashes). Over the session that wait came to 90 s in total, and the longest single wait was 0.75 s. It gets slow when
+the card is near its memory budget, and Odyssey8 raised the texture cap, which pushed VRAM from 5.0 to 5.9 of 6.8 GB.
+
+**Slow textures.** About 5,600 textures were waiting to be uploaded, and each frame uploaded only 16 ms worth (~38 MB).
+
+| Change | Why |
+|---|---|
+| `VICTORY_TEXTURE_MAX_SIZE` back to 2048 | Lower VRAM use, so the residency waits behind the freezes stay short. Smaller textures also upload faster. |
+| Texture staging 16 → 24 ms a frame (Performance) | More textures uploaded per frame. |
+| `VICTORY_TEXTURE_CATCHUP=1` (Performance) | While 1,000+ textures are waiting, triple time and bytes until the backlog drains. Frames get slower while it does. |
+| Game setting `maxTexUpgradesPerFrame` 12 → 32 | The game swaps in sharper texture levels faster. |
+| Profile version 5 → 6 | Your saved launcher settings pick these up on first start. |
+
+**NVIDIA tip:** NVIDIA Control Panel → Manage 3D settings → Shader Cache Size → set it to 10 GB or Unlimited. About 1,600 shaders are
+compiled every launch; a full driver cache makes that slower.
+
+What software cannot fix: textures whose memory the game itself has not streamed in yet waited 23 s on average. That is the game
+streaming slowly while RAM is full. 32 GB RAM is the fix for that part.
+
+## Odyssey9 fixes (from the Odyssey8 run log, 29 Nov 2026 02:03-02:08)
+
+The broken picture in Odyssey8 was missing draws, not bad textures: once you started driving, 600-2,000 draws a frame
+were dropped because their pipelines were still being compiled ("dropped ... without a host pipeline (1810 being made)").
+About 1,600 pipelines have to be compiled every launch: those with static samplers are never kept in the pipeline
+library, on purpose (NVIDIA puts sampler positions into the compiled pipeline). The compile threads ran at the
+lowest priority, and with the CPU at 100 % they barely got any time, so the queue took minutes to drain.
+
+| Change | Why |
+|---|---|
+| `VICTORY_PIPELINE_LOWEST=0` in Performance mode | Compile threads run below normal instead of lowest, so the queue drains in a fraction of the time. Costs some CPU while the queue is full. |
+| Library saves every 60 s on 24 GB (Odyssey6-8: up to 600 s) | A session closed before the first save lost the pipelines it compiled. Saves still do not hold frames up. |
+
+Tip: give it a minute in a quiet spot after loading so the queue empties before driving fast.
+
+Earlier changes, renamed from Odyssey6/7/8. Everything below "Odyssey6/7 history" is still in this build.
+
+## Odyssey8 changes (found from your own run log, 29 Nov 2026)
+
+Your log showed the game running the **diagnostics** engine: `target\odyssey` has no `victory.exe` (its final
+link step never finished), so the `diag` build was used. That build adds counters and the F2 panel to every frame.
+
+| Problem | Change |
+|---|---|
+| Optimised build never finished linking on 24 GB | `Cargo.toml` `[profile.odyssey]`: thin LTO instead of fat LTO + 1 codegen unit. Far less RAM and time to link. |
+| A failed optimised build left you on the slow diagnostics one | `Build-OdysseyVI.cmd`: if the optimised build fails, it builds the plain release engine (still without diagnostics) and saves the error to `build-error.log`. `dist\OdysseyVI\bin\build.txt` says which engine you got. |
+| Road and ground textures blurry at a distance | Game setting `anisotropicFiltering` 8 → 16 in Performance mode (cheap on an RTX 3070 Ti). |
+| Close textures capped at 2048 | `VICTORY_TEXTURE_MAX_SIZE` 2048 → 4096 (your log: VRAM 5.0 of 6.6 GB used, so there is room). |
+| Old values stuck in your saved launcher profile | Profile version 4 → 5: your saved settings are rebuilt from the new Performance mode on first start (game path, mouse and volume kept). |
+
+**F2 stats panel:** on by default. `Build-OdysseyVI.cmd` builds the optimised engine with the panel (FPS, GPU, VRAM, CPU, RAM;
+F2 hides it). The panel's bookkeeping costs some CPU; `Build-OdysseyVI.cmd fast` leaves it out for the most fps.
+
+What the log says limits fps (per frame, submitting thread, about 50 ms): ~17 ms bringing copies of game memory up to
+date (88 % of them turn out unchanged), ~10 ms copies in the card's memory, the rest waiting on the GPU. Textures:
+partly streamed textures took 17 s on average to be shown whole, because the game itself streams slowly while RAM is
+full ("host memory pressure" from minute 3). More RAM is still the biggest single fix.
+
+## Odyssey6/7 history
+
+Vertex, tuned for one PC: **RTX 3070 Ti (8 GB) · Ryzen 5 7600X (6C/12T) · 24 GB DDR5**,
+with the launcher re-themed green and renamed OdysseyVI.
+
+> **Read this first.** This is source code, not a pre-built program, and none of it has been
+> compiled or run: the edits were made on a Linux machine with no Windows toolchain, no GPU and
+> no game files. Every performance change below is reasoned from the code and the project's own
+> notes, **not benchmarked**. Treat them as a starting point and A/B them (section 4).
+
+## 1. Build (Windows 10/11)
+
+Needs: Rust via rustup (the repo pins its own toolchain), Visual Studio Build Tools with the
+"Desktop development with C++" workload and Windows SDK, WebView2 (already on Windows 11), Git not required.
+
+    Build-OdysseyVI.cmd
+
+Result: `dist\OdysseyVI\OdysseyVI.exe` (the green launcher) and `dist\OdysseyVI\bin\victory.exe` (the engine).
+The engine uses fat LTO, so the first build is slow and memory-hungry; close other programs.
+By default the engine is built **without diagnostics** (least CPU work). `Build-OdysseyVI.cmd hud` adds the
+F2/F3 performance panel (costs some CPU), `Build-OdysseyVI.cmd safe` uses the project's ordinary `diag` profile
+with diagnostics (use it if the optimised build misbehaves).
+
+## 2. What changed
+
+| Where | Change | Why |
+|---|---|---|
+| `Cargo.toml` | New `[profile.odyssey]`: `lto = "fat"`, `codegen-units = 1` (release/diag untouched) | Cross-crate inlining on the CPU-bound submission thread. No `panic = "abort"`: `victory-gpu/src/land.rs` uses `catch_unwind`. |
+| `.cargo/config.toml` | `-C target-cpu=znver4` for `x86_64-pc-windows-msvc` | Code generated for Zen 4. **The binaries then only run on Zen 4 / Ice Lake or newer.** Use `x86-64-v3` or delete the block to build for other PCs. |
+| `settings.rs` Performance preset | LOD bias `-0.79` → `-0.58`; texture room 94→90 %, spares 8→6, mip check 4→6 frames, stage 18→16 ms; card buffers 1536→1024 MB, windows 1024→768 MB; title detail distance 0.75→0.65, grass 0.5→0.25 | `-0.58` = log2(2/3), correct for the 2/3 render scale. Room/spares are the project's 8 GB entry. 1024/768 buffers are the README's Performance row and are reserved out of texture room, so smaller is safer on 8 GB (least certain change). Shorter detail distance means fewer draws for the CPU and GPU. |
+| `settings.rs` `first_run()` | A first launch starts in Performance (Series S profile, 1080p, DLSS Quality) with the HUD off | The default was the 12 GB Balanced mode. |
+| `tune.rs` | Auto Tune no longer overrides an 8 GB card to 85 % / 4 spares | Keeps it consistent with the preset. |
+| `profiles/best.json` | New entry `rtx3070ti-8gb-7600x` (matches your GPU/CPU/RAM exactly) | Marked "not benchmarked yet" in the UI. |
+| Launcher UI | Green theme, name OdysseyVI (window title, brand, texts), new logo/icon | Colours were remapped by hue across `style.css` and the animated background. |
+| Tests | Preset assertions updated; new tests for the first-run profile and the best.json match | Not run (see top). |
+
+Unchanged on purpose: **DLSS preset K** (NVIDIA says presets M/L cost more on RTX 20/30 cards),
+DLSS Frame Generation (off: it needs an RTX 40 series), thread-pool sizes for 12 threads
+(6/4/3/4 from the launcher's `< 16 threads` tier; no evidence to change them).
+
+## v2: what changed after the first test (21 fps, GPU 88 %, CPU 100 %, VRAM 5.6/6.6 GB, RAM 21.6/23.1 GB)
+
+| Problem seen | Change | Why |
+|---|---|---|
+| Textures slow to arrive, blurry road | Mip check 12→6 frames, staging 12→16 ms | v1's 12/12 slowed texture loading; v2 is back near the original 4/18 without the full CPU cost |
+| VRAM nearly full (the card reports a 6.6 GB budget) | `VICTORY_TEXTURE_MAX_SIZE=2048` (Performance only) | Levels above 2048 texels are not kept on the card: far less VRAM and less to upload. Only the very largest textures lose their top detail. |
+| RAM at the limit | `VICTORY_WINDOW_BUDGET_MB=2048` (Performance only) | Turns on the engine's own RAM-pressure sweep, which caps idle copies of title memory (1 GB while RAM is tight). Costs some re-copying (CPU). |
+| Multi-second freezes | `VICTORY_MEMORY_MAP=0`; engine now built without diagnostics by default | Diagnostics builds walk the whole address space every ~5 minutes (about 0.9 s in a street, with the game's page faults waiting) |
+| CPU and GPU both near the limit | Detail distance 0.65, grass 0.25 (the game's own settings, written at launch) | Fewer draws per frame |
+
+**Apply them:** the launcher now detects the older saved profile (profile version 3→4) and rebuilds it from the tuned Performance mode on first start (your game path, mouse and volume are kept). If anything still looks old, click **Performance** in Graphics Mode, or delete `%LOCALAPPDATA%\\OdysseyVI\\launcher.json`. Relaunch the game so its settings file is rewritten.
+**Performance** again (this re-applies the values; it keeps your folders and saves), or delete
+`%LOCALAPPDATA%\OdysseyVI\launcher.json` for a clean start. Then relaunch the game so the settings file is rewritten.
+
+### What software cannot fix
+- **RAM.** The project's own measurement of the lightest profile (Series S) shows a working set up to ~27 GB. With 24 GB
+  installed Windows must page, and a page-in is a multi-second freeze. A 32 GB kit (2×16 GB) is the real fix. Until then:
+  system-managed page file on your fastest NVMe, close everything else, and watch **Resource Monitor → Memory → Hard Faults/sec**:
+  if it spikes at each freeze, it is paging.
+- **VRAM.** Windows gives the game ~6.6 GB of your 8 GB. Browsers (hardware acceleration), Discord and overlays take the rest.
+- **CPU at 100 %.** All 12 threads are busy, so the engine's helper threads compete with the game. Not changed (no evidence either way).
+  To test, add these in the launcher's extra switches and compare frame time: `VICTORY_THIN_THREADS=4`, `VICTORY_UNDER_THREADS=3`,
+  `VICTORY_LAND_THREADS=2`, `VICTORY_PIPELINE_WORKERS=2`. If it gets worse, remove them.
+
+## 3. Things you need to know for this PC
+
+- **24 GB RAM is below the project's 32 GB recommendation** (the title holds 20–26 GB in the world).
+  The launcher will show a low-RAM warning. Use a system-managed Windows page file on an NVMe drive,
+  close browsers/launchers while playing, and check that EXPO/XMP is on. The Series S profile
+  (what Performance uses) is the lighter one.
+- **DLSS is not included.** The README and `docs/dlss.md` say to build `plugins\dlss`, but that folder is not in
+  the repository, and I did not write one. Without `victory_dlss.dll` beside the engine (or in `bin\`), the launcher
+  automatically uses the title's own upscaler at 2/3 scale (1280×720 → 1080p). With a DLSS plugin on a 3070 Ti, preset K is used.
+- **Existing settings win.** If you already ran Vertex, `%LOCALAPPDATA%\OdysseyVI\launcher.json` is reused and the new
+  first-run defaults won't apply. Either delete that file, or open Settings → Shaders & Tune → *Detect Hardware & Auto Tune*,
+  or accept the "Apply Optimal" offer for the 3070 Ti profile.
+- Run **Pre-Translate All Shaders** and **Warm Used Pipelines** once. The project's own notes blame most multi-second hitches on pipeline compilation.
+- Enabling **Resizable BAR** (BIOS + a GPU VBIOS that supports it) may help CPU→GPU copies; I have not checked its effect on this engine.
+- `cargo xtask policy` / `cargo test --workspace` will complain about the logo PNG when run in this unzipped folder (it is
+  git-ignored in a normal checkout, `ui/assets/`). It does not affect the build.
+
+## 4. How to check it helped
+
+Same scene, same route, a second run (the driver caches pipelines per exe path). Compare against `Build-OdysseyVI.cmd safe`
+and, separately, `plain`. Things worth trying one at a time in the launcher's extra switches if frame times are poor:
+`VICTORY_CARD_BUFFERS_MB=1536` + `VICTORY_CARD_WINDOWS_MB=1024` (the old values), `VICTORY_TEXTURE_PARTIAL_FRAMES=4`.
+Not-yet-decided switches from the project's notes (off by default): `VICTORY_THIN_SPLIT`, `VICTORY_PAR_REFRESH`,
+`VICTORY_SETTLE_ROOM`, `VICTORY_COPIED_AT_ONCE`.
+
+Licence: GPL-3.0-or-later, as the rest of the repository. `odyssey15.patch` is the full diff against the original tree.
+
+## v3 engine recode (untested: the engine could not be compiled here)
+
+Found by reading the engine's frame path and the project's own measurement notes. Every change has a switch to undo it.
+
+| Problem | What was wrong in the code | Change | Undo |
+|---|---|---|---|
+| Freezes of seconds | `pipeline/library.rs`: every 20 s while new shaders are being compiled, the engine rewrote the whole pipeline library to disk (over 1 GB once warm; its own comment says a save takes seconds). During the save, every newly compiled shader was held back until it finished, so the frame waited. Writing a gigabyte also pushes the game's own memory out on a 24 GB PC. | (1) A shader compiled during a save is used at once and stored in the library after the save. (2) On PCs with 32 GB or less, the mid-game save runs every 180 s instead of 20 s, and every 600 s at most while Windows is short of memory. The save when you quit is unchanged. | `VICTORY_LIBRARY_SAVE_S=20` |
+| Freezes of seconds | Engine default: a full-screen pass (lighting, post-processing) whose shader is still compiling could hold a frame for up to **10 s**. | Launcher Performance mode sets `VICTORY_SCREEN_WAIT_MS=500`. Worst case is now a short hitch, or a frame or two with that pass missing while it compiles. | `VICTORY_SCREEN_WAIT_MS=10000` |
+| RAM full | `list.rs`: up to 512 finished command lists are kept for reuse, each with command allocators that keep the memory of their largest recording (the project's memory map counted 9 GB of allocators). Nothing shrank this pool when RAM ran out. | While Windows is short of memory (under ~3 GB free, which is your case), the pool is capped at 192 and the oldest extra lists are released once a second. | `VICTORY_LIST_IDLE_PRESSED=512` |
+| CPU per draw | `draw.rs` `memory_ready`: three small lists allocated for each draw that reads game memory by address. | Reused per thread instead. Small saving. | revert the file from `odyssey15.patch` |
+
+What to expect: fewer and shorter multi-second freezes, and somewhat lower RAM after a few minutes of play. Average fps is limited
+by the engine's submission thread (the project's own figure: 21 fps on an RTX 4090 / 9950X3D with this profile), so a big fps rise is not expected.
+
+If the engine fails to build, the error will name one of these files: `crates/victory-gpu/src/pipeline/library.rs`,
+`crates/victory-gpu/src/list.rs`, `crates/victory-gpu/src/host.rs` (one line), `crates/victory-gpu/src/draw.rs`.

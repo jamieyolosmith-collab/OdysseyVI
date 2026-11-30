@@ -1,0 +1,7 @@
+[alias]
+xtask = "run --quiet --package xtask --"
+
+# OdysseyVI release: any AVX2 CPU (Intel Haswell 2013+, AMD Zen 1+). The engine
+# already needs AVX2 (apps/victory/src/run.rs checks it).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=x86-64-v3"]

@@ -1,0 +1,1347 @@
+//! OdysseyVI: the Market. Lists community VIctory forks from GitHub (a list
+//! the user can add to, plus recently pushed forks of the upstream repos),
+//! and lets the user download one into its own folder, build it, and point
+//! the launcher at its engine. Nothing is merged into this build: a fork is
+//! only run when the user picks "Use this engine", and "Back to Odyssey"
+//! undoes it.
+//!
+//! Uses Windows' own `curl.exe` and `tar.exe` (Windows 10 1803 and later),
+//! so the launcher needs no new crates.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::settings::launcher_dir;
+
+type R<T> = Result<T, String>;
+
+/// How long a fetched listing is reused before GitHub is asked again. A
+/// check is about 25 core requests (repo details come from the search API,
+/// which has its own allowance): GitHub allows 60 an hour without a token, so
+/// every 31 minutes fits two checks in an hour; a free token allows 5000, so
+/// every minute (forks of every listed repo are looked at too then).
+const CACHE_SECS: u64 = 31 * 60;
+const CACHE_SECS_TOKEN: u64 = 60;
+/// Forks of each upstream repo looked at for "Discovered".
+const DISCOVER_MOST: usize = 15;
+/// The folder names an engine is searched in, below a fork's folder.
+const SEARCH_DEPTH: usize = 7;
+
+const DEFAULT_REPOS: [&str; 11] = [
+    "Marvisak/VIctory",
+    "proneonn/Vertex",
+    "crbns/victory-tapin",
+    "tiadiff/VIctory-NVIDIA-LowStutter",
+    "trustno1-coder/VIctory-NVIDIA",
+    "Kemerd/VIctory-NVIDIA-RT",
+    "avatarmanz/VIctory-7900XTX",
+    "myokex/victory-amd",
+    "fxceless/victory-fork",
+    "TaynanGT/Vice-Tay",
+    "DexNom/VIctory",
+];
+/// Where OdysseyVI releases are published: every launcher checks it when it
+/// opens (a Market setting can point elsewhere).
+pub const UPDATES_REPO: &str = "jamieyolosmith-collab/OdysseyVI";
+
+const DEFAULT_DISCOVER: [&str; 2] = ["Marvisak/VIctory", "proneonn/Vertex"];
+
+/// `market.json` in the launcher's folder: the user's list.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Config {
+    #[serde(default)]
+    pub repos: Vec<String>,
+    #[serde(default)]
+    pub discover_from: Vec<String>,
+    /// Where new Odyssey builds are published (`owner/repo`), for the update
+    /// check; empty for none.
+    #[serde(default)]
+    pub updates_repo: String,
+    /// An optional free GitHub token (no permissions needed): 5000
+    /// requests an hour instead of 60.
+    #[serde(default)]
+    pub token: String,
+    /// Odyssey22: engines the user saved by hand (other builds, other ports).
+    #[serde(default)]
+    pub saved_engines: Vec<SavedEngine>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct SavedEngine {
+    pub name: String,
+    pub exe: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            repos: DEFAULT_REPOS.iter().map(|s| s.to_string()).collect(),
+            discover_from: DEFAULT_DISCOVER.iter().map(|s| s.to_string()).collect(),
+            updates_repo: String::new(),
+            token: String::new(),
+            saved_engines: Vec::new(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Release {
+    pub tag: String,
+    pub name: String,
+    pub published: String,
+    pub asset_name: String,
+    pub asset_url: String,
+    pub page: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Installed {
+    pub dir: String,
+    /// The engine found in it, once there is one.
+    pub exe: Option<String>,
+    /// Whether it has source to build.
+    pub buildable: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Entry {
+    pub repo: String,
+    pub description: String,
+    pub stars: u64,
+    pub pushed: String,
+    pub url: String,
+    pub branch: String,
+    pub commits: Vec<String>,
+    pub release: Option<Release>,
+    /// "listed" (in the user's list) or "discovered".
+    pub source: String,
+    /// For discovered forks: the repo it was found under.
+    #[serde(default)]
+    pub fork_of: String,
+    /// For PortWatch submissions: the issue it was submitted in.
+    #[serde(default)]
+    pub issue: u64,
+    #[serde(default)]
+    pub issue_title: String,
+    pub installed: Option<Installed>,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Market {
+    pub fetched: u64,
+    pub entries: Vec<Entry>,
+    pub update: Option<Release>,
+    pub updates_repo: String,
+    pub error: Option<String>,
+    /// Whether a token is set, and how often the listing is refreshed.
+    #[serde(default)]
+    pub has_token: bool,
+    #[serde(default)]
+    pub every_secs: u64,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn market_dir() -> PathBuf {
+    launcher_dir().join("market")
+}
+
+fn config_path() -> PathBuf {
+    launcher_dir().join("market.json")
+}
+
+fn cache_path() -> PathBuf {
+    launcher_dir().join("market-cache.json")
+}
+
+pub fn load_config() -> Config {
+    std::fs::read_to_string(config_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_config(c: &Config) -> R<()> {
+    let _ = std::fs::create_dir_all(launcher_dir());
+    let text = serde_json::to_string_pretty(c).map_err(|e| e.to_string())?;
+    std::fs::write(config_path(), text).map_err(|e| e.to_string())
+}
+
+/// `owner/repo` from `owner/repo` or a GitHub link.
+pub fn parse_repo(text: &str) -> Option<String> {
+    let t = text.trim().trim_end_matches('/').trim_end_matches(".git");
+    let t = t
+        .split("github.com/")
+        .nth(1)
+        .unwrap_or(t)
+        .trim_start_matches('/');
+    let mut parts = t.split('/');
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    let ok = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 100
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            && s != "."
+            && s != ".."
+    };
+    (ok(owner) && ok(repo)).then(|| format!("{owner}/{repo}"))
+}
+
+/// The folder a fork goes in.
+fn fork_dir(repo: &str) -> PathBuf {
+    market_dir().join(repo.replace('/', "__"))
+}
+
+fn quiet(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// A GitHub API answer as JSON.
+fn api(path: &str) -> R<Value> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let token = load_config().token;
+    let mut cmd = Command::new("curl.exe");
+    cmd.args([
+        "-sSL",
+        "--max-time",
+        "20",
+        "-H",
+        "Accept: application/vnd.github+json",
+    ])
+    .args(["-H", "User-Agent: Odyssey-Launcher"]);
+    // The token goes in on stdin, so it never shows in the process list.
+    if !token.is_empty() {
+        cmd.args(["-H", "@-"]).stdin(Stdio::piped());
+    }
+    cmd.arg(format!("https://api.github.com/{path}"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = quiet(&mut cmd)
+        .spawn()
+        .map_err(|e| format!("curl.exe could not run: {e}"))?;
+    if !token.is_empty() {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = writeln!(stdin, "Authorization: Bearer {token}");
+        }
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    if let Some(msg) = v.get("message").and_then(Value::as_str) {
+        if msg.contains("Bad credentials") {
+            return Err("GitHub refused the token: check it in the Market page.".into());
+        }
+        if msg.contains("rate limit") {
+            return Err("GitHub's hourly limit is used up: try again in an hour.".into());
+        }
+        if !v.is_array() && v.get("id").is_none() && v.get("tag_name").is_none() {
+            return Err(msg.to_string());
+        }
+    }
+    Ok(v)
+}
+
+fn download(url: &str, to: &Path) -> R<()> {
+    let ok = quiet(
+        Command::new("curl.exe")
+            .args([
+                "-sSL",
+                "--fail",
+                "--max-time",
+                "1800",
+                "-H",
+                "User-Agent: Odyssey-Launcher",
+                "-o",
+            ])
+            .arg(to)
+            .arg(url),
+    )
+    .status()
+    .map_err(|e| format!("curl.exe could not run: {e}"))?
+    .success();
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("download failed: {url}"))
+    }
+}
+
+fn s(v: &Value, k: &str) -> String {
+    v.get(k)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn release_of(v: &Value) -> Option<Release> {
+    let tag = s(v, "tag_name");
+    if tag.is_empty() {
+        return None;
+    }
+    let assets = v
+        .get("assets")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let pick = assets
+        .iter()
+        .find(|a| s(a, "name").to_ascii_lowercase().ends_with(".zip"))
+        .or_else(|| {
+            assets
+                .iter()
+                .find(|a| s(a, "name").to_ascii_lowercase().ends_with(".exe"))
+        });
+    Some(Release {
+        name: s(v, "name"),
+        published: s(v, "published_at"),
+        asset_name: pick.map(|a| s(a, "name")).unwrap_or_default(),
+        asset_url: pick
+            .map(|a| s(a, "browser_download_url"))
+            .unwrap_or_default(),
+        page: s(v, "html_url"),
+        tag,
+    })
+}
+
+fn entry_from_repo(v: &Value, source: &str) -> Entry {
+    Entry {
+        repo: s(v, "full_name"),
+        description: s(v, "description"),
+        stars: v
+            .get("stargazers_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
+        pushed: s(v, "pushed_at"),
+        url: s(v, "html_url"),
+        branch: s(v, "default_branch"),
+        source: source.into(),
+        ..Entry::default()
+    }
+}
+
+fn fetch_listed(repo: &str, known: Option<&Value>) -> Entry {
+    let found = match known {
+        Some(v) => Ok(v.clone()),
+        None => api(&format!("repos/{repo}")),
+    };
+    let mut e = match found {
+        Ok(v) => entry_from_repo(&v, "listed"),
+        Err(err) => {
+            return Entry {
+                repo: repo.into(),
+                url: format!("https://github.com/{repo}"),
+                source: "listed".into(),
+                error: Some(err),
+                ..Entry::default()
+            };
+        }
+    };
+    if let Ok(Value::Array(cs)) = api(&format!("repos/{repo}/commits?per_page=4")) {
+        e.commits = cs
+            .iter()
+            .filter_map(|c| c.pointer("/commit/message").and_then(Value::as_str))
+            .map(|m| {
+                m.lines()
+                    .next()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(120)
+                    .collect()
+            })
+            .collect();
+    }
+    e.release = api(&format!("repos/{repo}/releases/latest"))
+        .ok()
+        .as_ref()
+        .and_then(release_of);
+    e
+}
+
+/// Recently pushed forks of `upstream` (ones never pushed to are left out).
+fn discover(upstream: &str) -> Vec<Entry> {
+    let Ok(Value::Array(forks)) = api(&format!("repos/{upstream}/forks?sort=newest&per_page=40"))
+    else {
+        return Vec::new();
+    };
+    let mut found: Vec<Entry> = forks
+        .iter()
+        .filter(|f| s(f, "pushed_at") > s(f, "created_at"))
+        .map(|f| Entry {
+            fork_of: upstream.to_string(),
+            ..entry_from_repo(f, "discovered")
+        })
+        .collect();
+    found.sort_by(|a, b| b.pushed.cmp(&a.pushed));
+    found.truncate(DISCOVER_MOST);
+    found
+}
+
+/// The version in a name such as "OdysseyVI 1.0.2", "v1.0.2" or "1.1": the
+/// first run of digits and dots (missing parts are 0).
+fn version_of(text: &str) -> Option<(u32, u32, u32)> {
+    let start = text.find(|c: char| c.is_ascii_digit())?;
+    let run: String = text[start..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let mut parts = run
+        .split('.')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.parse::<u32>().ok());
+    let major = parts.next()??;
+    let minor = parts.next().flatten().unwrap_or(0);
+    let patch = parts.next().flatten().unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+fn fetch(config: &Config, this_build: &str) -> Market {
+    // Details of the listed repos come from the search API, a few repos per
+    // query (it has its own allowance, so the core 60 an hour go further).
+    let mut known: Vec<Value> = Vec::new();
+    for chunk in config.repos.chunks(6) {
+        let q: Vec<String> = chunk.iter().map(|r| format!("repo:{r}")).collect();
+        let q = format!("{}+fork:true", q.join("+"));
+        if let Ok(v) = api(&format!("search/repositories?q={q}&per_page=50")) {
+            if let Some(items) = v.get("items").and_then(Value::as_array) {
+                known.extend(items.iter().cloned());
+            }
+        }
+    }
+    let mut entries: Vec<Entry> = config
+        .repos
+        .iter()
+        .map(|r| {
+            let k = known
+                .iter()
+                .find(|v| s(v, "full_name").eq_ignore_ascii_case(r));
+            fetch_listed(r, k)
+        })
+        .collect();
+    // With a token there is room to look for forks of every listed repo.
+    let mut upstreams = config.discover_from.clone();
+    if !config.token.is_empty() {
+        for r in &config.repos {
+            if !upstreams.iter().any(|u| u.eq_ignore_ascii_case(r)) {
+                upstreams.push(r.clone());
+            }
+        }
+    }
+    for up in &upstreams {
+        for d in discover(up) {
+            if !entries.iter().any(|e| e.repo.eq_ignore_ascii_case(&d.repo)) {
+                entries.push(d);
+            }
+        }
+    }
+    for p in portwatch_entries() {
+        if !entries.iter().any(|e| e.repo.eq_ignore_ascii_case(&p.repo)) {
+            entries.push(p);
+        }
+    }
+    let error = entries
+        .iter()
+        .filter_map(|e| e.error.as_deref())
+        .find(|e| e.contains("hourly limit"))
+        .map(str::to_string);
+    let update = parse_repo(&config.updates_repo)
+        .and_then(|r| api(&format!("repos/{r}/releases/latest")).ok())
+        .as_ref()
+        .and_then(release_of)
+        .filter(|r| {
+            let theirs = version_of(&r.tag).or_else(|| version_of(&r.name));
+            matches!((theirs, version_of(this_build)), (Some(t), Some(m)) if t > m)
+        });
+    Market {
+        fetched: now(),
+        entries,
+        update,
+        updates_repo: config.updates_repo.clone(),
+        error,
+        ..Market::default()
+    }
+}
+
+/// An engine (`victory.exe`) below `dir`, preferring a fresh build.
+fn find_engine(dir: &Path) -> Option<PathBuf> {
+    let mut found: Vec<(u8, PathBuf)> = Vec::new();
+    let mut stack = vec![(dir.to_path_buf(), 0usize)];
+    while let Some((d, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if p.is_dir() {
+                if depth < SEARCH_DEPTH
+                    && !matches!(
+                        name.as_str(),
+                        "deps" | "build" | "incremental" | ".git" | "node_modules"
+                    )
+                {
+                    stack.push((p, depth + 1));
+                }
+            } else if name == "victory.exe" {
+                let text = p.display().to_string().to_ascii_lowercase();
+                let rank = if text.contains("\\target\\") || text.contains("/target/") {
+                    0
+                } else {
+                    1
+                };
+                found.push((rank, p));
+            }
+        }
+    }
+    found.sort();
+    found.into_iter().next().map(|(_, p)| p)
+}
+
+/// The folder with the fork's workspace `Cargo.toml`, if it has source.
+fn source_root(dir: &Path) -> Option<PathBuf> {
+    let is_root = |d: &Path| {
+        std::fs::read_to_string(d.join("Cargo.toml")).is_ok_and(|t| t.contains("[workspace]"))
+    };
+    if is_root(dir) {
+        return Some(dir.to_path_buf());
+    }
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir() && is_root(p))
+}
+
+fn installed(repo: &str) -> Option<Installed> {
+    let dir = fork_dir(repo);
+    if !dir.is_dir() {
+        return None;
+    }
+    Some(Installed {
+        exe: find_engine(&dir).map(|p| p.display().to_string()),
+        buildable: source_root(&dir).is_some(),
+        dir: dir.display().to_string(),
+    })
+}
+
+/// The listing: from the cache unless `refresh` or it is over an hour old.
+pub fn list(refresh: bool, this_build: &str) -> Market {
+    let config = load_config();
+    let every = if config.token.is_empty() {
+        CACHE_SECS
+    } else {
+        CACHE_SECS_TOKEN
+    };
+    let cached: Option<Market> = std::fs::read_to_string(cache_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    let mut market = match cached {
+        Some(m)
+            if !refresh
+                && now().saturating_sub(m.fetched) < every
+                && m.updates_repo == config.updates_repo =>
+        {
+            m
+        }
+        old => {
+            let mut m = fetch(&config, this_build);
+            // GitHub's limit ran out mid-check: keep the last good listing.
+            if m.error.is_some() {
+                if let Some(mut o) = old {
+                    o.error = m.error.take();
+                    o.fetched = now();
+                    m = o;
+                }
+            }
+            let _ = std::fs::create_dir_all(launcher_dir());
+            if let Ok(text) = serde_json::to_string(&m) {
+                let _ = std::fs::write(cache_path(), text);
+            }
+            m
+        }
+    };
+    // Keep the user's list order, and what is on disk is always looked at now.
+    market.entries.retain(|e| {
+        e.source != "listed" || config.repos.iter().any(|r| r.eq_ignore_ascii_case(&e.repo))
+    });
+    for e in &mut market.entries {
+        e.installed = installed(&e.repo);
+    }
+    market.has_token = !config.token.is_empty();
+    market.every_secs = every;
+    market
+}
+
+/// Sets (or with empty text, clears) the GitHub token.
+pub fn set_token(text: &str) -> R<bool> {
+    let t = text.trim();
+    if !t.is_empty() && !t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err("That doesn't look like a GitHub token.".into());
+    }
+    let mut c = load_config();
+    c.token = t.to_string();
+    save_config(&c)?;
+    let _ = std::fs::remove_file(cache_path());
+    Ok(!c.token.is_empty())
+}
+
+pub fn add(text: &str) -> R<String> {
+    let repo = parse_repo(text).ok_or("Paste a GitHub link or owner/repo.")?;
+    let mut c = load_config();
+    if !c.repos.iter().any(|r| r.eq_ignore_ascii_case(&repo)) {
+        c.repos.push(repo.clone());
+        save_config(&c)?;
+        let _ = std::fs::remove_file(cache_path());
+    }
+    Ok(repo)
+}
+
+pub fn forget(repo: &str) -> R<()> {
+    let mut c = load_config();
+    c.repos.retain(|r| !r.eq_ignore_ascii_case(repo));
+    save_config(&c)
+}
+
+pub fn set_updates_repo(text: &str) -> R<String> {
+    let mut c = load_config();
+    c.updates_repo = if text.trim().is_empty() {
+        String::new()
+    } else {
+        parse_repo(text).ok_or("Paste a GitHub link or owner/repo.")?
+    };
+    save_config(&c)?;
+    Ok(c.updates_repo)
+}
+
+fn unpack(zip: &Path, into: &Path) -> R<()> {
+    let ok = quiet(
+        Command::new("tar.exe")
+            .arg("-xf")
+            .arg(zip)
+            .arg("-C")
+            .arg(into),
+    )
+    .status()
+    .map_err(|e| format!("tar.exe could not run: {e}"))?
+    .success();
+    if ok {
+        Ok(())
+    } else {
+        Err("the download could not be unpacked".into())
+    }
+}
+
+/// Downloads `repo` into its own folder: its latest release's zip or exe
+/// when it has one, otherwise its source.
+pub fn get(repo: &str) -> R<Installed> {
+    let repo = parse_repo(repo).ok_or("not a GitHub repo")?;
+    let dir = fork_dir(&repo);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).map_err(|e| format!("could not clear the old copy: {e}"))?;
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let release = api(&format!("repos/{repo}/releases/latest"))
+        .ok()
+        .as_ref()
+        .and_then(release_of);
+    match release.filter(|r| !r.asset_url.is_empty()) {
+        Some(r) if r.asset_name.to_ascii_lowercase().ends_with(".exe") => {
+            let name = if r.asset_name.eq_ignore_ascii_case("victory.exe") {
+                "victory.exe".to_string()
+            } else {
+                r.asset_name.clone()
+            };
+            download(&r.asset_url, &dir.join(name))?;
+        }
+        Some(r) => {
+            let zip = dir.join("release.zip");
+            download(&r.asset_url, &zip)?;
+            unpack(&zip, &dir)?;
+            let _ = std::fs::remove_file(zip);
+        }
+        None => {
+            let zip = dir.join("source.zip");
+            download(
+                &format!("https://api.github.com/repos/{repo}/zipball"),
+                &zip,
+            )?;
+            unpack(&zip, &dir)?;
+            let _ = std::fs::remove_file(zip);
+        }
+    }
+    installed(&repo).ok_or_else(|| "nothing was downloaded".into())
+}
+
+/// Builds a downloaded fork's engine in a console window the user can watch.
+pub fn build(repo: &str) -> R<()> {
+    let repo = parse_repo(repo).ok_or("not a GitHub repo")?;
+    let root = source_root(&fork_dir(&repo)).ok_or("This download has no source to build.")?;
+    let has_cargo = quiet(Command::new("where.exe").arg("cargo"))
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !has_cargo {
+        return Err("Rust is not installed: install it from https://rustup.rs (and the Visual Studio Build Tools C++ workload), then press Build again.".into());
+    }
+    let script = root.join("odyssey-market-build.cmd");
+    let text = format!(
+        "@echo off\r\ntitle Building {repo}\r\ncd /d \"{}\"\r\ncargo build --release -p victory\r\necho.\r\nif errorlevel 1 (echo The build failed: see the messages above.) else (echo Finished: go back to the launcher and press Refresh.)\r\npause\r\n",
+        root.display()
+    );
+    std::fs::write(&script, text).map_err(|e| e.to_string())?;
+    let mut cmd = Command::new("cmd.exe");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.raw_arg(format!("/c start \"\" \"{}\"", script.display()));
+    }
+    #[cfg(not(windows))]
+    cmd.arg(&script);
+    cmd.spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn remove(repo: &str) -> R<()> {
+    let repo = parse_repo(repo).ok_or("not a GitHub repo")?;
+    let dir = fork_dir(&repo);
+    if dir.exists() {
+        std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Downloads an Odyssey update's file into the user's Downloads folder.
+pub fn get_update(url: &str, name: &str) -> R<String> {
+    if !url.starts_with("https://github.com/") {
+        return Err("not a GitHub download".into());
+    }
+    let safe: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .collect();
+    let home = std::env::var("USERPROFILE").map_err(|_| "no user folder")?;
+    let to = PathBuf::from(home)
+        .join("Downloads")
+        .join(if safe.is_empty() {
+            "Odyssey-update.zip".into()
+        } else {
+            safe
+        });
+    download(url, &to)?;
+    Ok(to.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repos_are_read_from_links_and_names() {
+        assert_eq!(
+            parse_repo("crbns/victory-tapin").as_deref(),
+            Some("crbns/victory-tapin")
+        );
+        assert_eq!(
+            parse_repo("https://github.com/tiadiff/VIctory-NVIDIA-LowStutter.git").as_deref(),
+            Some("tiadiff/VIctory-NVIDIA-LowStutter")
+        );
+        assert_eq!(
+            parse_repo("https://github.com/a/b/tree/main").as_deref(),
+            Some("a/b")
+        );
+        assert_eq!(parse_repo("../etc"), None);
+        assert_eq!(parse_repo("a/b c"), None);
+    }
+
+    #[test]
+    fn versions_compare() {
+        assert_eq!(version_of("OdysseyVI 1.0.2"), Some((1, 0, 2)));
+        assert_eq!(version_of("v1.1"), Some((1, 1, 0)));
+        assert_eq!(version_of("none"), None);
+        assert!(version_of("OdysseyVI-1.0.10") > version_of("1.0.9"));
+    }
+}
+
+/// A PortWatch VI news item, for the home screen.
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct News {
+    pub title: String,
+    pub dek: String,
+    pub date: String,
+    pub category: String,
+    pub url: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct NewsFeed {
+    pub fetched: u64,
+    pub items: Vec<News>,
+    pub error: Option<String>,
+}
+
+/// PortWatch publishes its tracker (news included) in its public GitHub repo;
+/// raw files are not counted against GitHub's API limit.
+const NEWS_URL: &str =
+    "https://raw.githubusercontent.com/4lwayz/portwatch-vi/main/data/tracker.json";
+const NEWS_SITE: &str = "https://portwatch-vi.xyz";
+const NEWS_SECS: u64 = 10 * 60;
+const NEWS_MOST: usize = 8;
+
+fn news_path() -> PathBuf {
+    launcher_dir().join("portwatch-cache.json")
+}
+
+fn fetch_news() -> R<Vec<News>> {
+    let out = quiet(
+        Command::new("curl.exe")
+            .args([
+                "-sSL",
+                "--fail",
+                "--max-time",
+                "20",
+                "-H",
+                "User-Agent: Odyssey-Launcher",
+            ])
+            .arg(NEWS_URL),
+    )
+    .output()
+    .map_err(|e| format!("curl.exe could not run: {e}"))?;
+    if !out.status.success() {
+        return Err("PortWatch could not be reached.".into());
+    }
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    let items = v
+        .get("news")
+        .and_then(Value::as_array)
+        .ok_or("PortWatch's feed has changed.")?;
+    let mut news: Vec<News> = items
+        .iter()
+        .map(|n| News {
+            title: s(n, "title"),
+            dek: s(n, "dek"),
+            date: s(n, "publishedAt")
+                .get(..10)
+                .map(str::to_string)
+                .unwrap_or_else(|| s(n, "date")),
+            category: s(n, "category"),
+            url: format!("{NEWS_SITE}/news/{}", s(n, "id")),
+        })
+        .filter(|n| !n.title.is_empty())
+        .collect();
+    news.sort_by(|a, b| b.date.cmp(&a.date));
+    news.truncate(NEWS_MOST);
+    Ok(news)
+}
+
+/// The latest PortWatch news, refreshed every 10 minutes (or now with `refresh`).
+pub fn news(refresh: bool) -> NewsFeed {
+    let cached: Option<NewsFeed> = std::fs::read_to_string(news_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+    if let Some(c) = &cached {
+        if !refresh && now().saturating_sub(c.fetched) < NEWS_SECS && !c.items.is_empty() {
+            return c.clone();
+        }
+    }
+    match fetch_news() {
+        Ok(items) => {
+            let feed = NewsFeed {
+                fetched: now(),
+                items,
+                error: None,
+            };
+            let _ = std::fs::create_dir_all(launcher_dir());
+            if let Ok(text) = serde_json::to_string(&feed) {
+                let _ = std::fs::write(news_path(), text);
+            }
+            feed
+        }
+        Err(e) => {
+            let mut feed = cached.unwrap_or_default();
+            feed.error = Some(e);
+            feed
+        }
+    }
+}
+
+// ---- OdysseyVI: ports submitted on PortWatch VI's GitHub issues ----
+
+const PW_REPO: &str = "4lwayz/portwatch-vi";
+/// Pages of 100 issues read the first time (later, only issues changed since).
+const PW_PAGES: u32 = 6;
+/// Owners in github.com links that are not people's repos.
+const NOT_OWNERS: [&str; 14] = [
+    "user-attachments",
+    "orgs",
+    "settings",
+    "features",
+    "marketplace",
+    "sponsors",
+    "apps",
+    "topics",
+    "login",
+    "notifications",
+    "about",
+    "pricing",
+    "collections",
+    "github",
+];
+const NOT_REPOS: [&str; 4] = [
+    "4lwayz/portwatch-vi",
+    "nodejs/node",
+    "git/git",
+    "sindresorhus/awesome",
+];
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct Submitted {
+    repo: String,
+    issue: u64,
+    title: String,
+    date: String,
+    open: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct PwCache {
+    /// The newest `updated_at` read: later reads ask only for what changed since.
+    since: String,
+    repos: Vec<Submitted>,
+}
+
+fn pw_path() -> PathBuf {
+    launcher_dir().join("market-portwatch.json")
+}
+
+/// The `owner/repo`s linked in `text` (github.com links only).
+pub fn repos_in(text: &str) -> Vec<String> {
+    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    let mut found: Vec<String> = Vec::new();
+    for (at, _) in text.match_indices("github.com/") {
+        let rest = &text[at + "github.com/".len()..];
+        let owner: String = rest.chars().take_while(|&c| ok(c)).collect();
+        let after = &rest[owner.len()..];
+        let Some(after) = after.strip_prefix('/') else {
+            continue;
+        };
+        let repo: String = after.chars().take_while(|&c| ok(c)).collect();
+        let repo = repo
+            .trim_end_matches('.')
+            .trim_end_matches(".git")
+            .to_string();
+        if owner.is_empty()
+            || repo.is_empty()
+            || NOT_OWNERS.iter().any(|o| o.eq_ignore_ascii_case(&owner))
+        {
+            continue;
+        }
+        let full = format!("{owner}/{repo}");
+        if NOT_REPOS.iter().any(|r| r.eq_ignore_ascii_case(&full)) || parse_repo(&full).is_none() {
+            continue;
+        }
+        if !found.iter().any(|f| f.eq_ignore_ascii_case(&full)) {
+            found.push(full);
+        }
+    }
+    found
+}
+
+/// Reads PortWatch's issues (all of them the first time, then only those
+/// changed since) and keeps the repos linked in them.
+fn scan_portwatch() -> PwCache {
+    let mut cache: PwCache = std::fs::read_to_string(pw_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let first = cache.since.is_empty();
+    let pages = if first { PW_PAGES } else { 1 };
+    let mut newest = cache.since.clone();
+    for page in 1..=pages {
+        let mut path = format!(
+            "repos/{PW_REPO}/issues?state=all&sort=updated&direction=desc&per_page=100&page={page}"
+        );
+        if !first {
+            path.push_str(&format!("&since={}", cache.since));
+        }
+        let Ok(Value::Array(issues)) = api(&path) else {
+            break;
+        };
+        for i in &issues {
+            if i.get("pull_request").is_some() {
+                continue;
+            }
+            let updated = s(i, "updated_at");
+            if updated > newest {
+                newest = updated;
+            }
+            let number = i.get("number").and_then(Value::as_u64).unwrap_or(0);
+            let title = s(i, "title");
+            let text = format!("{title}\n{}", s(i, "body"));
+            for repo in repos_in(&text) {
+                let item = Submitted {
+                    repo: repo.clone(),
+                    issue: number,
+                    title: title.chars().take(200).collect(),
+                    date: s(i, "created_at"),
+                    open: s(i, "state") == "open",
+                };
+                // Newest submission of a repo wins.
+                match cache
+                    .repos
+                    .iter_mut()
+                    .find(|r| r.repo.eq_ignore_ascii_case(&repo))
+                {
+                    Some(old) if old.issue <= number => *old = item,
+                    Some(_) => {}
+                    None => cache.repos.push(item),
+                }
+            }
+        }
+        if issues.len() < 100 {
+            break;
+        }
+    }
+    cache.since = newest;
+    let _ = std::fs::create_dir_all(launcher_dir());
+    if let Ok(text) = serde_json::to_string(&cache) {
+        let _ = std::fs::write(pw_path(), text);
+    }
+    cache
+}
+
+/// The Market entries for ports submitted on PortWatch.
+fn portwatch_entries() -> Vec<Entry> {
+    let mut list = scan_portwatch().repos;
+    list.sort_by(|a, b| b.date.cmp(&a.date));
+    list.into_iter()
+        .map(|r| Entry {
+            url: format!("https://github.com/{}", r.repo),
+            description: String::new(),
+            pushed: r.date,
+            source: "portwatch".into(),
+            issue: r.issue,
+            issue_title: r.title,
+            repo: r.repo,
+            ..Entry::default()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod portwatch_tests {
+    use super::*;
+
+    #[test]
+    fn repo_links_are_found_in_issue_text() {
+        let text = "See https://github.com/DESANTAcmon/Desanta-VI-2. and github.com/user-attachments/assets/x \
+                    plus https://github.com/4lwayz/portwatch-vi/issues/3 and (https://github.com/a_b/c.d.git)";
+        assert_eq!(
+            repos_in(text),
+            vec![
+                "DESANTAcmon/Desanta-VI-2".to_string(),
+                "a_b/c.d".to_string()
+            ]
+        );
+    }
+}
+
+// ---- OdysseyVI: the home screen's port switcher ----
+
+/// A port the launcher can start: a Market download with an engine in it,
+/// or one saved by hand.
+#[derive(Serialize, Clone)]
+pub struct Port {
+    pub name: String,
+    pub exe: String,
+    /// "market" or "saved".
+    pub kind: String,
+    /// The repo, for Market ones.
+    pub repo: String,
+    /// When its engine was built (seconds since 1970).
+    pub built: u64,
+}
+
+fn built_at(exe: &Path) -> u64 {
+    std::fs::metadata(exe)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Every port with an engine: Market downloads that are built, then saved ones.
+pub fn ports() -> Vec<Port> {
+    let mut list: Vec<Port> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(market_dir()) {
+        for e in rd.flatten() {
+            let dir = e.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let Some(exe) = find_engine(&dir) else {
+                continue;
+            };
+            let repo = e.file_name().to_string_lossy().replacen("__", "/", 1);
+            list.push(Port {
+                name: repo.split('/').nth(1).unwrap_or(&repo).to_string(),
+                built: built_at(&exe),
+                exe: exe.display().to_string(),
+                kind: "market".into(),
+                repo,
+            });
+        }
+    }
+    list.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
+    for s in load_config().saved_engines {
+        let exe = PathBuf::from(&s.exe);
+        if list.iter().any(|p| p.exe.eq_ignore_ascii_case(&s.exe)) {
+            continue;
+        }
+        list.push(Port {
+            built: built_at(&exe),
+            name: s.name,
+            exe: s.exe,
+            kind: "saved".into(),
+            repo: String::new(),
+        });
+    }
+    list
+}
+
+/// Saves an engine by hand under `name` (its folder's name when empty).
+pub fn save_engine(name: &str, exe: &str) -> R<()> {
+    let path = PathBuf::from(exe);
+    if !path.is_file() {
+        return Err("That engine file doesn't exist.".into());
+    }
+    let name = if name.trim().is_empty() {
+        // ...\Odyssey18\bin\victory.exe -> Odyssey18
+        path.ancestors()
+            .skip(1)
+            .filter_map(|a| a.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .find(|n| {
+                !n.eq_ignore_ascii_case("bin")
+                    && !n.eq_ignore_ascii_case("release")
+                    && !n.eq_ignore_ascii_case("odyssey")
+                    && !n.eq_ignore_ascii_case("target")
+            })
+            .unwrap_or_else(|| "My engine".into())
+    } else {
+        name.trim().chars().take(40).collect()
+    };
+    let mut c = load_config();
+    c.saved_engines.retain(|s| !s.exe.eq_ignore_ascii_case(exe));
+    c.saved_engines.push(SavedEngine {
+        name,
+        exe: exe.to_string(),
+    });
+    save_config(&c)
+}
+
+pub fn forget_engine(exe: &str) -> R<()> {
+    let mut c = load_config();
+    c.saved_engines.retain(|s| !s.exe.eq_ignore_ascii_case(exe));
+    save_config(&c)
+}
+
+// ---- OdysseyVI 1.0.4: updates itself from the GitHub releases, and can go back ----
+
+#[derive(Serialize, Clone, Default)]
+pub struct UpdateCheck {
+    pub current: String,
+    pub update: Option<Release>,
+    /// The version kept from before the last update (for going back), if any.
+    pub previous: Option<String>,
+    /// How the last update went ("ok 1.0.5", "failed …"), once, after it ran.
+    pub last_result: Option<String>,
+    pub repo: String,
+}
+
+fn updates_repo() -> String {
+    let c = load_config();
+    parse_repo(&c.updates_repo).unwrap_or_else(|| UPDATES_REPO.to_string())
+}
+
+fn update_dir() -> PathBuf {
+    launcher_dir().join("update")
+}
+
+fn previous_dir() -> PathBuf {
+    launcher_dir().join("previous")
+}
+
+/// The version beside an install (bin\\version.txt, written by the build).
+fn version_in(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join("bin").join("version.txt"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Asks GitHub for the newest release (one request each time the launcher opens).
+pub fn check_update(this_build: &str) -> UpdateCheck {
+    let repo = updates_repo();
+    let result_file = update_dir().join("result.txt");
+    let last_result = std::fs::read_to_string(&result_file)
+        .ok()
+        .map(|s| s.trim().to_string());
+    let _ = std::fs::remove_file(&result_file);
+    let previous = previous_dir()
+        .join("OdysseyVI.exe")
+        .is_file()
+        .then(|| version_in(&previous_dir()).unwrap_or_else(|| "the previous version".into()));
+    let update = api(&format!("repos/{repo}/releases/latest"))
+        .ok()
+        .as_ref()
+        .and_then(release_of)
+        .filter(|r| r.asset_name.to_ascii_lowercase().ends_with(".zip"))
+        .filter(|r| {
+            let theirs = version_of(&r.tag).or_else(|| version_of(&r.name));
+            matches!((theirs, version_of(this_build)), (Some(t), Some(m)) if t > m)
+        });
+    UpdateCheck {
+        current: this_build.into(),
+        update,
+        previous,
+        last_result,
+        repo,
+    }
+}
+
+/// The folder below `dir` with `OdysseyVI.exe` in it.
+fn release_root(dir: &Path) -> Option<PathBuf> {
+    let mut stack = vec![(dir.to_path_buf(), 0)];
+    while let Some((d, depth)) = stack.pop() {
+        if d.join("OdysseyVI.exe").is_file() {
+            return Some(d);
+        }
+        if depth < 3 {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                if e.path().is_dir() {
+                    stack.push((e.path(), depth + 1));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn install_dir() -> R<PathBuf> {
+    std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "no install folder".into())
+}
+
+/// Starts the script that waits for the launcher to close, keeps a copy of
+/// this install (when `keep`), copies `from` over it and starts it again; the
+/// caller closes the launcher straight after. Settings, saves, ports and
+/// caches live elsewhere and are not touched.
+fn swap_in(from: &Path, label: &str, keep: bool) -> R<()> {
+    let install = install_dir()?;
+    let q = |p: &Path| p.display().to_string().replace('\'', "''");
+    let keep_step = if keep {
+        format!(
+            "if (Test-Path -LiteralPath '{prev}') {{ Remove-Item -LiteralPath '{prev}' -Recurse -Force -ErrorAction SilentlyContinue }}\n\
+             robocopy '{to}' '{prev}' /E /R:3 /W:1 /NFL /NDL /NJH /NJS | Out-Null\n",
+            prev = q(&previous_dir()),
+            to = q(&install),
+        )
+    } else {
+        String::new()
+    };
+    let script = format!(
+        "$ErrorActionPreference = 'Continue'\n\
+         Wait-Process -Id {pid} -Timeout 30 -ErrorAction SilentlyContinue\n\
+         Get-Process -Name 'victory' -ErrorAction SilentlyContinue | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue\n\
+         Start-Sleep -Milliseconds 500\n\
+         {keep_step}\
+         robocopy '{from}' '{to}' /E /R:10 /W:1 /NFL /NDL /NJH /NJS | Out-Null\n\
+         $code = $LASTEXITCODE\n\
+         if ($code -ge 8) {{ Set-Content -LiteralPath '{result}' -Value \"failed {label} (robocopy $($code), is the folder protected?)\" }} else {{ Set-Content -LiteralPath '{result}' -Value 'ok {label}' }}\n\
+         Start-Process -FilePath '{exe}' -WorkingDirectory '{to}'\n",
+        pid = std::process::id(),
+        from = q(from),
+        to = q(&install),
+        exe = q(&install.join("OdysseyVI.exe")),
+        result = q(&update_dir().join("result.txt")),
+    );
+    let file = update_dir().join("apply.ps1");
+    let mut bytes = vec![0xEF, 0xBB, 0xBF];
+    bytes.extend_from_slice(script.as_bytes());
+    std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+    quiet(
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+            ])
+            .arg(&file),
+    )
+    .spawn()
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Downloads the release zip from GitHub, unpacks it, and swaps it in
+/// (keeping this version for going back).
+pub fn install_update(url: &str, version: &str) -> R<()> {
+    if !url.starts_with("https://github.com/") {
+        return Err("not a GitHub download".into());
+    }
+    if !install_dir()?.join("OdysseyVI.exe").is_file() {
+        return Err("This copy isn't an OdysseyVI release (no OdysseyVI.exe beside it): update it with the newer zip by hand.".into());
+    }
+    let stage = update_dir();
+    let _ = std::fs::remove_dir_all(stage.join("new"));
+    std::fs::create_dir_all(stage.join("new")).map_err(|e| e.to_string())?;
+    let zip = stage.join("release.zip");
+    download(url, &zip)?;
+    unpack(&zip, &stage.join("new"))?;
+    let _ = std::fs::remove_file(&zip);
+    let root =
+        release_root(&stage.join("new")).ok_or("The download doesn't contain OdysseyVI.exe.")?;
+    swap_in(&root, version, true)
+}
+
+/// Puts back the version kept before the last update.
+pub fn roll_back() -> R<()> {
+    let prev = previous_dir();
+    if !prev.join("OdysseyVI.exe").is_file() {
+        return Err("There's no previous version kept.".into());
+    }
+    // The kept copy is moved aside first, so going back doesn't overwrite it with itself.
+    let from = update_dir().join("back");
+    let _ = std::fs::remove_dir_all(&from);
+    std::fs::create_dir_all(update_dir()).map_err(|e| e.to_string())?;
+    std::fs::rename(&prev, &from).map_err(|e| e.to_string())?;
+    let label = version_in(&from).unwrap_or_else(|| "the previous version".into());
+    swap_in(&from, &label, false)
+}

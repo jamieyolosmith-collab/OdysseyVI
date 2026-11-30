@@ -1,0 +1,695 @@
+//! Odyssey trainer: hotkeys that ask the title's own cheat code to act, on the title's own thread.
+//! Built only with the `trainer` feature (`Build-OdysseyNN.cmd trainer`), and used only with
+//! `VICTORY_TRAINER=1`. Single player only; nothing here touches anything online.
+//!
+//! Ported from Leonida Continued (ProjectLeonida/mandy, GPL-3.0-or-later):
+//! `d3d12/crates/leonida-loader/src/game_actions.rs` (the patterns and how the hook is placed) and
+//! `d3d12/apps/leonida/src/game_actions.rs` (the hook, the deferred call and the actions), written for the
+//! 1.0.2.1 executable. Their notes (`docs/mod-menu.md`, "Game actions") say it was built and unit-tested
+//! but not yet tried in the running title; neither was this port.
+//!
+//! How it works: the title reads cheat input once a frame in one function, called from one place. That
+//! call is turned into a call of [`frame_hook`], which calls the title's function and then, if a hotkey
+//! asked for something, hands the title's own deferred-call queue (the one its typed cheats go through) a
+//! function of ours. So every action runs where the title runs its own cheats, never on a thread of ours.
+//!
+//! Hotkeys (Ctrl held, while the game's window is in front):
+//! - Ctrl+F5: health and armour (the title's cheat 2), Ctrl+F6: clear the wanted level,
+//!   Ctrl+Shift+F6: never wanted on/off, Ctrl+F7: raise the wanted level by one,
+//! - Ctrl+F8: spawn a vehicle (the title's nine vehicle cheats in turn; which vehicle each is, is not known),
+//! - Ctrl+F9: next weather, Ctrl+Shift+F9: let the weather run again,
+//! - Ctrl+F12: one hour later, Ctrl+Shift+F12: stop or start the clock.
+//!
+//! What is done is written to `%TEMP%\odyssey-trainer\log.txt`.
+#![cfg(all(windows, feature = "trainer"))]
+
+use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+/// The switch that turns the trainer on (`=1`).
+pub const ENV: &str = "VICTORY_TRAINER";
+
+/// Whether this run asks for the trainer.
+pub fn wanted() -> bool {
+    std::env::var_os(ENV).is_some_and(|v| v == "1")
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Where things are (Leonida's patterns).
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+enum Site {
+    HookCall,
+    CheatsUpdate,
+    Defer,
+    CheatDispatch,
+    CheatTable,
+    PlayerPed,
+    WantedSet,
+    WantedGet,
+    WantedLevelAt,
+    ClockSet,
+    ClockTime,
+    ClockPaused,
+    WeatherClear,
+}
+
+const SITES: usize = Site::WeatherClear as usize + 1;
+
+/// The queue the title's own cheats are deferred to.
+const CHEAT_QUEUE: u32 = 4;
+/// The cheat table's entries.
+const CHEATS: u32 = 16;
+const CHEAT_HEALTH: u32 = 2;
+const CHEAT_WEATHER: u32 = 6;
+const CHEAT_VEHICLES: u32 = 7;
+const VEHICLE_CHEATS: u32 = 9;
+/// Where an entity keeps its id.
+const ENTITY_ID_AT: usize = 0x9c;
+
+#[derive(Clone, Copy, Debug)]
+enum Take {
+    At(usize),
+    Back(usize),
+    Rel { at: usize, next: usize },
+    Number(usize),
+}
+
+struct Place {
+    what: &'static str,
+    pattern: &'static str,
+    takes: &'static [(Site, Take)],
+}
+
+const PLACES: &[Place] = &[
+    Place {
+        what: "the update step that reads the cheat buttons",
+        pattern: "48 83 EC 28 E8 07 00 00 00 B0 01 48 83 C4 28 C3 56 57 53 48 83 EC 30 8B 35",
+        takes: &[(Site::HookCall, Take::At(4)), (Site::CheatsUpdate, Take::At(16))],
+    },
+    Place {
+        what: "the deferred call of a typed cheat",
+        pattern: "B9 04 00 00 00 4C 8D 0D ?? ?? ?? ?? C6 05 ?? ?? ?? ?? 01 48 89 02 4C 89 42 08 4C 8D 05 ?? ?? ?? ?? \
+                  4C 89 4A 10 C7 00 00 00 00 00 4C 89 42 18 E8 ?? ?? ?? ??",
+        takes: &[(Site::Defer, Take::Rel { at: 48, next: 52 })],
+    },
+    Place {
+        what: "the cheat dispatcher",
+        pattern: "8B 01 48 8D 48 F0 48 83 F9 03 73 0C 48 8D 0D ?? ?? ?? ?? 80 34 08 01 C3 48 8D 0D ?? ?? ?? ?? 48 FF 24 C1",
+        takes: &[(Site::CheatDispatch, Take::At(0)), (Site::CheatTable, Take::Rel { at: 27, next: 31 })],
+    },
+    Place {
+        what: "the function that gives the player's position",
+        pattern: "48 83 EC 38 48 8B 05 ?? ?? ?? ?? 48 89 CA 48 85 C0 74 1B C5 F8 28 40 70",
+        takes: &[(Site::PlayerPed, Take::Rel { at: 7, next: 11 })],
+    },
+    Place {
+        what: "the function that sets a ped's wanted level",
+        pattern: "8B 9E 9C 00 00 00 40 8A AC 24 ?? ?? ?? ?? 89 D7 45 89 C7 45 89 CD 89 D9 E8 ?? ?? ?? ?? 48 85 C0 \
+                  0F 84 ?? ?? ?? ?? 44 8B A0 ?? ?? 00 00",
+        takes: &[
+            (Site::WantedSet, Take::Back(39)),
+            (Site::WantedGet, Take::Rel { at: 25, next: 29 }),
+            (Site::WantedLevelAt, Take::Number(41)),
+        ],
+    },
+    Place {
+        what: "the function that sets the time of day",
+        pattern: "56 57 53 48 83 EC 50 C5 FC 10 05 ?? ?? ?? ?? 45 89 C1 41 89 D0 89 CA 48 8D 74 24 30 48 8D 0D ?? ?? ?? ?? 48 8D 3D",
+        takes: &[(Site::ClockSet, Take::At(0)), (Site::ClockTime, Take::Rel { at: 31, next: 35 })],
+    },
+    Place {
+        what: "the function that gives the length of a game minute",
+        pattern: "80 3D ?? ?? ?? ?? 00 8B 05 ?? ?? ?? ?? 75 ?? C5 FA 10 05 ?? ?? ?? ?? C5 F0 57 C9 31 C9 C5 FA 59",
+        takes: &[(Site::ClockPaused, Take::Rel { at: 2, next: 7 })],
+    },
+    Place {
+        what: "the function that lets the weather run again",
+        pattern: "48 83 EC 28 C5 F0 57 C9 B9 FF FF FF FF 41 B0 01 C7 05 ?? ?? ?? ?? FF FF FF FF E8",
+        takes: &[(Site::WeatherClear, Take::At(0))],
+    },
+];
+
+/// A byte pattern: `Some(b)` must match, `None` is any byte.
+fn parse(pattern: &str) -> Option<Vec<Option<u8>>> {
+    pattern
+        .split_ascii_whitespace()
+        .map(|t| if t == "??" { Some(None) } else { u8::from_str_radix(t, 16).ok().map(Some) })
+        .collect()
+}
+
+/// Offsets in `bytes` where `pattern` matches, at most `most` of them.
+fn find(pattern: &[Option<u8>], bytes: &[u8], most: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let Some(first) = pattern.first().copied().flatten() else { return out };
+    if bytes.len() < pattern.len() {
+        return out;
+    }
+    let last = bytes.len() - pattern.len();
+    let mut i = 0;
+    while i <= last {
+        match bytes[i..=last].iter().position(|&b| b == first) {
+            None => break,
+            Some(p) => i += p,
+        }
+        if pattern.iter().zip(&bytes[i..]).all(|(p, b)| p.is_none_or(|p| p == *b)) {
+            out.push(i);
+            if out.len() >= most {
+                break;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+#[derive(Default)]
+struct Sites {
+    found: [Option<usize>; SITES],
+    missing: Vec<String>,
+}
+
+impl Sites {
+    fn get(&self, site: Site) -> Option<usize> {
+        self.found[site as usize]
+    }
+    fn has(&self, sites: &[Site]) -> bool {
+        sites.iter().all(|s| self.get(*s).is_some())
+    }
+    fn count(&self) -> usize {
+        self.found.iter().flatten().count()
+    }
+}
+
+/// The sites in `code` (offset in the image, bytes of an executable section).
+fn resolve(code: &[(usize, &[u8])], image_size: usize) -> Sites {
+    let mut sites = Sites::default();
+    for place in PLACES {
+        let Some(pattern) = parse(place.pattern) else {
+            sites.missing.push(format!("{}: pattern does not read", place.what));
+            continue;
+        };
+        let mut hits = Vec::new();
+        for &(start, bytes) in code {
+            for offset in find(&pattern, bytes, 2) {
+                hits.push((start, bytes, start + offset));
+            }
+            if hits.len() > 1 {
+                break;
+            }
+        }
+        if hits.len() != 1 {
+            let why = if hits.is_empty() { "is not there" } else { "is there more than once" };
+            sites.missing.push(format!("{}: its code {why}", place.what));
+            continue;
+        }
+        let (start, bytes, at) = hits[0];
+        let here = &bytes[at - start..];
+        let u32_at = |offset: usize| -> Option<u32> {
+            Some(u32::from_le_bytes(here.get(offset..offset + 4)?.try_into().ok()?))
+        };
+        let taken: Option<Vec<(Site, usize)>> = place
+            .takes
+            .iter()
+            .map(|&(site, take)| {
+                let value = match take {
+                    Take::At(offset) => at + offset,
+                    Take::Back(offset) => at.checked_sub(offset).filter(|s| s % 16 == 0)?,
+                    Take::Rel { at: disp, next } => {
+                        let target = (at + next) as i64 + i64::from(u32_at(disp)? as i32);
+                        usize::try_from(target).ok().filter(|t| *t > 0 && *t < image_size)?
+                    }
+                    Take::Number(offset) => u32_at(offset)? as usize,
+                };
+                Some((site, value))
+            })
+            .collect();
+        match taken {
+            Some(taken) => taken.into_iter().for_each(|(site, value)| sites.found[site as usize] = Some(value)),
+            None => sites.missing.push(format!("{}: it does not lead where it should", place.what)),
+        }
+    }
+    sites
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Memory of the title, read and written through the system so a page that is not there fails the call
+// instead of the process.
+
+fn read_bytes(address: usize, out: &mut [u8]) -> bool {
+    use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut done = 0usize;
+    // SAFETY: the system checks the source; `out` is ours.
+    let ok = unsafe {
+        ReadProcessMemory(GetCurrentProcess(), address as *const _, out.as_mut_ptr().cast(), out.len(), &mut done)
+    };
+    ok != 0 && done == out.len()
+}
+
+fn write_bytes(address: usize, bytes: &[u8]) -> bool {
+    use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut done = 0usize;
+    // SAFETY: the system checks the target.
+    let ok = unsafe {
+        WriteProcessMemory(GetCurrentProcess(), address as *const _, bytes.as_ptr().cast(), bytes.len(), &mut done)
+    };
+    ok != 0 && done == bytes.len()
+}
+
+fn read_u32(address: usize) -> Option<u32> {
+    let mut b = [0u8; 4];
+    read_bytes(address, &mut b).then(|| u32::from_le_bytes(b))
+}
+
+fn read_u64(address: usize) -> Option<u64> {
+    let mut b = [0u8; 8];
+    read_bytes(address, &mut b).then(|| u64::from_le_bytes(b))
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The work on the title's thread.
+
+#[repr(C)]
+struct Closure {
+    data: *mut u32,
+    call: unsafe extern "win64" fn(*mut u32),
+    copy: unsafe extern "win64" fn(*mut u32, *const u32),
+    drop: unsafe extern "win64" fn(*mut u32),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Request {
+    Cheat(u32),
+    Wanted(i32),
+    WantedUp,
+    Hours(i32),
+    ClockPausedFlip,
+    WeatherFree,
+}
+
+struct Game {
+    base: usize,
+    size: usize,
+    sites: Sites,
+    cheats_update: unsafe extern "win64" fn(),
+    defer: unsafe extern "win64" fn(u32, *const Closure),
+}
+
+static GAME: OnceLock<Game> = OnceLock::new();
+static QUEUE: Mutex<VecDeque<Request>> = Mutex::new(VecDeque::new());
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+static BROKEN: AtomicBool = AtomicBool::new(false);
+static NEVER_WANTED: AtomicBool = AtomicBool::new(false);
+static NEXT_VEHICLE: AtomicU32 = AtomicU32::new(0);
+static LAST_WANTED: AtomicI32 = AtomicI32::new(-1);
+static TICKET: AtomicU64 = AtomicU64::new(0);
+
+fn out_dir() -> PathBuf {
+    std::env::temp_dir().join("odyssey-trainer")
+}
+
+fn log(line: &str) {
+    use std::io::Write as _;
+    tracing::info!("trainer: {line}");
+    let dir = out_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("log.txt")) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+impl Game {
+    fn at(&self, site: Site) -> Option<usize> {
+        self.sites.get(site).map(|rva| self.base + rva)
+    }
+
+    fn ped(&self) -> Option<usize> {
+        let ped = read_u64(self.at(Site::PlayerPed)?)? as usize;
+        (ped > 0x10000).then_some(ped)
+    }
+
+    fn clock(&self) -> Option<(i32, i32, i32)> {
+        let at = self.at(Site::ClockTime)?;
+        let n = |i: usize| read_u32(at + i * 4).map(|v| v as i32);
+        let (h, m, s) = (n(0)?, n(1)?, n(2)?);
+        ((0..24).contains(&h) && (0..60).contains(&m) && (0..60).contains(&s)).then_some((h, m, s))
+    }
+
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn wanted_level(&self, ped: usize) -> Option<i32> {
+        // SAFETY: the address of the title's function, found by its pattern.
+        let get: unsafe extern "win64" fn(u32) -> usize = unsafe { std::mem::transmute(self.at(Site::WantedGet)?) };
+        let id = read_u32(ped + ENTITY_ID_AT)?;
+        // SAFETY: the title's own lookup, as its wanted-level function calls it.
+        let state = unsafe { get(id) };
+        if state < 0x10000 {
+            return None;
+        }
+        read_u32(state + self.sites.get(Site::WantedLevelAt)?).map(|l| l as i32)
+    }
+
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn perform(&self, request: Request) -> Result<String, String> {
+        let missing = || "the title's code for it was not found".to_string();
+        match request {
+            Request::Cheat(number) => {
+                if number >= CHEATS {
+                    return Err(format!("cheat {number}: the table has {CHEATS}"));
+                }
+                self.ped().ok_or("no player in the world yet")?;
+                let (dispatch, table) = (self.at(Site::CheatDispatch).ok_or_else(missing)?, self.at(Site::CheatTable).ok_or_else(missing)?);
+                let handler = read_u64(table + number as usize * 8).unwrap_or(0) as usize;
+                if !(self.base..self.base + self.size).contains(&handler) {
+                    return Err(format!("cheat {number}: the table's entry is not code of the title"));
+                }
+                // SAFETY: the address of the title's dispatcher, found by its pattern.
+                let dispatch: unsafe extern "win64" fn(*const u32) = unsafe { std::mem::transmute(dispatch) };
+                // SAFETY: what the title does with a typed cheat.
+                unsafe { dispatch(&number) };
+                Ok(format!("cheat {number} run by the title"))
+            }
+            Request::Wanted(level) => {
+                let level = level.clamp(0, 6);
+                let ped = self.ped().ok_or("no player in the world yet")?;
+                let set = self.at(Site::WantedSet).ok_or_else(missing)?;
+                // SAFETY: forwarded from this function's contract.
+                let now = unsafe { self.wanted_level(ped) }.ok_or("the player has no wanted state")?;
+                if now == level {
+                    return Ok(format!("wanted level already {level}"));
+                }
+                // SAFETY: the address of the title's function, found by its pattern.
+                let set: unsafe extern "win64" fn(usize, i32, u32, u32, u32) = unsafe { std::mem::transmute(set) };
+                // The flags the title's own two cheats pass: (0, 1, 1) to raise, (1, 1, 1) to lower.
+                // SAFETY: the title's function with the player's ped, as its cheats call it.
+                unsafe { set(ped, level, u32::from(level < now), 1, 1) };
+                // SAFETY: forwarded from this function's contract.
+                let after = unsafe { self.wanted_level(ped) }.unwrap_or(-1);
+                LAST_WANTED.store(after, Ordering::Relaxed);
+                Ok(format!("wanted level {now} -> {level} asked, now {after}"))
+            }
+            Request::WantedUp => {
+                let ped = self.ped().ok_or("no player in the world yet")?;
+                // SAFETY: forwarded from this function's contract.
+                let now = unsafe { self.wanted_level(ped) }.ok_or("the player has no wanted state")?;
+                // SAFETY: forwarded.
+                unsafe { self.perform(Request::Wanted(now + 1)) }
+            }
+            Request::Hours(by) => {
+                let (hour, minute, second) = self.clock().ok_or("the clock does not read")?;
+                let set = self.at(Site::ClockSet).ok_or_else(missing)?;
+                let to = (hour + by).rem_euclid(24);
+                // SAFETY: the address of the title's function, found by its pattern.
+                let set: unsafe extern "win64" fn(i32, i32, i32) = unsafe { std::mem::transmute(set) };
+                // SAFETY: the title's own setter of the time of day, three numbers in range.
+                unsafe { set(to, minute, second) };
+                Ok(format!("time {hour}:{minute:02} -> {to}:{minute:02}"))
+            }
+            Request::ClockPausedFlip => {
+                let at = self.at(Site::ClockPaused).ok_or_else(missing)?;
+                let mut b = [0u8; 1];
+                if !read_bytes(at, &mut b) {
+                    return Err("the clock's switch does not read".into());
+                }
+                let paused = b[0] == 0;
+                if !write_bytes(at, &[u8::from(paused)]) {
+                    return Err("the clock's switch could not be written".into());
+                }
+                Ok(format!("clock {}", if paused { "stopped" } else { "running" }))
+            }
+            Request::WeatherFree => {
+                let clear = self.at(Site::WeatherClear).ok_or_else(missing)?;
+                // SAFETY: the address of the title's function, found by its pattern.
+                let clear: unsafe extern "win64" fn() = unsafe { std::mem::transmute(clear) };
+                // SAFETY: the title's own function, which takes nothing.
+                unsafe { clear() };
+                Ok("weather runs again".into())
+            }
+        }
+    }
+
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn work(&self) {
+        let frame = FRAMES.load(Ordering::Relaxed);
+        let asked: Vec<Request> = QUEUE.lock().unwrap_or_else(|e| e.into_inner()).drain(..).collect();
+        for request in asked {
+            // SAFETY: forwarded from this function's contract.
+            match unsafe { self.perform(request) } {
+                Ok(line) => log(&format!("frame {frame}: {line}")),
+                Err(why) => log(&format!("frame {frame}: {request:?} not done: {why}")),
+            }
+        }
+        if NEVER_WANTED.load(Ordering::Relaxed)
+            && self.sites.has(&[Site::WantedSet, Site::WantedGet, Site::WantedLevelAt, Site::PlayerPed])
+            && let Some(ped) = self.ped()
+            // SAFETY: forwarded from this function's contract.
+            && unsafe { self.wanted_level(ped) }.is_some_and(|l| l > 0)
+        {
+            // SAFETY: forwarded from this function's contract.
+            if let Err(why) = unsafe { self.perform(Request::Wanted(0)) } {
+                log(&format!("frame {frame}: never wanted: {why}"));
+            }
+        }
+    }
+}
+
+fn work_waits(frame: u64) -> bool {
+    QUEUE.try_lock().is_ok_and(|q| !q.is_empty()) || (frame % 30 == 0 && NEVER_WANTED.load(Ordering::Relaxed))
+}
+
+/// The title's update step calls this in place of its cheat input function.
+extern "win64" fn frame_hook() {
+    let Some(game) = GAME.get() else { return };
+    // SAFETY: the title's own function, called where the title called it, with what it takes: nothing.
+    unsafe { (game.cheats_update)() };
+    let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+    if BROKEN.load(Ordering::Relaxed) || !work_waits(frame) {
+        return;
+    }
+    let closure = Closure { data: TICKET.as_ptr().cast(), call: deferred, copy: copy_ticket, drop: drop_ticket };
+    // SAFETY: the title's deferred call, as its cheat input function calls it for a typed cheat.
+    unsafe { (game.defer)(CHEAT_QUEUE, &closure) };
+}
+
+unsafe extern "win64" fn deferred(_ticket: *mut u32) {
+    let Some(game) = GAME.get() else { return };
+    // SAFETY: this is the deferred call, on the title's thread.
+    if catch_unwind(AssertUnwindSafe(|| unsafe { game.work() })).is_err() {
+        BROKEN.store(true, Ordering::Relaxed);
+        log("the trainer's work in the title failed once; nothing more is done there");
+    }
+}
+
+unsafe extern "win64" fn copy_ticket(to: *mut u32, from: *const u32) {
+    if !to.is_null() && !from.is_null() {
+        // SAFETY: the queue's storage for one entry and our ticket: four bytes each.
+        unsafe { to.write_unaligned(from.read_unaligned()) };
+    }
+}
+
+unsafe extern "win64" fn drop_ticket(_ticket: *mut u32) {}
+
+fn ask(request: Request) {
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push_back(request);
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Hotkeys.
+
+fn foreground_is_ours() -> bool {
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    // SAFETY: plain queries.
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(window, &mut pid);
+        pid == GetCurrentProcessId()
+    }
+}
+
+fn down(key: u16) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    // SAFETY: a plain query.
+    (unsafe { GetAsyncKeyState(i32::from(key)) } as u16 & 0x8000) != 0
+}
+
+fn hotkeys() {
+    const CTRL: u16 = 0x11;
+    const SHIFT: u16 = 0x10;
+    const F5: u16 = 0x74;
+    let keys = [F5, F5 + 1, F5 + 2, F5 + 3, F5 + 4, F5 + 7]; // F5..F9, F12
+    let mut was = [false; 6];
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        if !foreground_is_ours() || !down(CTRL) {
+            was = [false; 6];
+            continue;
+        }
+        let shift = down(SHIFT);
+        for (i, &key) in keys.iter().enumerate() {
+            let now = down(key);
+            if now && !was[i] {
+                let request = match (key - F5, shift) {
+                    (0, _) => Request::Cheat(CHEAT_HEALTH),
+                    (1, false) => Request::Wanted(0),
+                    (1, true) => {
+                        let on = !NEVER_WANTED.fetch_xor(true, Ordering::Relaxed);
+                        log(&format!("never wanted {}", if on { "on" } else { "off" }));
+                        was[i] = now;
+                        continue;
+                    }
+                    (2, _) => Request::WantedUp,
+                    (3, _) => {
+                        let n = NEXT_VEHICLE.fetch_add(1, Ordering::Relaxed) % VEHICLE_CHEATS;
+                        Request::Cheat(CHEAT_VEHICLES + n)
+                    }
+                    (4, false) => Request::Cheat(CHEAT_WEATHER),
+                    (4, true) => Request::WeatherFree,
+                    (7, false) => Request::Hours(1),
+                    (7, true) => Request::ClockPausedFlip,
+                    _ => {
+                        was[i] = now;
+                        continue;
+                    }
+                };
+                log(&format!("asked: {request:?}"));
+                ask(request);
+            }
+            was[i] = now;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Installing.
+
+/// Finds the title's cheat code in the image mapped at `base` and routes its once-a-frame cheat input
+/// call through [`frame_hook`]; starts the hotkey thread. Does nothing without `VICTORY_TRAINER=1`.
+///
+/// # Safety
+/// `base` is the mapped image `info` describes, and no title code runs yet.
+pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    if !wanted() {
+        return;
+    }
+    const SCN_MEM_EXECUTE: u32 = 0x2000_0000;
+    let image_size = info.size_of_image as usize;
+    let sites = {
+        let code: Vec<(usize, &[u8])> = info
+            .sections
+            .iter()
+            .filter(|s| s.characteristics & SCN_MEM_EXECUTE != 0)
+            .filter(|s| s.rva as usize + s.virtual_size as usize <= image_size)
+            .map(|s| {
+                let (start, len) = (s.rva as usize, s.virtual_size as usize);
+                // SAFETY: a section of the mapped image, readable, which nothing writes now.
+                (start, unsafe { std::slice::from_raw_parts((base + start) as *const u8, len) })
+            })
+            .collect();
+        resolve(&code, image_size)
+    };
+    for line in &sites.missing {
+        println!("trainer        not found: {line}");
+    }
+    let (Some(call), Some(update), Some(defer)) =
+        (sites.get(Site::HookCall), sites.get(Site::CheatsUpdate), sites.get(Site::Defer))
+    else {
+        println!("trainer        off: the title's cheat update or its deferred call was not found");
+        return;
+    };
+    let at = base + call;
+    // The call's own bytes: E8 07 00 00 00 (the function right after).
+    let mut now = [0u8; 5];
+    if !read_bytes(at, &mut now) || now != [0xE8, 7, 0, 0, 0] {
+        println!("trainer        off: the call is not what was expected");
+        return;
+    }
+    let Some(stub) = crate::code_stubs::near(at) else {
+        println!("trainer        off: no free memory near the title's code");
+        return;
+    };
+    let Some(jump) = crate::code_stubs::jump(at, stub) else {
+        println!("trainer        off: the hook is out of reach");
+        return;
+    };
+    // jmp [rip + 0] ; the hook's address.
+    let mut far = [0xFFu8, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    far[6..].copy_from_slice(&(frame_hook as extern "win64" fn() as usize as u64).to_le_bytes());
+    // SAFETY: fresh writable memory of ours.
+    unsafe { std::ptr::copy_nonoverlapping(far.as_ptr(), stub as *mut u8, far.len()) };
+    let game = Game {
+        base,
+        size: image_size,
+        // SAFETY: the addresses of the title's functions, found by their patterns.
+        cheats_update: unsafe { std::mem::transmute::<usize, unsafe extern "win64" fn()>(base + update) },
+        // SAFETY: as above.
+        defer: unsafe { std::mem::transmute::<usize, unsafe extern "win64" fn(u32, *const Closure)>(base + defer) },
+        sites,
+    };
+    let found = game.sites.count();
+    if GAME.set(game).is_err() {
+        return;
+    }
+    // A `call` (E8) to the stub instead of to the function right after.
+    let mut call_code = jump;
+    call_code[0] = 0xE8;
+    let mut old = 0;
+    // SAFETY: inside the image's code (found and checked); nothing runs it yet.
+    unsafe {
+        if VirtualProtect(at as *const _, 5, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+            println!("trainer        off: Windows would not make the call writable");
+            return;
+        }
+        std::ptr::copy_nonoverlapping(call_code.as_ptr(), at as *mut u8, 5);
+        VirtualProtect(at as *const _, 5, old, &mut old);
+        FlushInstructionCache(GetCurrentProcess(), at as *const _, 5);
+    }
+    let _ = std::thread::Builder::new().name("victory-trainer-keys".into()).spawn(hotkeys);
+    println!(
+        "trainer        on ({ENV}=1): {found} of {SITES} things found; Ctrl+F5 heal, Ctrl+F6 clear wanted, Ctrl+F8 vehicle; log in {}",
+        out_dir().display()
+    );
+    log(&format!("on: {found} of {SITES} things found; missing: {:?}", GAME.get().map(|g| &g.sites.missing)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patterns_read_and_find() {
+        for place in PLACES {
+            assert!(parse(place.pattern).is_some(), "{}", place.what);
+        }
+        let p = parse("AA ?? CC").unwrap();
+        assert_eq!(find(&p, &[0, 0xAA, 1, 0xCC, 0xAA, 2, 0xCC], 5), vec![1, 4]);
+        assert_eq!(find(&p, &[0xAA, 1], 5), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn a_place_is_taken_from_its_code() {
+        let place = &PLACES[0];
+        let bytes: Vec<u8> = parse(place.pattern).unwrap().into_iter().map(|b| b.unwrap_or(0)).collect();
+        let mut code = vec![0xCCu8; 0x100];
+        code.extend(&bytes);
+        code.extend(vec![0xCC; 0x100]);
+        let sites = resolve(&[(0x1000, &code[..])], 0x10_0000);
+        assert_eq!(sites.get(Site::HookCall), Some(0x1000 + 0x100 + 4));
+        assert_eq!(sites.get(Site::CheatsUpdate), Some(0x1000 + 0x100 + 16));
+    }
+}

@@ -1,0 +1,79 @@
+@echo off
+rem OdysseyVI release build. Builds once on this PC and makes OdysseyVI-<version>.zip:
+rem a ready-to-run program anyone can unzip and start (no Rust needed on their PC).
+rem The engine is built for any AVX2 CPU (Intel 2013+, AMD Ryzen), not just this one.
+setlocal
+set "VERSION=1.0.4"
+cd /d "%~dp0"
+
+where cargo >nul 2>&1
+if errorlevel 1 (
+  echo Rust was not found. Install rustup from https://rustup.rs and the Visual Studio Build Tools C++ workload, then run this again.
+  exit /b 1
+)
+
+set "PROFILE=odyssey"
+set "OUTDIR=odyssey"
+set "FEATURES="
+if /i "%~1"=="hud" set "FEATURES=--features diagnostics"
+
+echo.
+echo === 1/4  Engine ===
+echo Close the game and other big programs first: linking needs several GB of RAM.
+cargo build --locked --profile %PROFILE% -p victory %FEATURES%
+if not errorlevel 1 goto :launcher
+cargo build --locked --profile %PROFILE% -p victory %FEATURES% > build-error.log 2>&1
+echo Falling back to the plain release build ...
+set "PROFILE=release"
+set "OUTDIR=release"
+cargo build --locked --release -p victory %FEATURES%
+if errorlevel 1 goto :fail
+
+:launcher
+echo.
+echo === 2/4  Launcher ===
+pushd apps\odysseyvi-launcher\src-tauri
+cargo build --release
+if errorlevel 1 (
+  popd
+  goto :fail
+)
+popd
+
+echo.
+echo === 3/4  Assemble dist\OdysseyVI ===
+if exist dist\OdysseyVI rmdir /s /q dist\OdysseyVI
+mkdir dist\OdysseyVI\bin
+copy /y target\%OUTDIR%\victory.exe dist\OdysseyVI\bin\victory.exe >nul
+if errorlevel 1 goto :fail
+copy /y apps\odysseyvi-launcher\src-tauri\target\release\odysseyvi-launcher.exe dist\OdysseyVI\OdysseyVI.exe >nul
+if errorlevel 1 goto :fail
+copy /y RELEASE-README.txt dist\OdysseyVI\README.txt >nul
+mkdir dist\OdysseyVI\installer
+copy /y installer\Install.ps1 dist\OdysseyVI\installer\ >nul
+copy /y installer\Uninstall.ps1 dist\OdysseyVI\installer\ >nul
+copy /y installer\Install.cmd dist\OdysseyVI\Install.cmd >nul
+echo %VERSION%> dist\OdysseyVI\bin\version.txt
+echo %PROFILE% %FEATURES%> dist\OdysseyVI\bin\build.txt
+
+rem Windows 10's own Direct3D 12 stops at shader model 6.5 and the engine's shaders are 6.6:
+rem Microsoft's D3D12 Agility SDK runtime goes beside victory.exe (from nuget.org, checked and signed).
+echo Fetching Microsoft's Direct3D 12 runtime for Windows 10 PCs ...
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\get-d3d12.ps1 -To "%CD%\dist\OdysseyVI\bin\D3D12"
+if errorlevel 1 echo WARNING: could not fetch it: the release will not run on Windows 10 (Windows 11 is fine).
+
+echo.
+echo === 4/4  Zip ===
+if exist OdysseyVI-%VERSION%.zip del /q OdysseyVI-%VERSION%.zip
+powershell -NoProfile -Command "Compress-Archive -Path 'dist\OdysseyVI' -DestinationPath 'OdysseyVI-%VERSION%.zip' -Force"
+if errorlevel 1 goto :fail
+
+echo.
+echo Done. Share OdysseyVI-%VERSION%.zip: extract it and run Install.cmd (or OdysseyVI.exe to run it from there).
+echo (Or run dist\OdysseyVI\OdysseyVI.exe here.)
+exit /b 0
+
+:fail
+echo.
+echo BUILD FAILED. The first error is in build-error.log (if it was made). Scroll up too.
+exit /b 1
