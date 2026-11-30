@@ -1,3 +1,12 @@
+# OdysseyVI 1.1.1B9 (beta)
+
+- **"Don't overwrite what the card wrote" removed.** In a test it left about 1.6 GB of the game's own
+  updates a frame off the card, and the ground drew from stale data (blocky, smeared terrain).
+- The other Shared memory switches are marked experimental: on an RTX 3070 Ti they made the graphics
+  card slower (its own time a frame went from about 1 ms to 25–29 ms).
+- The log now says what the memory waits are for (blocks, buffers or textures), to aim the next
+  freeze fix.
+
 # OdysseyVI 1.1.1B8 (beta)
 
 - **Automatic diagnostics reports removed.** The launcher no longer builds or sends session reports

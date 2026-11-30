@@ -1846,7 +1846,6 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("defrag", "VICTORY_TEXTURE_DEFRAG", "1"),
     // OdysseyVI 1.1.1B4: shared memory (the console's CPU and card share one memory; a PC's don't).
     ("wc_bar", "VICTORY_WC_BAR", "1"),
-    ("keep_written", "VICTORY_WC_KEEP_WRITTEN", "1"),
     ("inplace_readonly", "VICTORY_INPLACE_READONLY", "1"),
     ("windows_bar", "VICTORY_WINDOWS_BAR_MB", "1024"),
     // OdysseyVI 1.1.1B5: the freezes when driving.

@@ -3148,14 +3148,14 @@
   }
 
   // ---- OdysseyVI 1.1: community fixes (from other projects), each with a switch ----
-  const COMMUNITY_KEYS = ["wc_bar", "keep_written", "inplace_readonly", "windows_bar", "buffer_pool", "ram_saver", "map_group", "budget_low", "pressure_skip", "fresh_first", "shrink", "defrag", "oom_retry", "residency_priority", "bcpack_fixes", "early_exposure", "srgb_view_cast", "xma_priority", "stats_file", "timed_shots", "timeline"];
+  const COMMUNITY_KEYS = ["wc_bar", "inplace_readonly", "windows_bar", "buffer_pool", "ram_saver", "map_group", "budget_low", "pressure_skip", "fresh_first", "shrink", "defrag", "oom_retry", "residency_priority", "bcpack_fixes", "early_exposure", "srgb_view_cast", "xma_priority", "stats_file", "timed_shots", "timeline"];
   function pageCommunity() {
     const C = S.community;
     const p = st.profile;
     p.community = p.community || {};
     const rb = restartBadge();
     const set = (k, v) => { p.community[k] = v; changed(true, k !== "timed_shots"); };
-    const groups = [["memory", ["wc_bar", "keep_written", "inplace_readonly", "windows_bar"]], ["freezes", ["buffer_pool", "ram_saver", "map_group", "budget_low"]], ["textures", ["pressure_skip", "fresh_first", "shrink", "defrag", "oom_retry", "residency_priority", "bcpack_fixes"]], ["picture", ["early_exposure", "srgb_view_cast"]], ["smooth", ["xma_priority"]], ["tools", ["stats_file", "timed_shots", "timeline"]]];
+    const groups = [["memory", ["wc_bar", "inplace_readonly", "windows_bar"]], ["freezes", ["buffer_pool", "ram_saver", "map_group", "budget_low"]], ["textures", ["pressure_skip", "fresh_first", "shrink", "defrag", "oom_retry", "residency_priority", "bcpack_fixes"]], ["picture", ["early_exposure", "srgb_view_cast"]], ["smooth", ["xma_priority"]], ["tools", ["stats_file", "timed_shots", "timeline"]]];
     const allOn = COMMUNITY_KEYS.every((k) => p.community[k]);
     return h("div", { class: "page" },
       head(S.nav.community, C.lead),

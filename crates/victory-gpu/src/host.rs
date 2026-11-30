@@ -476,6 +476,13 @@ pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> window
         return Ok(());
     }
     let started = std::time::Instant::now();
+    // What it is, for the breakdown ([`RESIDENT_BY`]): a heap (a block), a buffer, or a texture.
+    let kind = match object.cast::<ID3D12Resource>() {
+        // SAFETY: a live resource.
+        Ok(r) if unsafe { r.GetDesc() }.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER => 1,
+        Ok(_) => 2,
+        Err(_) => 0,
+    };
     let object: ID3D12Pageable = object.cast()?;
     // SAFETY: a live heap or resource of the device's.
     let made = unsafe { device.MakeResident(&[Some(object)]) };
@@ -483,14 +490,24 @@ pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> window
     RESIDENT[0].fetch_add(1, Ordering::Relaxed);
     RESIDENT[1].fetch_add(us, Ordering::Relaxed);
     RESIDENT[2].fetch_max(us, Ordering::Relaxed);
+    RESIDENT_BY[kind * 2].fetch_add(1, Ordering::Relaxed);
+    RESIDENT_BY[kind * 2 + 1].fetch_add(us, Ordering::Relaxed);
     static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = RESIDENT[0].load(Ordering::Relaxed);
     if n >= 1000 * (SAID.load(Ordering::Relaxed) + 1) {
         SAID.store(n / 1000, Ordering::Relaxed);
+        let by = |i: usize| RESIDENT_BY[i].load(Ordering::Relaxed);
         tracing::info!(
-            "new memory waited for (VICTORY_WAIT_RESIDENT=0: not), since the start: {n} times, {:.1} ms, the longest {:.1} ms",
+            "new memory waited for (VICTORY_WAIT_RESIDENT=0: not), since the start: {n} times, {:.1} ms, the longest {:.1} ms; \
+             of them blocks {} ({:.1} ms), buffers {} ({:.1} ms), textures {} ({:.1} ms)",
             RESIDENT[1].load(Ordering::Relaxed) as f64 / 1000.0,
-            RESIDENT[2].load(Ordering::Relaxed) as f64 / 1000.0
+            RESIDENT[2].load(Ordering::Relaxed) as f64 / 1000.0,
+            by(0),
+            by(1) as f64 / 1000.0,
+            by(2),
+            by(3) as f64 / 1000.0,
+            by(4),
+            by(5) as f64 / 1000.0,
         );
     }
     made
@@ -498,6 +515,8 @@ pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> window
 
 /// Times, microseconds and the longest of [`resident`].
 static RESIDENT: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// [`resident`] by what was made resident: heaps, buffers, textures (times, microseconds each).
+static RESIDENT_BY: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
 /// Whether memory the card was given stays with it while there is room (on
 /// by default; `VICTORY_KEEP_FREED=0`: it is given back as before). A shader
