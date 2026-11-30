@@ -1,3 +1,14 @@
+# OdysseyVI 1.0.5
+
+- **Betas.** Help > Version & updates has **Get beta versions**. Turning it on opens the beta menu:
+  every beta, newest first, with what's in it and **Install**. On the beta channel, new betas are
+  offered when the launcher opens; turning it off returns at the next normal release. Betas are
+  named after the version they lead to: 1.0.6B1, 1.0.6B2, … then 1.0.6 (1.0.6B1 < 1.0.6B2 < 1.0.6).
+  On GitHub they're pre-releases, published by the build like any version (a B in VERSION).
+- **Easier to read**: brighter quiet text, solid backings for the graphics modes and ports, warm
+  links, a darker fade behind the controls, keyboard focus outlines.
+- Build-OdysseyVI.cmd run from inside a zip says to extract it first.
+
 # OdysseyVI 1.0.4
 
 - **Updates itself.** Each time the launcher opens it asks this repository's GitHub Releases for the

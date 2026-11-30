@@ -1079,3 +1079,63 @@ body.pad-nav :focus { outline: 3px solid var(--sun) !important; outline-offset: 
 .shot-when { color: var(--muted); }
 .shot-acts { display: flex; gap: 10px; }
 .bench-steps { margin-top: 12px; }
+
+/* OdysseyVI 1.0.5: betas */
+.beta-badge { margin-left: 8px; }
+.beta-box { width: min(620px, 92vw); max-height: 82vh; display: flex; flex-direction: column; text-align: left; }
+.beta-list { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin: 8px 0 12px; }
+.beta-row { padding: 12px 14px; border-radius: 12px; background: rgba(255,255,255,.05); border: 1px solid var(--panel-edge); }
+.beta-row.current { border-color: var(--sun); }
+.beta-head { display: flex; align-items: center; gap: 10px; }
+.beta-tag { font-family: var(--display); font-size: 22px; font-weight: 600; }
+.beta-when { color: var(--muted); font-size: 12px; margin-right: auto; }
+.beta-notes summary { cursor: pointer; color: var(--muted); font-size: 12.5px; margin-top: 8px; }
+.beta-notes pre { white-space: pre-wrap; font-family: inherit; font-size: 12.5px; color: var(--muted); max-height: 220px; overflow-y: auto; margin: 6px 0 0; }
+
+/* OdysseyVI 1.0.5: easier to read, same look. Text on the picture gets a
+   solid backing or a soft shadow; quiet text is a step brighter; links use the
+   warm sun colour, which reads on any part of the art. */
+:root { --muted: #d2c8d2; --panel: rgba(20, 15, 26, 0.80); --link: #ffc27a; }
+body.has-photo .bg-shade {
+  background:
+    linear-gradient(0deg, rgba(14, 10, 18, 0.97) 0%, rgba(14, 10, 18, 0.80) 34%, rgba(14, 10, 18, 0.15) 64%, rgba(14, 10, 18, 0.40) 100%),
+    linear-gradient(90deg, rgba(14, 10, 18, 0.70) 0%, rgba(14, 10, 18, 0.25) 45%, rgba(14, 10, 18, 0) 65%) !important;
+}
+.hero-sub, .ports-head, .play-meta .status, .drawer > summary { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85); }
+.hero-sub { color: #e8dfe6; font-size: 15.5px; }
+
+/* Top bar tabs: brighter, with a backing on hover and for the open page. */
+.top { background: linear-gradient(180deg, rgba(14, 10, 18, 0.85), rgba(14, 10, 18, 0)); }
+.top-right .btn.glass { color: #ece4ea; font-size: 14.5px; }
+.top-right .btn.glass:hover { background: rgba(255, 255, 255, 0.10); color: #fff; }
+
+/* Graphics mode switch: a solid backing so every option reads. */
+.mode-seg { background: rgba(18, 13, 23, 0.86); border: 1px solid rgba(255, 255, 255, 0.10); }
+.seg { color: #e3dae1; font-size: 13px; padding: 7px 13px; }
+.seg:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+
+/* Ports: labels and second lines readable. */
+.ports-head { color: #ece4ea; font-size: 13.5px; }
+.port { background: rgba(20, 15, 26, 0.86); border-color: rgba(255, 255, 255, 0.14); }
+.port-name { font-size: 13.5px; }
+.port-sub { opacity: 1; color: #c9bfc9; font-size: 11.5px; }
+.port-play { background: rgba(255, 255, 255, 0.16); }
+.port-x { opacity: .75; }
+.port.add { opacity: 1; color: #ece4ea; }
+
+/* Links: warm, underlined on hover, a little larger. */
+.link-btn { color: var(--link); font-size: 12.5px; font-weight: 600; }
+.link-btn:hover { color: #ffd59f; }
+.news-cat { color: var(--link); }
+
+/* Drawer title and status: brighter. */
+.drawer > summary { color: #ece4ea; font-size: 13.5px; }
+.play-meta .status { color: #e3dae1; }
+
+/* Side panels: a touch more solid, quieter text a step brighter. */
+.dash-card { background: rgba(20, 15, 26, 0.84); }
+.dash-muted, .news-meta, .setup-sub { color: #c9bfc9; opacity: 1; }
+.bg-pick button { color: #e3dae1; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85); }
+
+/* Keyboard focus everywhere, not only with a controller. */
+:focus-visible { outline: 2px solid var(--sun); outline-offset: 2px; }

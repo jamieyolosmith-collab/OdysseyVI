@@ -2515,7 +2515,7 @@
   }
 
   // ---- OdysseyVI 1.0.4: updates (from the GitHub releases) and going back ----
-  async function checkUpdates(byHand) {
+  async function checkUpdates(byHand, quiet) {
     const U = S.updates;
     let u = null;
     try { u = await invoke("update_check"); } catch (e) { if (byHand) toast(errText(e), true); return; }
@@ -2525,13 +2525,14 @@
       toast(ok ? fmt(U.updatedTo, { v: u.last_result.slice(3) }) : fmt(U.failed, { why: u.last_result.slice(7) }), !ok);
     }
     if (st.settingsOpen && st.page === "help") render();
+    if (quiet) return;
     if (!u.update) { if (byHand) toast(fmt(U.upToDate, { v: S.app.version })); return; }
     const v = u.update.tag;
     if (!byHand && store.get("skipVersion") === v) return;
     if (isGameRunning()) { if (byHand) toast(U.notWhilePlaying, true); return; }
     choose({
       iconName: "download",
-      title: fmt(U.readyTitle, { v }),
+      title: fmt(u.update.beta ? U.readyBetaTitle : U.readyTitle, { v }),
       lines: [fmt(U.readyBody, { current: S.app.version, v }), U.safe],
       choices: [
         [U.now, true, () => installUpdate(u.update)],
@@ -2550,11 +2551,49 @@
     try { await invoke("update_install", { url: rel.asset_url, version: rel.tag }); }
     catch (e) { hideModal(); toast(errText(e), true); }
   }
+  const isBetaVersion = (v) => /\d+\.\d+\.\d+B\d*/i.test(v || "");
+  /// The beta menu: every beta release, newest first, each with its notes and Install.
+  function betaMenu() {
+    const U = S.updates;
+    const u = st.updates;
+    const betas = ((u && u.releases) || []).filter((r) => r.beta);
+    const when = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
+    const close = () => { modalCancel = null; hideModal(); };
+    const rows = betas.length === 0
+      ? [h("p", { class: "muted" }, U.noBetas)]
+      : betas.map((r) => h("div", { class: "beta-row" + (r.tag === S.app.version ? " current" : "") },
+          h("div", { class: "beta-head" },
+            h("span", { class: "beta-tag" }, r.tag),
+            h("span", { class: "beta-when" }, when(r.published)),
+            r.tag === S.app.version
+              ? h("span", { class: "badge ok" }, U.youHaveThis)
+              : h("button", { class: "btn small primary", type: "button", disabled: isGameRunning(), onclick: () => { close(); installUpdate(r); } }, icon("download"), fmt(U.installThis, { v: r.tag }))),
+          r.notes && h("details", { class: "beta-notes" }, h("summary", null, U.whatsIn), h("pre", null, r.notes.split("\n").slice(0, 30).join("\n")))));
+    showModal(h("div", { class: "modal-box beta-box", role: "dialog", "aria-modal": "true" },
+      h("h3", null, U.betaTitle),
+      h("p", { class: "muted" }, U.betaLead),
+      h("div", { class: "beta-list" }, rows),
+      h("div", { class: "actions" }, h("button", { class: "btn ghost", type: "button", onclick: close }, U.close))));
+    modalCancel = close;
+  }
+
+  async function setBeta(on) {
+    const U = S.updates;
+    try { await invoke("update_beta", { on }); } catch (e) { toast(errText(e), true); return; }
+    toast(on ? U.betaOn : U.betaOff);
+    await checkUpdates(false, true);
+    if (on) betaMenu();
+    render();
+  }
+
   function updatesCard() {
     const U = S.updates;
     const u = st.updates;
+    const onBeta = !!(u && u.beta);
     return card(U.title, U.tip,
-      h("p", null, fmt(U.current, { v: S.app.version })),
+      h("p", null, fmt(U.current, { v: S.app.version }), isBetaVersion(S.app.version) ? h("span", { class: "badge pw beta-badge" }, U.betaBadge) : null),
+      boolSetting(U.betaRow, onBeta, (v) => setBeta(v)),
+      onBeta && h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: betaMenu }, U.seeBetas)),
       u && u.update && notice("ok", fmt(U.available, { v: u.update.tag })),
       h("div", { class: "row" },
         u && u.update

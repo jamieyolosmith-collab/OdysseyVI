@@ -65,6 +65,9 @@ pub struct Config {
     /// requests an hour instead of 60.
     #[serde(default)]
     pub token: String,
+    /// OdysseyVI 1.0.5: offered beta versions too.
+    #[serde(default)]
+    pub beta: bool,
     /// Odyssey22: engines the user saved by hand (other builds, other ports).
     #[serde(default)]
     pub saved_engines: Vec<SavedEngine>,
@@ -83,6 +86,7 @@ impl Default for Config {
             discover_from: DEFAULT_DISCOVER.iter().map(|s| s.to_string()).collect(),
             updates_repo: String::new(),
             token: String::new(),
+            beta: false,
             saved_engines: Vec::new(),
         }
     }
@@ -90,6 +94,10 @@ impl Default for Config {
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Release {
+    #[serde(default)]
+    pub beta: bool,
+    #[serde(default)]
+    pub notes: String,
     pub tag: String,
     pub name: String,
     pub published: String,
@@ -311,6 +319,12 @@ fn release_of(v: &Value) -> Option<Release> {
                 .find(|a| s(a, "name").to_ascii_lowercase().ends_with(".exe"))
         });
     Some(Release {
+        beta: v
+            .get("prerelease")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || is_beta(&s(v, "tag_name")),
+        notes: s(v, "body").chars().take(1500).collect(),
         name: s(v, "name"),
         published: s(v, "published_at"),
         asset_name: pick.map(|a| s(a, "name")).unwrap_or_default(),
@@ -395,9 +409,10 @@ fn discover(upstream: &str) -> Vec<Entry> {
     found
 }
 
-/// The version in a name such as "OdysseyVI 1.0.2", "v1.0.2" or "1.1": the
-/// first run of digits and dots (missing parts are 0).
-fn version_of(text: &str) -> Option<(u32, u32, u32)> {
+/// The version in a name such as "OdysseyVI 1.0.2", "v1.0.2", "1.1" or a beta
+/// "1.0.6B2": (major, minor, patch, beta), where a finished version's beta is
+/// `u32::MAX`, so 1.0.6B1 < 1.0.6B2 < 1.0.6.
+fn version_of(text: &str) -> Option<(u32, u32, u32, u32)> {
     let start = text.find(|c: char| c.is_ascii_digit())?;
     let run: String = text[start..]
         .chars()
@@ -410,7 +425,22 @@ fn version_of(text: &str) -> Option<(u32, u32, u32)> {
     let major = parts.next()??;
     let minor = parts.next().flatten().unwrap_or(0);
     let patch = parts.next().flatten().unwrap_or(0);
-    Some((major, minor, patch))
+    let rest = &text[start + run.len()..];
+    let beta = match rest.strip_prefix(['B', 'b']) {
+        Some(n) => n
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
+            .parse()
+            .unwrap_or(1),
+        None => u32::MAX,
+    };
+    Some((major, minor, patch, beta))
+}
+
+/// Whether a version name is a beta ("1.0.6B2").
+pub fn is_beta(text: &str) -> bool {
+    version_of(text).is_some_and(|v| v.3 != u32::MAX)
 }
 
 fn fetch(config: &Config, this_build: &str) -> Market {
@@ -772,10 +802,15 @@ mod tests {
 
     #[test]
     fn versions_compare() {
-        assert_eq!(version_of("OdysseyVI 1.0.2"), Some((1, 0, 2)));
-        assert_eq!(version_of("v1.1"), Some((1, 1, 0)));
+        assert_eq!(version_of("OdysseyVI 1.0.2"), Some((1, 0, 2, u32::MAX)));
+        assert_eq!(version_of("v1.1"), Some((1, 1, 0, u32::MAX)));
+        assert_eq!(version_of("1.0.6B2"), Some((1, 0, 6, 2)));
         assert_eq!(version_of("none"), None);
         assert!(version_of("OdysseyVI-1.0.10") > version_of("1.0.9"));
+        assert!(version_of("1.0.6B1") < version_of("1.0.6B2"));
+        assert!(version_of("1.0.6B9") < version_of("1.0.6"));
+        assert!(version_of("1.0.6B1") > version_of("1.0.5"));
+        assert!(is_beta("OdysseyVI 1.0.7B3") && !is_beta("1.0.7"));
     }
 }
 
@@ -1177,6 +1212,10 @@ pub struct UpdateCheck {
     /// How the last update went ("ok 1.0.5", "failed …"), once, after it ran.
     pub last_result: Option<String>,
     pub repo: String,
+    /// Whether this launcher is on the beta channel.
+    pub beta: bool,
+    /// Every release with a zip, newest version first (finished and beta).
+    pub releases: Vec<Release>,
 }
 
 fn updates_repo() -> String {
@@ -1212,21 +1251,24 @@ pub fn check_update(this_build: &str) -> UpdateCheck {
         .join("OdysseyVI.exe")
         .is_file()
         .then(|| version_in(&previous_dir()).unwrap_or_else(|| "the previous version".into()));
-    let update = api(&format!("repos/{repo}/releases/latest"))
-        .ok()
-        .as_ref()
-        .and_then(release_of)
-        .filter(|r| r.asset_name.to_ascii_lowercase().ends_with(".zip"))
-        .filter(|r| {
-            let theirs = version_of(&r.tag).or_else(|| version_of(&r.name));
-            matches!((theirs, version_of(this_build)), (Some(t), Some(m)) if t > m)
-        });
+    let beta = load_config().beta;
+    let current = version_of(this_build);
+    let releases = list_releases(&repo);
+    // On the beta channel the newest of all; otherwise the newest finished one.
+    let update = releases
+        .iter()
+        .filter(|r| beta || !r.beta)
+        .filter(|r| matches!((version_of(&r.tag), current), (Some(t), Some(m)) if t > m))
+        .max_by_key(|r| version_of(&r.tag))
+        .cloned();
     UpdateCheck {
         current: this_build.into(),
         update,
         previous,
         last_result,
         repo,
+        beta,
+        releases,
     }
 }
 
@@ -1344,4 +1386,27 @@ pub fn roll_back() -> R<()> {
     std::fs::rename(&prev, &from).map_err(|e| e.to_string())?;
     let label = version_in(&from).unwrap_or_else(|| "the previous version".into());
     swap_in(&from, &label, false)
+}
+
+/// Every published release of `repo` with a zip, newest version first (one request).
+fn list_releases(repo: &str) -> Vec<Release> {
+    let Ok(Value::Array(all)) = api(&format!("repos/{repo}/releases?per_page=50")) else {
+        return Vec::new();
+    };
+    let mut list: Vec<Release> = all
+        .iter()
+        .filter(|r| !r.get("draft").and_then(Value::as_bool).unwrap_or(false))
+        .filter_map(release_of)
+        .filter(|r| {
+            r.asset_name.to_ascii_lowercase().ends_with(".zip") && version_of(&r.tag).is_some()
+        })
+        .collect();
+    list.sort_by(|a, b| version_of(&b.tag).cmp(&version_of(&a.tag)));
+    list
+}
+
+pub fn set_beta(on: bool) -> R<()> {
+    let mut c = load_config();
+    c.beta = on;
+    save_config(&c)
 }

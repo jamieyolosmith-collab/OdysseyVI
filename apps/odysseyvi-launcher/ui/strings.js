@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.0.4",
+    version: "1.0.5",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -315,6 +315,19 @@ window.STR = {
     backBody: "The launcher closes and opens again on the version you had before the last update. Your settings, saves and ports stay.",
     backBtn: "Go back to {v}",
     notes: "All versions",
+    betaRow: ["Get beta versions", "Try new features early. Betas are named after the version they lead to (1.0.6B1, 1.0.6B2…) and can have problems.", "Beta releases are GitHub pre-releases; the launcher takes them only with this on."],
+    betaOn: "You're on the beta channel: new betas are offered when the launcher opens.",
+    betaOff: "Back on normal releases: the next finished version is offered when it's out.",
+    seeBetas: "See beta versions",
+    betaTitle: "Beta versions",
+    betaLead: "Newest first. Install one to try it; you can go back to the version you have now from Help, or turn betas off to return at the next normal release.",
+    noBetas: "There are no betas at the moment.",
+    installThis: "Install {v}",
+    youHaveThis: "You have this",
+    whatsIn: "What's in it",
+    close: "Close",
+    betaBadge: "Beta",
+    readyBetaTitle: "Beta {v} is ready",
   },
   navGroups: { game: "Game", library: "Library", advanced: "Advanced" },
   ready: {

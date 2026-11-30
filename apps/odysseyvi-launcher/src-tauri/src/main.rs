@@ -1058,7 +1058,7 @@ async fn send_diagnostics_now(app: State<'_, App>) -> R<diagnostics::SendOutcome
 
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.0.4";
+const BUILD_NAME: &str = "OdysseyVI 1.0.5";
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -1264,6 +1264,11 @@ async fn update_check() -> R<market::UpdateCheck> {
     blocking(|| market::check_update(BUILD_NAME)).await
 }
 
+#[tauri::command]
+fn update_beta(on: bool) -> R<()> {
+    market::set_beta(on)
+}
+
 /// Installs the update and closes the launcher (the update starts it again).
 #[tauri::command]
 async fn update_install(app: tauri::AppHandle, url: String, version: String) -> R<()> {
@@ -1453,6 +1458,7 @@ fn main() {
             portwatch_news,
             update_check,
             update_install,
+            update_beta,
             update_roll_back,
             captures_list,
             capture_take,

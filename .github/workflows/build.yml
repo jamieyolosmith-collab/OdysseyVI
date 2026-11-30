@@ -4,7 +4,8 @@ name: Build OdysseyVI
 # release zip as a download on the run's page (Artifacts). When the build
 # passes and its version (VERSION in Build-OdysseyVI.cmd) has no release yet,
 # it is published as a GitHub Release, which is what the launcher's update
-# check reads: releasing a version is raising VERSION and pushing.
+# check reads: releasing a version is raising VERSION and pushing. A version
+# with a B (1.0.6B1, 1.0.6B2) is published as a beta (a pre-release).
 on:
   push:
     branches: [main]
@@ -75,4 +76,6 @@ jobs:
           name: OdysseyVI ${{ steps.version.outputs.version || github.ref_name }}
           files: OdysseyVI-*.zip
           body_path: ODYSSEYVI.md
-          make_latest: true
+          # Betas (1.0.6B1, 1.0.6B2, …) are pre-releases: only launchers on the beta channel take them.
+          prerelease: ${{ contains(steps.version.outputs.version || github.ref_name, 'B') }}
+          make_latest: ${{ contains(steps.version.outputs.version || github.ref_name, 'B') && 'false' || 'true' }}
