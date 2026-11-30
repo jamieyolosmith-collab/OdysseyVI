@@ -9826,6 +9826,10 @@ impl Host {
     #[track_caller]
     pub(crate) fn upload_buffer(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
         made_at(0, size);
+        // OdysseyVI 1.1.1B11 (`VICTORY_BUFFER_POOL=1`): small ones cut from blocks made once.
+        if let Some(piece) = crate::pool::upload_piece(self, size) {
+            return Some(piece);
+        }
         MADE[0].fetch_add(1, Ordering::Relaxed);
         MADE[1].fetch_add(size, Ordering::Relaxed);
         let heap = D3D12_HEAP_PROPERTIES {
@@ -10921,6 +10925,9 @@ impl Host {
     #[track_caller]
     pub(crate) fn shared_buffer(&self, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
         made_at(1, size);
+        if let Some(piece) = crate::pool::pc_buffer(self, size) {
+            return Some(piece);
+        }
         MADE[2].fetch_add(1, Ordering::Relaxed);
         MADE[3].fetch_add(size, Ordering::Relaxed);
         let heap = D3D12_HEAP_PROPERTIES {

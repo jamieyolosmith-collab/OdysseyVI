@@ -464,8 +464,10 @@ static STAGING: Mutex<Pool<Upload>> = Mutex::new(Pool::new(STAGING_KEPT));
 /// the sides in the PC's memory.
 static CARD_BUFFERS: Mutex<Pool<ID3D12Heap>> = Mutex::new(Pool::new(SPARE_KEPT));
 static PC_BUFFERS: Mutex<Pool<ID3D12Heap>> = Mutex::new(Pool::new(SPARE_KEPT));
-/// Bytes of pieces buffers hold now (card, PC), and buffers made in blocks.
-static BUFFERS_HELD: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+/// Blocks of upload memory for small upload buffers ([`buffer_pool`], B11).
+static UP_BUFFERS: Mutex<Pool<ID3D12Heap>> = Mutex::new(Pool::new(SPARE_KEPT));
+/// Bytes of pieces buffers hold now (card, PC, upload), and buffers made in blocks.
+static BUFFERS_HELD: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 fn lock<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -619,9 +621,13 @@ unsafe extern "system" fn release(this: *mut c_void) -> u32 {
                     BUFFERS_HELD[0].fetch_sub(gone.piece.len, Ordering::Relaxed);
                     lock(&CARD_BUFFERS).give(gone.piece, now());
                 }
-                _ => {
+                2 => {
                     BUFFERS_HELD[1].fetch_sub(gone.piece.len, Ordering::Relaxed);
                     lock(&PC_BUFFERS).give(gone.piece, now());
+                }
+                _ => {
+                    BUFFERS_HELD[2].fetch_sub(gone.piece.len, Ordering::Relaxed);
+                    lock(&UP_BUFFERS).give(gone.piece, now());
                 }
             }
         }
@@ -1167,10 +1173,10 @@ pub(crate) fn buffer_pool() -> bool {
 }
 
 /// The largest copy [`buffer_pool`] takes.
-const BUFFER_MOST: u64 = 1 << 20;
+const BUFFER_MOST: u64 = 4 << 20;
 
 /// A buffer of `size` bytes in a block of `pool` (`which`: 1 the card's
-/// memory, 2 the PC's), and whether its piece was used before (its bytes are
+/// memory, 2 the PC's shared with shaders, 3 upload memory), and whether its piece was used before (its bytes are
 /// another's then). `None`: not pooled.
 fn placed_buffer(
     host: &crate::host::Host,
@@ -1181,17 +1187,27 @@ fn placed_buffer(
         return None;
     }
     let device = &host.device;
-    let pool = if which == 1 { &CARD_BUFFERS } else { &PC_BUFFERS };
+    let pool = match which {
+        1 => &CARD_BUFFERS,
+        2 => &PC_BUFFERS,
+        _ => &UP_BUFFERS,
+    };
     let size = size.next_multiple_of(1 << 16);
-    let properties = if which == 1 {
-        D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }
-    } else {
-        D3D12_HEAP_PROPERTIES {
+    let properties = match which {
+        1 => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+        2 => D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_CUSTOM,
             CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
             MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
             ..Default::default()
-        }
+        },
+        _ => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
+    };
+    // Upload memory takes no unordered access and lives in the read state.
+    let (flags, state) = if which == 3 {
+        (D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ)
+    } else {
+        (D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON)
     };
     let taken = lock(pool).take(size, 1 << 16, now(), || {
         let desc = D3D12_HEAP_DESC {
@@ -1226,17 +1242,17 @@ fn placed_buffer(
         MipLevels: 1,
         SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
         Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        Flags: flags,
         ..Default::default()
     };
     let mut made: Option<ID3D12Resource> = None;
     // SAFETY: the piece is no one else's; the heap lives while a piece of
     // it is taken.
-    let result = unsafe { device.CreatePlacedResource(&heap, piece.start, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut made) };
+    let result = unsafe { device.CreatePlacedResource(&heap, piece.start, &desc, state, None, &mut made) };
     match (result, made) {
         (Ok(()), Some(made)) => {
-            BUFFERS_HELD[usize::from(which != 1)].fetch_add(piece.len, Ordering::Relaxed);
-            let n = BUFFERS_HELD[2].fetch_add(1, Ordering::Relaxed) + 1;
+            BUFFERS_HELD[usize::from(which.clamp(1, 3) - 1)].fetch_add(piece.len, Ordering::Relaxed);
+            let n = BUFFERS_HELD[3].fetch_add(1, Ordering::Relaxed) + 1;
             if n.is_power_of_two() && n >= 256 {
                 tracing::info!(
                     made = n,
@@ -1244,7 +1260,9 @@ fn placed_buffer(
                     pc_mb = BUFFERS_HELD[1].load(Ordering::Relaxed) >> 20,
                     card_blocks = lock(&CARD_BUFFERS).blocks(),
                     pc_blocks = lock(&PC_BUFFERS).blocks(),
-                    "title buffer copies cut from blocks (VICTORY_BUFFER_POOL=1)"
+                    upload_mb = BUFFERS_HELD[2].load(Ordering::Relaxed) >> 20,
+                    upload_blocks = lock(&UP_BUFFERS).blocks(),
+                    "buffers cut from blocks (VICTORY_BUFFER_POOL=1)"
                 );
             }
             give_back_to(&made, piece, which);
@@ -1269,7 +1287,19 @@ pub(crate) fn card_buffer(host: &crate::host::Host, size: u64) -> Option<ID3D12R
 /// [`buffer_pool`]: a title buffer's copy in the PC's memory the CPU maps,
 /// `size` bytes, all zeros (as an allocation of its own is).
 pub(crate) fn pc_buffer(host: &crate::host::Host, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
-    let (buffer, again) = placed_buffer(host, size, 2)?;
+    mapped_piece(host, size, 2)
+}
+
+/// [`buffer_pool`] (B11): any small upload buffer (`Host::upload_buffer`), all
+/// zeros. Lists' uploads, scratch and staging asked for thousands a minute,
+/// each made resident and waited for (the B9 log: 193,000 buffers, 57 s).
+pub(crate) fn upload_piece(host: &crate::host::Host, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
+    mapped_piece(host, size, 3)
+}
+
+/// A mapped buffer from pool `which` (2 shared, 3 upload), all zeros.
+fn mapped_piece(host: &crate::host::Host, size: u64, which: u8) -> Option<(ID3D12Resource, *mut u8)> {
+    let (buffer, again) = placed_buffer(host, size, which)?;
     let mut data = std::ptr::null_mut();
     // SAFETY: a live buffer in a heap the CPU maps.
     unsafe { buffer.Map(0, None, Some(&mut data)) }.ok()?;

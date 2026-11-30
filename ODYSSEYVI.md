@@ -1,3 +1,11 @@
+# OdysseyVI 1.1.1B11 (beta)
+
+- **"Fix freezes when driving" now covers every small buffer.** It only took the game's buffer copies
+  before (about 1,000 of the 193,000 buffers made in one session). Now every upload buffer and every
+  buffer shared with the card up to 4 MB, whoever asks for it (lists' uploads, scratch memory,
+  texture staging, read-backs), is cut from 64 MB blocks made and waited for once.
+- The B10 log line (which code makes the buffers) stays, to check what's left.
+
 # OdysseyVI 1.1.1B10 (beta)
 
 - The log's memory-wait line now names which parts of OdysseyVI make the buffers that are waited for
