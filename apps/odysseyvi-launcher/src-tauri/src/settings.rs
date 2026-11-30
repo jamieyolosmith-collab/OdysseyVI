@@ -270,6 +270,8 @@ pub struct Profile {
     pub lite_mode: bool,
     /// OdysseyVI 1.1: a steady frame-rate cap (0 = the game's own) (`VICTORY_FRAME_INTERVAL_MS`).
     pub fps_cap: u32,
+    /// OdysseyVI 1.1: AMD FidelityFX frame generation (FSR 3), experimental (`VICTORY_FSR_FG`).
+    pub frame_gen: bool,
     /// Report honest title physical memory to `XMemGetWorkingSetStatistics` (`VICTORY_TITLE_USED_MB=title`).
     pub honest_title_memory: bool,
     /// Parallelize large 8+ MiB title copies across worker threads (`VICTORY_WIDE_COPY=1`).
@@ -356,6 +358,7 @@ impl Default for Profile {
             upscale_sharp: 40,
             lite_mode: false,
             fps_cap: 0,
+            frame_gen: false,
             honest_title_memory: true,
             wide_copy: true,
             port_journal: true,
@@ -1036,7 +1039,7 @@ impl Profile {
         // below 1080p, without DLSS, the output stays 1080p (the render scale still lowers
         // the cost).
         let below_1080 = matches!(output, "1280x720" | "1664x936");
-        let own_up = self.own_upscaler != "off";
+        let own_up = self.own_upscaler != "off" || self.frame_gen;
         let output = if below_1080 && !own_up && (self.dlss == DlssMode::Off || dlss_plugin.is_none()) {
             "1920x1080"
         } else {
@@ -1146,6 +1149,18 @@ impl Profile {
         if self.own_upscaler != "off" && self.upscale_sharp > 0 {
             let s = format!("{:.2}", f64::from(self.upscale_sharp.min(100)) / 100.0);
             put("VICTORY_UPSCALE_SHARP", &s);
+        }
+        // Frame generation: a generated picture between rendered frames (any DX12 card). It
+        // takes the depth and motion vectors where our upscaler takes the game's upscale, so
+        // the engine uses our upscaler with it. Series S presents its interface as a plane
+        // of its own ("1"); Series X presents one plane ("all": the interface is interpolated
+        // with the scene).
+        if self.frame_gen {
+            put("VICTORY_FSR_FG", if console == Console::SeriesX { "all" } else { "1" });
+            if let Some(dir) = victory_exe.and_then(Path::parent).map(|d| d.join("FidelityFX")) {
+                let s = dir.display().to_string();
+                put("VICTORY_FSR_FG_DIR", &s);
+            }
         }
         if self.fps_cap > 0 {
             let s = format!("{:.3}", 1000.0 / f64::from(self.fps_cap.clamp(20, 240)));

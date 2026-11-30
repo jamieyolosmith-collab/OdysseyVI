@@ -1,3 +1,13 @@
+# OdysseyVI 1.1.0B4 (beta)
+
+- **Frame generation (FSR 3)**, experimental: Graphics > Low-end PC > *Frame generation*. AMD
+  FidelityFX frame interpolation shows a generated picture between every two rendered frames, on
+  any DirectX 12 card (RTX 20/30, GTX 16, AMD). Controls respond at the real frame rate; pictures
+  arrive about half a frame later. It uses our upscaler (the depth and motion vectors are taken
+  there). Ported from crbns/victory-tapin's `fsr_fg` (GPL-3.0) onto OdysseyVI's present; AMD's
+  signed DLL (FidelityFX SDK v2.4.0) ships in `bin\FidelityFX` with AMD's licence.
+  `VICTORY_FSR_FG` (1 on Series S, all on Series X), `VICTORY_FSR_FG_DIR`.
+
 # OdysseyVI 1.1.0B3 (beta)
 
 - **Can my PC run it?** The Low-end PC card (Graphics) and the first-run guide give a verdict from

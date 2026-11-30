@@ -4121,6 +4121,8 @@ fn late_line(frames: f64) {
 pub(crate) mod aside;
 pub(crate) mod awake;
 mod card_steps;
+// OdysseyVI 1.1: FidelityFX frame generation's side of the present.
+mod fsr_fg_present;
 pub(crate) mod indirects;
 #[cfg(feature = "diagnostics")]
 mod panel;
@@ -10283,6 +10285,11 @@ impl Host {
         }
         let state_u32 = state;
         let p = presenter.as_mut()?;
+        // A rendered frame waiting for its time (FidelityFX frame
+        // generation) is shown before the swap chain is used again.
+        if crate::fsr_fg::wanted() {
+            fsr_fg_present::flush_paced();
+        }
         if planes.is_some() && p.composer.is_none() {
             match crate::compose::Composer::new(self, format) {
                 Ok(c) => p.composer = Some(c),
@@ -10333,6 +10340,29 @@ impl Host {
             }
         }
         let state = D3D12_RESOURCE_STATES(state_u32 as i32);
+        // FidelityFX frame generation (`VICTORY_FSR_FG`): the picture
+        // between the last frame and this one, composed and shown first;
+        // this frame's own `Present` below is then paced.
+        let paced = if crate::fsr_fg::wanted() {
+            #[cfg(feature = "diagnostics")]
+            let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
+            #[cfg(not(feature = "diagnostics"))]
+            let read_now = false;
+            let fg_planes = planes.filter(|_| p.composer.is_some());
+            self.fsr_fg_first(
+                p,
+                &fsr_fg_present::Frame {
+                    texture,
+                    state,
+                    planes: fg_planes,
+                    width,
+                    height,
+                    read_now,
+                },
+            )
+        } else {
+            None
+        };
         // SAFETY: our swap chain, list and live source texture(s).
         unsafe {
             let index = p.swap_chain.GetCurrentBackBufferIndex();
@@ -10514,7 +10544,14 @@ impl Host {
             #[cfg(feature = "diagnostics")]
             crate::replay::record::present(texture, state);
             let mut showing = crate::timeline::span("the host's Present");
-            let status = p.swap_chain.Present(0, DXGI_PRESENT(0));
+            let status = match paced {
+                // After a generated picture: shown half a frame later.
+                Some(paced) => {
+                    fsr_fg_present::present_paced(&p.swap_chain, paced);
+                    windows::Win32::Foundation::S_OK
+                }
+                None => p.swap_chain.Present(0, DXGI_PRESENT(0)),
+            };
             showing.next("the frame meter");
             #[cfg(feature = "diagnostics")]
             if status == windows::Win32::Foundation::S_OK {

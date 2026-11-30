@@ -3,7 +3,7 @@ rem OdysseyVI release build. Builds once on this PC and makes OdysseyVI-<version
 rem a ready-to-run program anyone can unzip and start (no Rust needed on their PC).
 rem The engine is built for any AVX2 CPU (Intel 2013+, AMD Ryzen), not just this one.
 setlocal
-set "VERSION=1.1.0B3"
+set "VERSION=1.1.0B4"
 cd /d "%~dp0"
 
 if not exist Cargo.toml (
@@ -69,6 +69,11 @@ rem Microsoft's D3D12 Agility SDK runtime goes beside victory.exe (from nuget.or
 echo Fetching Microsoft's Direct3D 12 runtime for Windows 10 PCs ...
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\get-d3d12.ps1 -To "%CD%\dist\OdysseyVI\bin\D3D12"
 if errorlevel 1 echo WARNING: could not fetch it: the release will not run on Windows 10 (Windows 11 is fine).
+
+rem OdysseyVI 1.1: AMD's FidelityFX frame generation DLL (FSR 3), for the Frame generation switch.
+echo Fetching AMD FidelityFX frame generation ...
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\get-fidelityfx.ps1 -To "%CD%\dist\OdysseyVI\bin\FidelityFX"
+if errorlevel 1 echo WARNING: could not fetch it: Frame generation will stay off in this build.
 
 echo.
 echo === 4/4  Zip ===

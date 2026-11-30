@@ -154,6 +154,8 @@ extern "system" fn create(
                 max_upscale: made.max_upscale,
             },
         );
+        #[cfg(windows)]
+        victory_gpu::fsr_fg::upscaler_made(made.flags, made.max_render);
         #[cfg(not(windows))]
         let _ = (made, id);
     }
@@ -215,7 +217,11 @@ extern "system" fn dispatch(context: *mut *mut c_void, desc: *const Header) -> u
             let ours = dlss()
                 || REAL.load(Ordering::Relaxed) == 0
                 || own(id_of(context))
-                || own_upscaler() == OwnUpscaler::Always;
+                || own_upscaler() == OwnUpscaler::Always
+                || frame_generation();
+            // FidelityFX frame generation takes the dispatch's camera values with the copy.
+            #[cfg(windows)]
+            victory_gpu::fsr_fg::camera(d.frame_time, d.camera);
             // A list whose calls are written down (VICTORY_THIN=1) has no host list to record
             // into now: the upscale goes into its stream and runs at its place there.
             #[cfg(windows)]
@@ -225,6 +231,13 @@ extern "system" fn dispatch(context: *mut *mut c_void, desc: *const Header) -> u
                 if victory_gpu::list::upscale_later(d.list, &dispatch, &textures) {
                     return 0;
                 }
+            }
+            // A recorded list: frame generation's copy of depth and motion vectors, here.
+            #[cfg(windows)]
+            if ours {
+                let id = unsafe { context.as_ref() }.map_or(0, |&c| c as usize);
+                let (dispatch, textures) = for_dlss(id, d);
+                victory_gpu::list::fsr_fg_copy(d.list, &dispatch, &textures);
             }
             #[cfg(windows)]
             if victory_gpu::dlss::loaded() {
@@ -570,6 +583,8 @@ fn make_own(context: *mut *mut c_void, made: &CreateUpscale) -> bool {
         id,
         victory_gpu::dlss::Context { flags: made.flags, max_render: made.max_render, max_upscale: made.max_upscale },
     );
+    #[cfg(windows)]
+    victory_gpu::fsr_fg::upscaler_made(made.flags, made.max_render);
     #[cfg(not(windows))]
     let _ = made;
     true
@@ -843,9 +858,18 @@ pub fn own_upscaler() -> OwnUpscaler {
     })
 }
 
-/// Whether the title's context calls are taken (DLSS, or our own upscaler).
+/// Whether FidelityFX frame generation is asked for (`VICTORY_FSR_FG`): it needs our
+/// upscaler to take the dispatches (their depth and motion vectors are copied there).
+pub fn frame_generation() -> bool {
+    #[cfg(windows)]
+    return victory_gpu::fsr_fg::wanted();
+    #[cfg(not(windows))]
+    false
+}
+
+/// Whether the title's context calls are taken (DLSS, our own upscaler, frame generation).
 pub fn takes_contexts() -> bool {
-    dlss() || own_upscaler() != OwnUpscaler::Off
+    dlss() || own_upscaler() != OwnUpscaler::Off || frame_generation()
 }
 
 /// Whether a DLSS plugin was asked for and loaded.

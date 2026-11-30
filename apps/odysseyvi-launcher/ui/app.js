@@ -1028,6 +1028,7 @@
         badges: rb,
         onCommit: (v) => { p.upscale_sharp = v; changed(true, true); },
       }),
+      boolSetting(L.fg, !!p.frame_gen, (v) => { p.frame_gen = v; changed(true, true); }, [h("span", { class: "badge" }, L.fgBadge), rb]),
       settingRow(L.cap, rb, seg([0, 30, 40, 60, 1000].map((k) => [L.capOpts[k], cap === k || (k === 1000 && cap >= 240), () => { p.fps_cap = k === 1000 ? 240 : k; changed(true, true); }]))),
     );
   }

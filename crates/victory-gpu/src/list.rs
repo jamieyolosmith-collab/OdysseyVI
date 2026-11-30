@@ -1107,6 +1107,38 @@ pub fn upscale_stretch(
     done
 }
 
+/// OdysseyVI 1.1: FidelityFX frame generation (`crate::fsr_fg`) copies the depth and motion
+/// vectors of the title's upscale dispatch on `this` at this place of the list, for the next
+/// present. Nothing without the switch, or without the DLL. Called where our upscaler takes the
+/// dispatch: at once on a recorded list, at the written-down upscale's translation on a thin one.
+#[cfg(windows)]
+pub fn fsr_fg_copy(this: *const std::ffi::c_void, d: &crate::dlss::Dispatch, t: &crate::dlss::Textures) {
+    const COPY_SOURCE: u32 = 0x800;
+    if !crate::fsr_fg::copying() {
+        return;
+    }
+    let (this, depth, motion): (This, This, This) = (this.cast(), t.depth.cast(), t.motion.cast());
+    if this.is_null() || depth.is_null() || motion.is_null() {
+        static TOLD: std::sync::Once = std::sync::Once::new();
+        TOLD.call_once(|| tracing::warn!("FidelityFX frame generation: an upscale without depth or motion vectors; not used"));
+        return;
+    }
+    with_state(this, |list, state| {
+        let (Some(d_host), Some(m_host), Some(host)) = (
+            crate::resource::host_resource(depth),
+            crate::resource::host_resource(motion),
+            crate::host::host(),
+        ) else {
+            return;
+        };
+        ensure_state(list, depth, COPY_SOURCE);
+        ensure_state(list, motion, COPY_SOURCE);
+        let inputs = crate::fsr_fg::inputs_of(d.jitter, d.motion_scale, d.render, d.reset);
+        crate::fsr_fg::copy_inputs(&host.device, list, d_host, m_host, inputs);
+        state.replay(list);
+    });
+}
+
 /// The title's upscale dispatch on a list whose calls are written down (`VICTORY_THIN=1`): it goes
 /// into the list's stream and runs at its place there, by DLSS or else the stretch, on the list of
 /// ours that stream is translated onto. False if `this` is not such a list: then the dispatch is

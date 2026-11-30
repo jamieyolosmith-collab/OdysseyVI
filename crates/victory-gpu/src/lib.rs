@@ -40,6 +40,9 @@ pub mod descriptor;
 pub mod device;
 #[cfg(windows)]
 pub mod dlss;
+// OdysseyVI 1.1: FidelityFX frame generation (`VICTORY_FSR_FG`; off by default).
+#[cfg(windows)]
+pub mod fsr_fg;
 #[cfg(windows)]
 mod draw;
 #[cfg(windows)]

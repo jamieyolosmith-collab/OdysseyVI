@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.0B3",
+    version: "1.1.0B4",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -688,6 +688,8 @@ window.STR = {
     upTitle: ["OdysseyVI upscaler", "Lets 720p work without DLSS, or replaces the game's upscaler entirely.", "Off: the game's own upscaler (1080p only without DLSS). Where needed: ours takes over only when the game's refuses (720p, 936p, 1440p). Always: the game's FidelityFX never runs, which is faster but slightly softer in motion."],
     upOpts: { off: "Off", fallback: "Where needed", always: "Always" },
     sharp: ["Upscale sharpening", "How crisp our upscaler's image is (0 is a plain stretch).", "Contrast-adaptive sharpening, limited so edges don't ring or halo."],
+    fg: ["Frame generation (FSR 3)", "Shows a generated picture between every two real frames: about twice the smoothness. Experimental.", "AMD FidelityFX frame generation, on any DirectX 12 card. Controls still respond at the real frame rate and pictures arrive about half a frame later. It uses our upscaler. Don't use it together with Lossless Scaling frame generation."],
+    fgBadge: "Beta",
     cap: ["Frame-rate cap", "A steady cap feels smoother than a frame rate that keeps jumping.", "The game normally runs its clock at 30. A cap of 40 or 60 lets it go faster when your PC can; Unlocked removes the limit."],
     capOpts: { 0: "Off", 30: "30", 40: "40", 60: "60", 1000: "Unlocked" },
   },

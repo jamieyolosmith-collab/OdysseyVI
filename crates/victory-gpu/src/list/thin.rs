@@ -885,6 +885,8 @@ fn translate<const SPLIT: bool>(
                     output: ptr(w[10]),
                 };
                 let list = list.cast::<std::ffi::c_void>();
+                // OdysseyVI 1.1: frame generation's copy of depth and motion vectors first.
+                super::fsr_fg_copy(list, &d, &t);
                 if !super::upscale_dlss(list, &d, &t) && !super::upscale_stretch(list, t.colour, t.output, d.render) {
                     static TOLD: std::sync::Once = std::sync::Once::new();
                     TOLD.call_once(|| tracing::warn!("an upscale written down was neither DLSS nor stretched"));
