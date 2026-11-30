@@ -1517,3 +1517,151 @@ pub fn portwatch_board(refresh: bool) -> R<Value> {
     }
     Ok(board)
 }
+
+// ---- OdysseyVI 1.1: shader packs ----
+// The engine's translated shaders (`<cache>\shaders`) are keyed by their content and the
+// translator's version and checked when read, so they carry from one PC to another; the
+// card's own pipeline library (`<cache>\pipelines`) is the driver's and is never packed.
+// A pack is a zip with a `shaders` folder, published as a release asset named
+// `OdysseyVI-shaders*.zip` (any tag), or made on this PC to share.
+
+#[derive(Serialize, Clone, Default)]
+pub struct ShaderPackInfo {
+    /// Translated shaders on this PC.
+    pub files: u64,
+    pub mb: u64,
+    /// The newest pack published, if any.
+    pub published: Option<PublishedPack>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct PublishedPack {
+    pub tag: String,
+    pub name: String,
+    pub url: String,
+    pub mb: u64,
+    pub published: String,
+}
+
+fn count_files(dir: &Path) -> (u64, u64) {
+    let (mut n, mut bytes) = (0, 0);
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                stack.push(e.path());
+            } else {
+                n += 1;
+                bytes += m.len();
+            }
+        }
+    }
+    (n, bytes)
+}
+
+fn newest_pack() -> Option<PublishedPack> {
+    let Ok(Value::Array(all)) = api(&format!("repos/{UPDATES_REPO}/releases?per_page=50")) else {
+        return None;
+    };
+    for r in &all {
+        if r.get("draft").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        let assets = r.get("assets").and_then(Value::as_array).cloned().unwrap_or_default();
+        if let Some(a) = assets.iter().find(|a| {
+            let n = s(a, "name").to_ascii_lowercase();
+            n.starts_with("odysseyvi-shaders") && n.ends_with(".zip")
+        }) {
+            return Some(PublishedPack {
+                tag: s(r, "tag_name"),
+                name: s(a, "name"),
+                url: s(a, "browser_download_url"),
+                mb: a.get("size").and_then(Value::as_u64).unwrap_or(0) >> 20,
+                published: s(r, "published_at"),
+            });
+        }
+    }
+    None
+}
+
+pub fn shader_pack_info(cache: &Path, online: bool) -> ShaderPackInfo {
+    let (files, bytes) = count_files(&cache.join("shaders"));
+    ShaderPackInfo { files, mb: bytes >> 20, published: if online { newest_pack() } else { None } }
+}
+
+/// Zips this PC's translated shaders into Downloads; returns the zip's path.
+pub fn shader_pack_export(cache: &Path) -> R<String> {
+    if !cache.join("shaders").is_dir() {
+        return Err("There are no prepared shaders yet: play or prepare graphics first.".into());
+    }
+    let home = std::env::var("USERPROFILE").map_err(|_| "no user folder")?;
+    let downloads = PathBuf::from(home).join("Downloads");
+    let _ = std::fs::create_dir_all(&downloads);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let zip = downloads.join(format!("OdysseyVI-shaders-{stamp}.zip"));
+    let ok = quiet(Command::new("tar.exe").arg("-a").arg("-cf").arg(&zip).arg("-C").arg(cache).arg("shaders"))
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ok {
+        let _ = std::fs::remove_file(&zip);
+        return Err("The shader pack could not be made.".into());
+    }
+    Ok(zip.display().to_string())
+}
+
+/// Adds the shaders of a pack zip to this PC's (ones already here are kept); returns how many were added.
+pub fn shader_pack_import(cache: &Path, zip: &Path) -> R<u64> {
+    let tmp = cache.join("pack-import");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let result = (|| {
+        unpack(zip, &tmp)?;
+        let from = tmp.join("shaders");
+        if !from.is_dir() {
+            return Err("That zip isn't a shader pack (it has no shaders folder).".to_string());
+        }
+        let to = cache.join("shaders");
+        let mut added = 0;
+        let mut stack = vec![from.clone()];
+        while let Some(d) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                let Ok(rel) = p.strip_prefix(&from) else { continue };
+                let dest = to.join(rel);
+                if p.is_dir() {
+                    let _ = std::fs::create_dir_all(&dest);
+                    stack.push(p);
+                } else if !dest.exists() {
+                    if let Some(parent) = dest.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    if std::fs::rename(&p, &dest).is_ok() || std::fs::copy(&p, &dest).is_ok() {
+                        added += 1;
+                    }
+                }
+            }
+        }
+        Ok(added)
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    result
+}
+
+/// Downloads the newest published pack and adds it.
+pub fn shader_pack_download(cache: &Path) -> R<u64> {
+    let pack = newest_pack().ok_or("No shader pack has been published yet.")?;
+    if !pack.url.starts_with("https://github.com/") {
+        return Err("not a GitHub download".into());
+    }
+    std::fs::create_dir_all(cache).map_err(|e| e.to_string())?;
+    let zip = cache.join("pack-download.zip");
+    download(&pack.url, &zip)?;
+    let r = shader_pack_import(cache, &zip);
+    let _ = std::fs::remove_file(&zip);
+    r
+}

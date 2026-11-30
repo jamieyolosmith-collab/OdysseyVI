@@ -1,3 +1,15 @@
+# OdysseyVI 1.1.0B3 (beta)
+
+- **Can my PC run it?** The Low-end PC card (Graphics) and the first-run guide give a verdict from
+  the graphics card, RAM and processor, with what to set.
+- **Benchmark auto-tune** (Benchmark page): pick 30, 40 or 60 fps. It benchmarks; if short, it
+  lowers one thing (our upscaler always on, 58 % render scale, Lite mode, 720p), restarts the
+  game, and measures again once you're back in the world, until the target is reached.
+- **Shader packs** (Shaders & Tune): download the newest published pack, add one from a zip, or
+  make one from this PC's prepared shaders to share. Only translated shaders are packed (they
+  work on any PC); the card's own pipeline files never are.
+- Fixed: the benchmark's progress bar didn't fill.
+
 # OdysseyVI 1.1.0B2 (beta)
 
 - **Player profiles.** On first start, create a profile: a name and a picture (a colour or your

@@ -437,6 +437,63 @@ async fn pick_exe(window: tauri::Window, label: String) -> Option<String> {
 }
 
 #[tauri::command]
+async fn pick_zip(window: tauri::Window, label: String) -> Option<String> {
+    window
+        .dialog()
+        .file()
+        .add_filter(label, &["zip"])
+        .blocking_pick_file()
+        .and_then(|f| f.into_path().ok())
+        .map(|p| p.display().to_string())
+}
+
+/// OdysseyVI 1.1: this port's shader cache folder.
+fn shader_cache_of(app: &App) -> PathBuf {
+    let profile = app.profile();
+    let victory = app.victory().ok();
+    let wd = victory.as_deref().map(runner::workdir);
+    PathBuf::from(profile.cache_folder(wd.as_deref()).path)
+}
+
+#[tauri::command]
+async fn shader_pack_info(app: State<'_, App>, online: bool) -> R<market::ShaderPackInfo> {
+    let cache = shader_cache_of(&app);
+    Ok(tauri::async_runtime::spawn_blocking(move || market::shader_pack_info(&cache, online))
+        .await
+        .map_err(|e| e.to_string())?)
+}
+
+#[tauri::command]
+async fn shader_pack_export(app: State<'_, App>) -> R<String> {
+    let cache = shader_cache_of(&app);
+    tauri::async_runtime::spawn_blocking(move || market::shader_pack_export(&cache))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn shader_pack_import(app: State<'_, App>, path: String) -> R<u64> {
+    if app.run.lock().unwrap().running {
+        return Err("Close the game first.".into());
+    }
+    let cache = shader_cache_of(&app);
+    tauri::async_runtime::spawn_blocking(move || market::shader_pack_import(&cache, std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn shader_pack_download(app: State<'_, App>) -> R<u64> {
+    if app.run.lock().unwrap().running {
+        return Err("Close the game first.".into());
+    }
+    let cache = shader_cache_of(&app);
+    tauri::async_runtime::spawn_blocking(move || market::shader_pack_download(&cache))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn pick_dll(window: tauri::Window, label: String) -> Option<String> {
     window
         .dialog()
@@ -1058,7 +1115,7 @@ async fn send_diagnostics_now(app: State<'_, App>) -> R<diagnostics::SendOutcome
 
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.1.0B2";
+const BUILD_NAME: &str = "OdysseyVI 1.1.0B3";
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -1443,6 +1500,11 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            pick_zip,
+            shader_pack_info,
+            shader_pack_export,
+            shader_pack_import,
+            shader_pack_download,
             warm_needed,
             get_start,
             get_system,

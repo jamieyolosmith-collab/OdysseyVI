@@ -1017,6 +1017,7 @@
     return card(
       L.title,
       L.tip,
+      verdictBlock(st.system),
       h("div", { class: "row" }, h("button", { class: "btn", onclick: tuneForPc }, L.tune)),
       boolSetting(L.lite, !!p.lite_mode, (v) => { p.lite_mode = v; changed(true, true); }, rb),
       settingRow(L.upTitle, rb, seg(["off", "fallback", "always"].map((k) => [L.upOpts[k], own === k, () => { p.own_upscaler = k; changed(true, true); }]))),
@@ -2122,6 +2123,7 @@
       "div",
       { class: "page" },
       head(S.nav.cache, K.lead),
+      shaderPackCard(),
       card(
         K.cacheCard,
         null,
@@ -3147,6 +3149,7 @@
     b.last = result;
     sound.sfx && sound.sfx("success");
     toast(fmt(S.bench.done, { avg: result.avg, low: result.low }));
+    if (st.autotune && st.autotune.active) autotuneStep(result);
     render();
   }
   function pageBench() {
@@ -3163,7 +3166,7 @@
       card(B.runTitle, null,
         h("ol", { class: "bench-steps" }, B.steps.map((x) => h("li", null, x))),
         b.running
-          ? h("div", { class: "bench-live" }, h("div", { class: "bench-bar" }, h("span", { style: `width:${(100 * (b.elapsed || 0) / BENCH_SECS).toFixed(1)}%` })), h("span", { class: "bench-left" }, fmt(B.left, { s: Math.ceil(BENCH_SECS - (b.elapsed || 0)) })),
+          ? h("div", { class: "bench-live" }, h("div", { class: "bench-bar" }, (() => { const x = h("span"); x.style.width = (100 * (b.elapsed || 0) / BENCH_SECS).toFixed(1) + "%"; return x; })()), h("span", { class: "bench-left" }, fmt(B.left, { s: Math.ceil(BENCH_SECS - (b.elapsed || 0)) })),
               h("button", { class: "btn ghost small", type: "button", onclick: () => { b.running = false; b.error = B.cancelled; render(); } }, B.cancel))
           : h("div", { class: "row" },
               h("input", { class: "mk-input", type: "text", placeholder: B.notePh, value: b.note || "", oninput: (ev) => { b.note = ev.target.value; } }),
@@ -3171,6 +3174,7 @@
         !playing && !b.running && h("p", { class: "faint" }, B.needGame),
         b.error && notice("warn", b.error),
         b.last && notice("ok", fmt(B.result, { avg: b.last.avg, low: b.last.low, min: b.last.min }))),
+      autotuneCard(playing, start),
       card(B.historyTitle, B.historyTip,
         list.length === 0 ? h("p", { class: "faint" }, B.none) :
         h("table", { class: "bench-table" },
@@ -3183,6 +3187,112 @@
             h("td", { class: "num" }, x.low.toFixed(1)),
             h("td", null, x.note || ""))))),
         list.length > 0 && h("div", { class: "row" }, h("button", { class: "btn ghost small", type: "button", onclick: () => { store.set("bench", "[]"); render(); } }, B.clear))));
+  }
+
+  // ---- OdysseyVI 1.1: benchmark auto-tune ----
+  // Each step lowers one thing; the first that already holds is skipped.
+  const TUNE_STEPS = [
+    ["upscaler", (p) => p.dlss === "off" && p.own_upscaler !== "always" && (p.own_upscaler = "always")],
+    ["scale", (p) => p.dlss === "off" && (p.render_scale == null || p.render_scale > 0.6) && (p.render_scale = 0.58)],
+    ["lite", (p) => !p.lite_mode && (p.lite_mode = true)],
+    ["res", (p) => p.output_resolution !== "1280x720" && (p.own_upscaler !== "off" || p.dlss !== "off") && (p.output_resolution = "1280x720")],
+  ];
+  function autotuneStep(result) {
+    const t = st.autotune;
+    t.results.push({ avg: result.avg, low: result.low, change: t.lastChange || null });
+    if (result.avg >= t.target) { t.active = false; t.done = fmt(S.autotune.reached, { avg: result.avg, target: t.target }); return; }
+    const p = st.profile;
+    while (t.next < TUNE_STEPS.length) {
+      const [name, step] = TUNE_STEPS[t.next++];
+      if (step(p)) {
+        t.lastChange = name;
+        t.waiting = true;
+        changed(false, false);
+        saveNow(false).then(() => invoke("restart_game")).then(() => {
+          st.restartNeeded = false;
+          st.launchedProfileSnapshot = JSON.stringify(st.profile);
+          render();
+        }).catch((e) => toast(errText(e), true));
+        return;
+      }
+    }
+    t.active = false;
+    t.done = fmt(S.autotune.lowest, { avg: result.avg });
+  }
+  function autotuneCard(playing, startBench) {
+    const T = S.autotune;
+    const t = st.autotune;
+    const begin = (target) => { st.autotune = { active: true, target, next: 0, results: [], lastChange: null, waiting: false }; startBench(); };
+    const cont = () => { t.waiting = false; startBench(); };
+    return card(T.title, T.tip,
+      !t || (!t.active && !t.waiting)
+        ? [h("p", { class: "faint" }, T.lead),
+           h("div", { class: "row" }, [30, 40, 60].map((n) => h("button", { class: "btn", type: "button", disabled: !playing, onclick: () => begin(n) }, fmt(T.startN, { n }))))]
+        : t.waiting
+          ? [notice("info", fmt(T.restarted, { change: T.changes[t.lastChange] || "" })),
+             h("div", { class: "row" },
+               h("button", { class: "btn primary", type: "button", disabled: !playing, onclick: cont }, icon("play"), T.cont),
+               h("button", { class: "btn ghost", type: "button", onclick: () => { t.active = false; t.waiting = false; t.done = T.stopped; render(); } }, T.stop))]
+          : [h("p", { class: "faint" }, fmt(T.running, { target: t.target, step: t.results.length + 1 })),
+             h("div", { class: "row" }, h("button", { class: "btn ghost", type: "button", onclick: () => { t.active = false; t.waiting = false; t.done = T.stopped; if (st.bench) st.bench.running = false; render(); } }, T.stop))],
+      t && t.results.length > 0 && h("ol", { class: "tune-steps" }, t.results.map((x) => h("li", null, fmt(T.resultLine, { avg: x.avg, low: x.low, change: x.change ? T.changes[x.change] : T.changes.start })))),
+      t && t.done && !t.active && notice("ok", t.done));
+  }
+
+  // ---- OdysseyVI 1.1: can this PC run it? A rough guide from the card, RAM and processor ----
+  function pcVerdict(sys) {
+    const V = S.verdict;
+    if (!sys) return null;
+    const vram = sys.gpu && sys.gpu.vram_mb ? sys.gpu.vram_mb / 1024 : 0;
+    const ram = (sys.ram_mb || 0) / 1024;
+    const threads = sys.cpu_threads || 0;
+    const notes = [];
+    if (ram < 15) notes.push(V.ramLow);
+    else if (ram < 23) notes.push(V.ram16);
+    if (threads && threads < 8) notes.push(V.cpuLow);
+    if (sys.avx2 === false) return { level: "bad", title: V.no, text: V.noAvx2, notes };
+    if (!vram) return { level: "info", title: V.unknown, text: V.unknownText, notes };
+    if (vram < 3.5) return { level: "bad", title: V.unlikely, text: V.under4, notes };
+    if (vram < 5) return { level: "warn", title: V.low, text: V.t4, notes };
+    if (vram < 7) return { level: "warn", title: V.ok, text: V.t6, notes };
+    if (vram < 11) return { level: ram < 15 || (threads && threads < 8) ? "warn" : "ok", title: V.good, text: V.t8, notes };
+    return { level: ram < 15 ? "warn" : "ok", title: V.great, text: V.t12, notes };
+  }
+  function verdictBlock(sys) {
+    const v = pcVerdict(sys);
+    if (!v) return null;
+    return h("div", { class: "verdict " + v.level },
+      h("div", { class: "verdict-title" }, icon(v.level === "ok" ? "check" : v.level === "info" ? "info" : "warn"), v.title),
+      h("p", null, v.text),
+      v.notes.length > 0 && h("ul", null, v.notes.map((n) => h("li", null, n))),
+      h("p", { class: "faint small" }, S.verdict.rough));
+  }
+
+  // ---- OdysseyVI 1.1: shader packs ----
+  function shaderPackCard() {
+    const K = S.packs;
+    const info = st.packInfo;
+    if (!info && !st.packBusy) {
+      st.packBusy = true;
+      invoke("shader_pack_info", { online: true }).then((x) => { st.packInfo = x; }).catch(() => { st.packInfo = { files: 0, mb: 0, published: null }; }).finally(() => { st.packBusy = false; render(); });
+    }
+    const running = isGameRunning();
+    const busy = st.packWorking;
+    const act = (label, fn) => async () => {
+      st.packWorking = label; render();
+      try { await fn(); } catch (e) { toast(errText(e), true); }
+      st.packWorking = null; st.packInfo = null; render();
+    };
+    const pub = info && info.published;
+    return card(K.title, K.tip,
+      h("p", null, info ? fmt(K.here, { n: info.files.toLocaleString(), mb: info.mb.toLocaleString() }) : K.checking),
+      pub ? h("p", { class: "faint" }, fmt(K.published, { name: pub.tag, mb: pub.mb, date: new Date(pub.published).toLocaleDateString() })) : info && h("p", { class: "faint" }, K.nonePublished),
+      busy && notice("info", busy),
+      h("div", { class: "row" },
+        h("button", { class: "btn primary", type: "button", disabled: !pub || running || !!busy, onclick: act(K.downloading, async () => { const n = await invoke("shader_pack_download"); toast(fmt(K.added, { n: n.toLocaleString() })); }) }, icon("download"), K.download),
+        h("button", { class: "btn", type: "button", disabled: running || !!busy, onclick: act(K.importing, async () => { const f = await invoke("pick_zip", { label: K.zipFilter }); if (!f) return; const n = await invoke("shader_pack_import", { path: f }); toast(fmt(K.added, { n: n.toLocaleString() })); }) }, icon("folder"), K.importBtn),
+        h("button", { class: "btn ghost", type: "button", disabled: !info || !info.files || !!busy, onclick: act(K.making, async () => { const z = await invoke("shader_pack_export"); toast(fmt(K.made, { file: z })); }) }, K.exportBtn)),
+      running && h("p", { class: "faint" }, K.closeGame));
   }
 
   // ---- OdysseyVI 1.0.0: first-run guide (until the game is set) ----
@@ -3212,6 +3322,7 @@
           h("li", { class: s ? "ok" : "" }, s ? (s.windows_10 ? O.win10 : O.win11) : O.checking),
           need && h("li", { class: "bad" }, O.needRuntime, " ", h("button", { class: "btn small primary", type: "button", onclick: () => invoke("setup_install", { id: "d3d12", victoryExe: p.victory_exe || "" }).then(() => toast(S.setup.started)).catch((e) => toast(errText(e), true)) }, S.setup.install)),
           sys && h("li", { class: sys.avx2 === false ? "bad" : "ok" }, sys.avx2 === false ? O.noAvx2 : fmt(O.pc, { gpu: (sys.gpu && sys.gpu.name) || "", ram: Math.round((sys.ram_mb || 0) / 1024) }))),
+        verdictBlock(sys),
         h("div", { class: "onb-actions" }, h("button", { class: "btn ghost", type: "button", onclick: () => { st.onbStep = 0; onboarding(); } }, O.back), h("button", { class: "btn primary", type: "button", onclick: next }, need ? O.later : O.next))];
     } else {
       const best = recommendedMode();

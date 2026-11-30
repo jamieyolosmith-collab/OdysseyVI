@@ -1189,3 +1189,18 @@ body.has-photo .bg-shade {
 .player-card-name { font-family: var(--display); font-size: 32px; line-height: 1.1; }
 .player-card .stat-row { margin-top: 12px; }
 @media (max-width: 640px) { .player-make, .player-card { flex-direction: column; align-items: flex-start; } }
+
+/* OdysseyVI 1.1: PC check and auto-tune. */
+.verdict { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-strong); background: rgba(255,255,255,.04); margin-bottom: 12px; }
+.verdict.ok { border-color: rgba(74, 222, 128, .45); }
+.verdict.warn { border-color: rgba(251, 191, 36, .5); }
+.verdict.bad { border-color: rgba(248, 113, 113, .55); }
+.verdict-title { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; }
+.verdict-title svg { width: 18px; height: 18px; }
+.verdict.ok .verdict-title svg { color: var(--ok); }
+.verdict.warn .verdict-title svg { color: var(--warn); }
+.verdict.bad .verdict-title svg { color: var(--bad); }
+.verdict p { margin: 6px 0 0; }
+.verdict ul { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+.onb-box .verdict { margin-top: 12px; }
+.tune-steps { margin: 10px 0 0; padding-left: 20px; color: var(--muted); }
