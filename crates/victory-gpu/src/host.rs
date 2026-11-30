@@ -288,13 +288,36 @@ unsafe impl Send for Aside {}
 /// for so far are done, and waited for. (`MakeResident` came back before
 /// that: run n11 was lost as n08 was with it alone.) Best done off a hot
 /// path: a tenth of a millisecond to some.
+///
+/// OdysseyVI 1.1 (`VICTORY_MAP_GROUP=1`; off: one copy each, as before): one copy covers every
+/// caller whose memory was made before it was sent. Each caller takes a ticket after its memory
+/// is made; a copy sent once tickets up to `n` were taken comes after all their memory, so once
+/// it has run they are all mapped. A caller that finds such a copy run while it waited for the
+/// lock returns at once. (A session of 25 minutes waited 104,800 times, 21 s in all, the longest
+/// 36.6 ms, one at a time behind this lock on the landing and pipeline threads.)
 pub(crate) fn mapped(device: &ID3D12Device) -> windows::core::Result<()> {
     static ASIDE: Mutex<Option<Aside>> = Mutex::new(None);
+    // Tickets taken, and the highest ticket a run copy covers.
+    static TICKETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static COVERED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if !wait_resident() {
         return Ok(());
     }
+    let group = map_group();
+    let ticket = TICKETS.fetch_add(1, Ordering::SeqCst) + 1;
     let started = std::time::Instant::now();
     let mut aside = ASIDE.lock().unwrap_or_else(|e| e.into_inner());
+    if group && COVERED.load(Ordering::SeqCst) >= ticket {
+        drop(aside);
+        MAPPED_SHARED.fetch_add(1, Ordering::Relaxed);
+        let us = started.elapsed().as_micros() as u64;
+        MAPPED[0].fetch_add(1, Ordering::Relaxed);
+        MAPPED[1].fetch_add(us, Ordering::Relaxed);
+        MAPPED[2].fetch_max(us, Ordering::Relaxed);
+        return Ok(());
+    }
+    // Every ticket taken by now is for memory made before the copy below is sent.
+    let covers = TICKETS.load(Ordering::SeqCst);
     // SAFETY: plain object creation; the objects the list names are kept.
     unsafe {
         if aside.is_none() {
@@ -347,6 +370,9 @@ pub(crate) fn mapped(device: &ID3D12Device) -> windows::core::Result<()> {
             WaitForSingleObject(a.event, INFINITE);
         }
     }
+    if group {
+        COVERED.fetch_max(covers, Ordering::SeqCst);
+    }
     let us = started.elapsed().as_micros() as u64;
     MAPPED[0].fetch_add(1, Ordering::Relaxed);
     MAPPED[1].fetch_add(us, Ordering::Relaxed);
@@ -354,7 +380,8 @@ pub(crate) fn mapped(device: &ID3D12Device) -> windows::core::Result<()> {
     let n = MAPPED[0].load(Ordering::Relaxed);
     if n == 1 || n.is_multiple_of(200) {
         tracing::info!(
-            "new card memory waited for until it is mapped (VICTORY_WAIT_RESIDENT=0: not), since the start: {n} times, {:.1} ms, the longest {:.1} ms",
+            "new card memory waited for until it is mapped (VICTORY_WAIT_RESIDENT=0: not), since the start: {n} times ({} of them covered by another's copy, VICTORY_MAP_GROUP=1), {:.1} ms, the longest {:.1} ms",
+            MAPPED_SHARED.load(Ordering::Relaxed),
             MAPPED[1].load(Ordering::Relaxed) as f64 / 1000.0,
             MAPPED[2].load(Ordering::Relaxed) as f64 / 1000.0
         );
@@ -362,10 +389,47 @@ pub(crate) fn mapped(device: &ID3D12Device) -> windows::core::Result<()> {
     Ok(())
 }
 
+/// OdysseyVI 1.1 (`VICTORY_BUDGET_LOW=1`; off: the system's budget as it is now): the card's
+/// budget as the layer plans with it is the lowest the system gave in the last 30 s. When another
+/// program takes video memory the system lowers the budget for a moment (on an 8 GB card it swung
+/// between 6,844 and 7,249 MB many times a second in one session), and memory over it is moved to
+/// the PC's: textures filled to 90 % of the higher figure were over the lower one each time.
+/// Planning with the lower one keeps that margin; a budget that comes back up for 30 s is used
+/// again.
+fn low_budget(now: u64) -> u64 {
+    static ON: OnceLock<bool> = OnceLock::new();
+    // The lowest budget lately and when it stops counting (ms).
+    static LOW: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+    const HOLD_MS: u64 = 30_000;
+    if !*ON.get_or_init(|| {
+        let on = std::env::var_os("VICTORY_BUDGET_LOW").is_some_and(|v| v == "1");
+        if on {
+            tracing::info!("the card's budget is planned as the lowest of the last 30 s (VICTORY_BUDGET_LOW=1)");
+        }
+        on
+    }) {
+        return now;
+    }
+    let ms = now_ms();
+    let low = LOW[0].load(Ordering::Relaxed);
+    if low == 0 || now <= low || ms >= LOW[1].load(Ordering::Relaxed) {
+        LOW[0].store(now, Ordering::Relaxed);
+        LOW[1].store(ms + HOLD_MS, Ordering::Relaxed);
+        return now;
+    }
+    low
+}
+
 /// Times, microseconds and the longest of [`mapped`].
 static MAPPED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+/// Calls of [`mapped`] another caller's copy covered (`VICTORY_MAP_GROUP=1`).
+static MAPPED_SHARED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// New memory (made with [`not_resident`]) is resident when this returns.
+fn map_group() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_MAP_GROUP").is_some_and(|v| v == "1"))
+}
+
 /// OdysseyVI 1.1 (from crbns/victory-tapin, GPL-3.0): `VICTORY_RESIDENCY_PRIORITY=1` (off by
 /// default: nothing is said to the system, as before): memory of ours the card reads or writes
 /// every frame (render targets, depth and unordered access textures of the title, and unordered
@@ -406,6 +470,7 @@ pub(crate) fn keep_high(device: &ID3D12Device, object: &impl Interface) {
     }
 }
 
+/// New memory (made with [`not_resident`]) is resident when this returns.
 pub(crate) fn resident(device: &ID3D12Device, object: &impl Interface) -> windows::core::Result<()> {
     if !wait_resident() {
         return Ok(());
@@ -10748,7 +10813,7 @@ impl Host {
             );
             self.log_video_memory("right after that change");
         }
-        Some([own.Budget, own.CurrentUsage, shared.Budget, shared.CurrentUsage])
+        Some([low_budget(own.Budget), own.CurrentUsage, shared.Budget, shared.CurrentUsage])
     }
 
     /// Both of the system's memory groups for this process, in bytes: for

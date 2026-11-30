@@ -1,3 +1,14 @@
+# OdysseyVI 1.1.0B9 (beta)
+
+Community fixes page, new **Freezes & memory** group (off until switched on):
+
+- **Fewer memory hitches** (`VICTORY_MAP_GROUP=1`): one wait for new video memory covers every
+  texture made before it, instead of one wait each behind a lock (a 25-minute session waited
+  104,800 times, 21 s in all, up to 36.6 ms).
+- **Leave room for memory dips** (`VICTORY_BUDGET_LOW=1`): video memory is planned for the lowest
+  budget Windows gave in the last 30 s, so a dip while another program uses the card no longer
+  pushes textures into PC memory.
+
 # OdysseyVI 1.1.0B8 (beta)
 
 New **Community fixes** page (menu > Advanced): fixes from other projects, each off until switched on.

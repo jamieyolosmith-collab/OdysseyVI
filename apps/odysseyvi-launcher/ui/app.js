@@ -3192,14 +3192,14 @@
   }
 
   // ---- OdysseyVI 1.1: community fixes (from other projects), each with a switch ----
-  const COMMUNITY_KEYS = ["oom_retry", "residency_priority", "bcpack_fixes", "early_exposure", "srgb_view_cast", "xma_priority", "stats_file", "timed_shots"];
+  const COMMUNITY_KEYS = ["map_group", "budget_low", "oom_retry", "residency_priority", "bcpack_fixes", "early_exposure", "srgb_view_cast", "xma_priority", "stats_file", "timed_shots"];
   function pageCommunity() {
     const C = S.community;
     const p = st.profile;
     p.community = p.community || {};
     const rb = restartBadge();
     const set = (k, v) => { p.community[k] = v; changed(true, k !== "timed_shots"); };
-    const groups = [["textures", ["oom_retry", "residency_priority", "bcpack_fixes"]], ["picture", ["early_exposure", "srgb_view_cast"]], ["smooth", ["xma_priority"]], ["tools", ["stats_file", "timed_shots"]]];
+    const groups = [["freezes", ["map_group", "budget_low"]], ["textures", ["oom_retry", "residency_priority", "bcpack_fixes"]], ["picture", ["early_exposure", "srgb_view_cast"]], ["smooth", ["xma_priority"]], ["tools", ["stats_file", "timed_shots"]]];
     const allOn = COMMUNITY_KEYS.every((k) => p.community[k]);
     return h("div", { class: "page" },
       head(S.nav.community, C.lead),

@@ -1838,6 +1838,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("srgb_view_cast", "VICTORY_SRGB_VIEW_CAST", "1"),
     ("xma_priority", "VICTORY_XMA_PRIORITY", "1"),
     ("stats_file", "VICTORY_FRAMETIME_DUMP", ""),
+    ("map_group", "VICTORY_MAP_GROUP", "1"),
+    ("budget_low", "VICTORY_BUDGET_LOW", "1"),
 ];
 
 pub fn launcher_dir() -> PathBuf {
