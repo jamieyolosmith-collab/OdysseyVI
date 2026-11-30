@@ -3827,6 +3827,19 @@
     else if (players.list().length === 0) profileDialog();
     autoPrepare();
     checkUpdates(false);
+    // OdysseyVI 1.1.1B12: a new release is looked for once a minute (the releases feed, no
+    // API limit). Each new version is announced once: in a dialog, or after the game closes
+    // if it is running; "Later" waits for the next version, "Skip" as before.
+    const announced = new Set();
+    setInterval(async () => {
+      let tag = null;
+      try { tag = await invoke("update_poll"); } catch { return; }
+      if (!tag || announced.has(tag) || store.get("skipVersion") === tag) return;
+      if (isGameRunning() || document.getElementById("onboard") || !document.getElementById("modal").classList.contains("hidden")) return;
+      announced.add(tag);
+      sound.sfx && sound.sfx("success");
+      await checkUpdates(false);
+    }, 60_000);
     // For the controller (below): Play and Back.
     window.__odyssey = {
       play: () => { if (!isGameRunning() && !st.settingsOpen) startFlow(false); },

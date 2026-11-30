@@ -1,3 +1,10 @@
+# OdysseyVI 1.1.1B12 (beta)
+
+- **Updates are found within a minute.** While the launcher is open it looks for a new release once a
+  minute (GitHub's releases feed, which has no hourly limit) and shows the update dialog as soon as
+  one is out. Each new version is announced once; if the game is running, it waits until it closes.
+  "Skip this version" still skips it.
+
 # OdysseyVI 1.1.1B11 (beta)
 
 - **"Fix freezes when driving" now covers every small buffer.** It only took the game's buffer copies

@@ -1455,6 +1455,20 @@ fn list_releases(repo: &str) -> Vec<Release> {
     list
 }
 
+/// OdysseyVI 1.1.1B12: the newest release this launcher would update to, from the releases
+/// feed alone (no API request, so no hourly limit: the launcher asks once a minute). `None`:
+/// nothing newer, or the feed could not be read.
+pub fn poll_update(this_build: &str) -> Option<String> {
+    let beta = load_config().beta;
+    let current = version_of(this_build)?;
+    releases_from_feed(&updates_repo())
+        .into_iter()
+        .filter(|r| beta || !r.beta)
+        .filter(|r| version_of(&r.tag).is_some_and(|t| t > current))
+        .max_by_key(|r| version_of(&r.tag))
+        .map(|r| r.tag)
+}
+
 pub fn set_beta(on: bool) -> R<()> {
     let mut c = load_config();
     c.beta = on;
