@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.1B12",
+    version: "1.1.1B13",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -143,6 +143,7 @@ window.STR = {
     portwatch: "PortWatch",
     profile: "Profile",
     community: "Community fixes",
+    changelog: "What's new",
   },
   settings: {
     title: "OdysseyVI Menu",
@@ -250,6 +251,17 @@ window.STR = {
     getIt: "Get Lossless Scaling (Steam)",
     recheck: "I've installed it",
     howTo: "Pick 2× (smoothest feel) and play: Lossless Scaling starts with the game. Press its hotkey (Ctrl+Alt+S by default) in game to switch it on or off. It adds a little input delay; 2× is the best balance.",
+  },
+  changelog: {
+    title: "What's new",
+    lead: "Every version's changes, newest first. You have {v}.",
+    loading: "Loading the change log…",
+    beta: "Beta",
+    release: "Release",
+    yours: "Installed",
+    newer: "{v} is out",
+    newerSub: "Install it now, or later from Help.",
+    install: "Install {v}",
   },
   activity: {
     title: "Activity",

@@ -991,7 +991,7 @@ fn lossless_start() -> R<()> {
 
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.1.1B12";
+const BUILD_NAME: &str = "OdysseyVI 1.1.1B13";
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -1195,6 +1195,12 @@ async fn discord_clear() -> R<()> {
 #[tauri::command]
 async fn update_check() -> R<market::UpdateCheck> {
     blocking(|| market::check_update(BUILD_NAME)).await
+}
+
+/// OdysseyVI 1.1.1B13: the change log (ODYSSEYVI.md, built in), for the "What's new" page.
+#[tauri::command]
+fn changelog() -> String {
+    include_str!("../../../../ODYSSEYVI.md").to_string()
 }
 
 /// The newest release to update to, from the feed alone (asked once a minute).
@@ -1423,6 +1429,7 @@ fn main() {
             portwatch_board,
             update_check,
             update_poll,
+            changelog,
             update_install,
             update_beta,
             update_roll_back,

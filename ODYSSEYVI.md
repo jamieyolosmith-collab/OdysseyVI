@@ -1,3 +1,8 @@
+# OdysseyVI 1.1.1B13 (beta)
+
+- **What's new** in the menu (under Game): every version's changes, newest first, with the one you
+  have marked. When a newer version is out it says so at the top, with a button to install it.
+
 # OdysseyVI 1.1.1B12 (beta)
 
 - **Updates are found within a minute.** While the launcher is open it looks for a new release once a

@@ -48,6 +48,7 @@
     activity: ["M3.5 12h4l2.5-6 4 12 2.5-6h4"],
     profile: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4.5 20.5c1.2-3.6 4.1-5.5 7.5-5.5s6.3 1.9 7.5 5.5"],
     portwatch: ["M4 20V10 M10 20V4 M16 20v-7 M21 20H3"],
+    changelog: ["M6 3.5h9l3 3v14H6z M9 9.5h6 M9 13h6 M9 16.5h4"],
     bench: ["M4 19.5h16 M6.5 16V11 M11 16V6.5 M15.5 16v-7 M20 16V9.5"],
     help: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .8-1 1.5v.6 M12 16.8h.01"],
     plus: ["M12 5v14 M5 12h14"],
@@ -2976,6 +2977,89 @@
     if (store.get("discordOn") === "1") invoke("discord_clear").catch(() => {});
   }
   const dur = (sec) => sec >= 3600 ? `${Math.floor(sec / 3600)} h ${Math.floor((sec % 3600) / 60)} m` : `${Math.max(1, Math.round(sec / 60))} m`;
+  // ---- OdysseyVI 1.1.1B13: What's new (the change log built into the launcher) ----
+  /// Text with **bold** and `code` as elements (never as HTML).
+  function inlineMd(text) {
+    const out = [];
+    const re = /\*\*(.+?)\*\*|`([^`]+)`/g;
+    let at = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > at) out.push(text.slice(at, m.index));
+      out.push(m[1] != null ? h("strong", null, m[1]) : h("code", null, m[2]));
+      at = re.lastIndex;
+    }
+    if (at < text.length) out.push(text.slice(at));
+    return out;
+  }
+  /// One version's notes: "- " bullets (with indented continuation lines), "## " subheadings, paragraphs.
+  function notesMd(lines) {
+    const blocks = [];
+    let list = null, item = null, para = null;
+    const flush = () => { if (para) { blocks.push(h("p", null, ...inlineMd(para))); para = null; } };
+    for (const raw of lines) {
+      const line = raw.replace(/\s+$/, "");
+      if (!line.trim()) { flush(); item = null; continue; }
+      if (/^##+\s/.test(line)) { flush(); list = null; item = null; blocks.push(h("h4", null, ...inlineMd(line.replace(/^##+\s*/, "")))); continue; }
+      const bullet = line.match(/^(\s*)[-*]\s+(.*)$/);
+      if (bullet) {
+        flush();
+        if (!list) { list = h("ul"); blocks.push(list); }
+        item = { text: bullet[2], el: h("li") };
+        list.append(item.el);
+        item.el.textContent = "";
+        item.el.dataset.raw = item.text;
+        continue;
+      }
+      if (item && /^\s+/.test(raw)) { item.el.dataset.raw += " " + line.trim(); continue; }
+      list = null; item = null;
+      para = para ? para + " " + line.trim() : line.trim();
+    }
+    flush();
+    for (const b of blocks) {
+      if (b.tagName === "UL") for (const li of b.children) { li.append(...inlineMd(li.dataset.raw || "")); delete li.dataset.raw; }
+    }
+    return blocks;
+  }
+  function pageChangelog() {
+    const C = S.changelog;
+    if (st.changelog == null) {
+      st.changelog = "";
+      invoke("changelog").then((t) => { st.changelog = t || ""; if (st.settingsOpen && st.page === "changelog") render(); }).catch(() => {});
+    }
+    // Sections "# OdysseyVI <version>" only (the file goes on with older notes after them).
+    const versions = [];
+    let cur = null;
+    for (const line of (st.changelog || "").split(/\r?\n/)) {
+      if (/^# /.test(line)) {
+        const m = line.match(/^# OdysseyVI (\d[\w.]*)/);
+        cur = m ? { tag: m[1], beta: /B\d/i.test(m[1]), lines: [] } : null;
+        if (cur) versions.push(cur);
+        continue;
+      }
+      if (cur) cur.lines.push(line);
+    }
+    const u = st.updates;
+    const newer = u && u.update;
+    const card1 = newer && h("div", { class: "cl-new" },
+      h("div", null, h("div", { class: "cl-new-title" }, fmt(C.newer, { v: newer.tag })), h("div", { class: "muted" }, C.newerSub)),
+      h("button", { class: "btn primary", type: "button", disabled: isGameRunning(), onclick: () => installUpdate(newer) }, icon("download"), fmt(C.install, { v: newer.tag })));
+    const entry = (v, open) => {
+      const head = h("summary", { class: "cl-head" },
+        h("span", { class: "cl-tag" }, v.tag),
+        v.beta ? h("span", { class: "badge" }, C.beta) : h("span", { class: "badge ok" }, C.release),
+        v.tag === S.app.version ? h("span", { class: "badge live-pill" }, C.yours) : null);
+      const d = h("details", { class: "cl-entry" }, head, h("div", { class: "cl-body" }, ...notesMd(v.lines)));
+      d.open = open;
+      return d;
+    };
+    return h("div", { class: "page" },
+      head(C.title, fmt(C.lead, { v: S.app.version })),
+      card1,
+      versions.length === 0
+        ? h("p", { class: "faint" }, C.loading)
+        : h("div", { class: "cl-list" }, versions.map((v, i) => entry(v, i < 3))));
+  }
+
   function pageActivity() {
     const A = S.activity;
     const list = JSON.parse(store.get("sessions") || "[]");
@@ -3698,6 +3782,7 @@
     help: pageHelp,
     bench: pageBench,
     activity: pageActivity,
+    changelog: pageChangelog,
     portwatch: pagePortwatch,
     captures: pageCaptures,
     profile: pageProfile,
@@ -3768,7 +3853,7 @@
     $("#settings-title").textContent = S.settings.title;
 
     const nav = $("#nav");
-    const GROUPS = [["game", ["graphics", "controls", "bench", "help"]], ["library", ["profile", "portwatch", "market", "captures", "activity"]], ["advanced", ["community", "engine", "cache", "advanced"]]];
+    const GROUPS = [["game", ["graphics", "controls", "bench", "help", "changelog"]], ["library", ["profile", "portwatch", "market", "captures", "activity"]], ["advanced", ["community", "engine", "cache", "advanced"]]];
     for (const [group, pages] of GROUPS) {
       nav.append(h("div", { class: "nav-group" }, S.navGroups[group]));
       for (const page of pages) {
