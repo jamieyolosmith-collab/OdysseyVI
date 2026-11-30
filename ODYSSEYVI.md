@@ -1,3 +1,11 @@
+# OdysseyVI 1.1.1B5 (beta)
+
+- **Fix freezes when driving** (Community fixes > Freezes & memory, `VICTORY_BUFFER_POOL=1`): while
+  you move, the game makes about a thousand small buffers a second, and each one asked Windows for
+  memory of its own and waited until the card had it mapped (one log: 67,000 waits in two minutes,
+  23 s in all, the longest 551 ms, the processor and card idle meanwhile). Copies up to 1 MB are now
+  cut from 64 MB blocks, each made and waited for once.
+
 # OdysseyVI 1.1.1B4 (beta)
 
 **Shared memory.** On the console the processor and graphics card share one memory; on a PC each has

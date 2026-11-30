@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.1B4",
+    version: "1.1.1B5",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -611,8 +611,9 @@ window.STR = {
     allOn: "Turn them all on",
     allOff: "Turn them all off",
     groups: { memory: "Shared memory (CPU ↔ card)", freezes: "Freezes & memory", textures: "Textures", picture: "Picture", smooth: "Smoothness", tools: "Tools" },
-    from: { wc_bar: "victory-tapin", keep_written: "victory-tapin", inplace_readonly: "victory-tapin r33", windows_bar: "VIctoryUnified", timeline: "OdysseyVI", fresh_first: "victory-tapin", shrink: "OdysseyVI", defrag: "OdysseyVI", pressure_skip: "victory-tapin", map_group: "OdysseyVI", budget_low: "OdysseyVI", oom_retry: "upstream #3276", residency_priority: "victory-tapin", bcpack_fixes: "Marvisak", early_exposure: "victory-tapin", srgb_view_cast: "fxceless #644", xma_priority: "victory-tapin", stats_file: "OdysseyVI", timed_shots: "victory-tapin" },
+    from: { buffer_pool: "OdysseyVI", wc_bar: "victory-tapin", keep_written: "victory-tapin", inplace_readonly: "victory-tapin r33", windows_bar: "VIctoryUnified", timeline: "OdysseyVI", fresh_first: "victory-tapin", shrink: "OdysseyVI", defrag: "OdysseyVI", pressure_skip: "victory-tapin", map_group: "OdysseyVI", budget_low: "OdysseyVI", oom_retry: "upstream #3276", residency_priority: "victory-tapin", bcpack_fixes: "Marvisak", early_exposure: "victory-tapin", srgb_view_cast: "fxceless #644", xma_priority: "victory-tapin", stats_file: "OdysseyVI", timed_shots: "victory-tapin" },
     items: {
+      buffer_pool: ["Fix freezes when driving", "Small game buffers are cut from big blocks of memory made once, instead of each asking Windows for memory and waiting for it.", "While you move, the game makes about a thousand small buffers a second. Each one asked Windows for its own memory and waited until the graphics card could see it: your log had 67,000 such waits in 2 minutes, 23 seconds in all, the longest over half a second, with both the processor and the card sitting idle. That's the freeze. With this on, memory is asked for in 64 MB blocks and waited for once per block."],
       wc_bar: ["Game buffers straight into video memory", "Buffers the game only writes from the processor go straight into video memory through Resizable BAR, instead of being kept twice and copied over every frame.", "The console's processor and graphics card share one memory; a PC keeps a copy on each side and checks for changes every frame (your log: about 150 hash passes and 390 compare passes a frame). With this, those buffers have one copy on the card that the processor writes into directly: no PC-side copy, no checks, no copy back. Small buffers shaders also write keep two copies, which avoids the flicker the first version of this had. Uses at most 512 MB of video memory and only while 20% is free. Needs Resizable BAR on (see Your PC); without it nothing changes."],
       keep_written: ["Don't overwrite what the card wrote", "When the game updates a buffer, the parts the graphics card wrote and kept are left alone instead of being copied over.", "Goes with the option above and with results that stay on the card. Without it, refreshing a whole 64 KB page could put the processor's older bytes back over the card's newer ones: flickering ground, glitchy hair. Rarely, a value the game resets itself may not reset."],
       inplace_readonly: ["Read small buffers where the game keeps them", "Small buffers that shaders never write are read by the card straight from the game's memory, like on the console: no copy at all.", "Up to 1 MB each. These are mostly constants the game rewrites every frame, so copying and checking them is pure overhead. The card reads them across the PCIe bus instead, which suits small buffers. If anything looks wrong, turn it off."],

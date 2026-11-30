@@ -1853,6 +1853,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("keep_written", "VICTORY_WC_KEEP_WRITTEN", "1"),
     ("inplace_readonly", "VICTORY_INPLACE_READONLY", "1"),
     ("windows_bar", "VICTORY_WINDOWS_BAR_MB", "1024"),
+    // OdysseyVI 1.1.1B5: the freezes when driving.
+    ("buffer_pool", "VICTORY_BUFFER_POOL", "1"),
 ];
 
 pub fn launcher_dir() -> PathBuf {

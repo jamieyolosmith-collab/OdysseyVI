@@ -532,7 +532,7 @@ fn card_room_for(size: u64) -> Option<ID3D12Resource> {
         CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
         return None;
     }
-    let buffer = host.uav_buffer(size);
+    let buffer = crate::pool::card_buffer(host, size).or_else(|| host.uav_buffer(size));
     if buffer.is_none() {
         CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
     }
@@ -6344,7 +6344,8 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
             entry.shadow = Some(Arc::new(shadow));
             return entry.shadow.clone();
         }
-        let (buffer, data) = host()?.shared_buffer(size)?;
+        // (`VICTORY_BUFFER_POOL=1`: small ones cut from blocks made once.)
+        let (buffer, data) = crate::pool::pc_buffer(host()?, size).or_else(|| host()?.shared_buffer(size))?;
         crate::host::name(&buffer, || format!("title buffer {:#x}+{len:#x}", key.0));
         // A big one, with `cards`: shaders get a buffer in the card's own
         // memory, and the one just made is the CPU's side.
@@ -6389,6 +6390,11 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
         let shadow = Arc::new(shadow);
         if shadow.card.is_some() {
             carded(&shadow);
+            // A card side cut from a block holds another's old bytes, not
+            // zeros: all of it goes up with the first send.
+            if crate::pool::buffer_pool() {
+                shadow.card_changed(0, len as usize);
+            }
         }
         entry.shadow = Some(shadow);
     }
