@@ -1206,3 +1206,11 @@ body.has-photo .bg-shade {
 .tune-steps { margin: 10px 0 0; padding-left: 20px; color: var(--muted); }
 
 .later-list { margin: 4px 0 0; padding-left: 18px; color: var(--muted); display: grid; gap: 6px; }
+
+.pc-tips { margin-bottom: 12px; }
+.pc-tips ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.pc-tips li { display: flex; gap: 8px; align-items: flex-start; color: var(--muted); }
+.pc-tips li b { color: var(--text); font-weight: 600; }
+.pc-tips li svg { width: 16px; height: 16px; flex: none; margin-top: 2px; }
+.pc-tips li.ok svg { color: var(--ok); }
+.pc-tips li.warn svg { color: var(--warn); }

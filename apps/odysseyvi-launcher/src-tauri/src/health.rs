@@ -37,6 +37,65 @@ pub struct Preflight {
     pub free_disk_mb: Vec<(String, u64)>,
     /// Whether the launcher runs from a temporary folder (opened inside a zip).
     pub launcher_in_temp: bool,
+    /// OdysseyVI 1.1: programs running that use the graphics card a lot (browsers, Discord, ...).
+    pub gpu_apps: Vec<String>,
+}
+
+/// OdysseyVI 1.1: programs that commonly hold video memory and draw with the card while open.
+const GPU_APPS: [(&str, &str); 12] = [
+    ("chrome", "Chrome"),
+    ("msedge", "Edge"),
+    ("firefox", "Firefox"),
+    ("opera", "Opera"),
+    ("brave", "Brave"),
+    ("Discord", "Discord"),
+    ("Spotify", "Spotify"),
+    ("wallpaper32", "Wallpaper Engine"),
+    ("wallpaper64", "Wallpaper Engine"),
+    ("obs64", "OBS"),
+    ("Medal", "Medal"),
+    ("NVIDIA Broadcast", "NVIDIA Broadcast"),
+];
+
+/// OdysseyVI 1.1: Windows and hardware settings worth checking (`None`: could not tell).
+#[derive(Serialize, Clone, Default)]
+pub struct PcTips {
+    /// Hardware-accelerated GPU scheduling on.
+    pub hags: Option<bool>,
+    /// The page file is managed by Windows.
+    pub pagefile_auto: Option<bool>,
+    /// DDR generation (4 or 5) and the speed the memory runs at, MT/s.
+    pub ram_ddr: Option<u32>,
+    pub ram_mts: Option<u32>,
+    /// Resizable BAR: the card's BAR1 size in MiB (256: off).
+    pub bar_mb: Option<u64>,
+}
+
+pub fn pc_tips() -> PcTips {
+    let script = r#"$h = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' -Name HwSchMode -ErrorAction SilentlyContinue).HwSchMode;
+$cs = Get-CimInstance Win32_ComputerSystem;
+$m = Get-CimInstance Win32_PhysicalMemory | Select-Object -First 1;
+$bar = $null;
+$smi = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe';
+if (Test-Path $smi) { $o = (& $smi -q -d MEMORY) -join "`n"; if ($o -match 'BAR1 Memory Usage\s+Total\s+:\s+(\d+)\s+MiB') { $bar = [int64]$Matches[1] } }
+[pscustomobject]@{ hags = $h; auto = $cs.AutomaticManagedPagefile; type = $m.SMBIOSMemoryType; mts = $m.ConfiguredClockSpeed; bar = $bar } | ConvertTo-Json -Compress"#;
+    let mut out = PcTips::default();
+    let Ok(o) = quiet(Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", script])).output() else {
+        return out;
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&o.stdout) else {
+        return out;
+    };
+    out.hags = v.get("hags").and_then(Value::as_u64).map(|x| x == 2);
+    out.pagefile_auto = v.get("auto").and_then(Value::as_bool);
+    out.ram_ddr = match v.get("type").and_then(Value::as_u64) {
+        Some(26) => Some(4),
+        Some(34) => Some(5),
+        _ => None,
+    };
+    out.ram_mts = v.get("mts").and_then(Value::as_u64).filter(|&x| x > 0).map(|x| x as u32);
+    out.bar_mb = v.get("bar").and_then(Value::as_u64);
+    out
 }
 
 /// Programs that are Windows itself, not worth asking someone to close.
@@ -81,7 +140,8 @@ pub fn preflight(paths: Vec<String>) -> Preflight {
         "$os = Get-CimInstance Win32_OperatingSystem; \
          $p = Get-Process | Group-Object ProcessName | ForEach-Object {{ [pscustomobject]@{{ name = $_.Name; mb = [int64](($_.Group | Measure-Object WorkingSet64 -Sum).Sum / 1MB) }} }} | Sort-Object mb -Descending | Select-Object -First 14; \
          $d = @({drives}) | Where-Object {{ $_ }} | ForEach-Object {{ $x = Get-PSDrive -Name $_ -ErrorAction SilentlyContinue; if ($x) {{ [pscustomobject]@{{ drive = $_; mb = [int64]($x.Free / 1MB) }} }} }}; \
-         [pscustomobject]@{{ free = [int64]($os.FreePhysicalMemory / 1024); total = [int64]($os.TotalVisibleMemorySize / 1024); hogs = @($p); drives = @($d) }} | ConvertTo-Json -Depth 4 -Compress"
+         $n = @(Get-Process | Select-Object -ExpandProperty ProcessName -Unique); \
+         [pscustomobject]@{{ free = [int64]($os.FreePhysicalMemory / 1024); total = [int64]($os.TotalVisibleMemorySize / 1024); hogs = @($p); drives = @($d); names = $n }} | ConvertTo-Json -Depth 4 -Compress"
     );
     let mut out = Preflight {
         launcher_in_temp: std::env::current_exe().is_ok_and(|e| in_temp(&e.display().to_string())),
@@ -119,6 +179,14 @@ pub fn preflight(paths: Vec<String>) -> Preflight {
                 .collect()
         })
         .unwrap_or_default();
+    if let Some(names) = v.get("names").and_then(Value::as_array) {
+        for (process, shown) in GPU_APPS {
+            let running = names.iter().filter_map(Value::as_str).any(|n| n.eq_ignore_ascii_case(process));
+            if running && !out.gpu_apps.iter().any(|x| x == shown) {
+                out.gpu_apps.push(shown.to_string());
+            }
+        }
+    }
     if let Some(ds) = v.get("drives").and_then(Value::as_array) {
         for d in ds {
             let (Some(letter), Some(mb)) = (

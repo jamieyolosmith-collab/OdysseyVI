@@ -437,6 +437,11 @@ async fn pick_exe(window: tauri::Window, label: String) -> Option<String> {
 }
 
 #[tauri::command]
+async fn pc_tips() -> R<health::PcTips> {
+    tauri::async_runtime::spawn_blocking(health::pc_tips).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn pick_zip(window: tauri::Window, label: String) -> Option<String> {
     window
         .dialog()
@@ -1115,7 +1120,7 @@ async fn send_diagnostics_now(app: State<'_, App>) -> R<diagnostics::SendOutcome
 
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.1.0B9";
+const BUILD_NAME: &str = "OdysseyVI 1.1.0B10";
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -1501,6 +1506,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             pick_zip,
+            pc_tips,
             shader_pack_info,
             shader_pack_export,
             shader_pack_import,

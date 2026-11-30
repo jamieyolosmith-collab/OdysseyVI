@@ -1455,9 +1455,13 @@ pub(crate) fn want_level(this: This, first: u32) {
 #[cfg(windows)]
 fn cap_base(r: &Resource) -> u32 {
     use std::sync::atomic::Ordering::Relaxed;
-    let Some(cap) = crate::tiles::max_size() else {
+    // Pressure skip (`VICTORY_TEXTURE_PRESSURE_SKIP=1`): over the line, a new copy begins one
+    // level lower than the cap says (2048 without a cap).
+    let squeezed = pressure_skip() && !room_lately();
+    let Some(cap) = crate::tiles::max_size().or(squeezed.then_some(4096)) else {
         return 0;
     };
+    let cap = if squeezed { (cap / 2).max(256) } else { cap };
     if r.host.whole.load(Relaxed) || r.desc.mip_levels <= 1 {
         return 0;
     }
@@ -1474,7 +1478,7 @@ fn cap_base(r: &Resource) -> u32 {
 #[cfg(windows)]
 pub(crate) fn keep_whole(this: This) {
     use std::sync::atomic::Ordering::Relaxed;
-    if this.is_null() || crate::tiles::max_size().is_none() {
+    if this.is_null() || crate::tiles::max_size().is_none() && !pressure_skip() {
         return;
     }
     let r = resource(this);
@@ -2058,6 +2062,41 @@ fn card_use(used: u64) -> u64 {
 fn under_share(budget: u64, used: u64, percent: u64) -> bool {
     used < budget / 100 * percent
 }
+
+/// OdysseyVI 1.1 (after crbns/victory-tapin's `VICTORY_TEXTURE_PRESSURE_SKIP`, GPL-3.0; written
+/// for this tree; `VICTORY_TEXTURE_PRESSURE_SKIP=1`, off by default: held back, as before): when
+/// the card is over the line for new textures ([`room`]), a texture picked by index is made at
+/// once with its copy beginning one level lower ([`cap_base`]: a quarter of the bytes; at least
+/// 256 texels on the long side) instead of being held back for some four seconds at a time while
+/// its slot shows what it showed before (in the fork's runs: purple and lime road markings, black
+/// roads, chrome cars, blank signs). Up to [`HARD_PERCENT`] of the budget; past it, held as before.
+/// Such copies stay a level soft until the texture is made again.
+#[cfg(windows)]
+pub(crate) fn pressure_skip() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("VICTORY_TEXTURE_PRESSURE_SKIP").is_some_and(|v| v == "1");
+        if on {
+            tracing::info!("over the line, textures are made a level smaller at once (VICTORY_TEXTURE_PRESSURE_SKIP=1)");
+        }
+        on
+    })
+}
+
+/// [`pressure_skip`]'s ceiling: past this share of the card's budget nothing new is made.
+const HARD_PERCENT: u64 = 97;
+
+/// Whether the card is under [`HARD_PERCENT`] of its budget, counted as [`room`] counts.
+#[cfg(windows)]
+pub(crate) fn under_hard_line(memory: Option<[u64; 4]>) -> bool {
+    match memory {
+        Some([budget, used, ..]) => under_share(budget, card_use(used), HARD_PERCENT),
+        None => false,
+    }
+}
+
+/// Textures made smaller rather than held ([`pressure_skip`]), since the start.
+pub(crate) static PRESSURE_SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// The bytes of the card's memory the texture queue leaves free for
 /// render targets and other host copies the host itself writes that are

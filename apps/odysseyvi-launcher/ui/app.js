@@ -1019,6 +1019,7 @@
       L.title,
       L.tip,
       verdictBlock(st.system),
+      pcTipsBlock(),
       h("div", { class: "row" }, h("button", { class: "btn", onclick: tuneForPc }, L.tune)),
       boolSetting(L.lite, !!p.lite_mode, (v) => { p.lite_mode = v; changed(true, true); }, rb),
       settingRow(L.upTitle, rb, seg(["off", "fallback", "always"].map((k) => [L.upOpts[k], own === k, () => { p.own_upscaler = k; changed(true, true); }]))),
@@ -2724,6 +2725,7 @@
       const hogs = (pf.hogs || []).map((x) => `${x.name} (${(x.mb / 1024).toFixed(1)} GB)`).join(", ");
       issues.push(fmt(R.ram, { free: (pf.free_ram_mb / 1024).toFixed(1) }) + (hogs ? " " + fmt(R.hogs, { list: hogs }) : ""));
     }
+    if (pf && pf.gpu_apps && pf.gpu_apps.length) issues.push(fmt(R.gpuApps, { list: pf.gpu_apps.join(", ") }));
     for (const [path, mb] of (pf && pf.free_disk_mb) || []) {
       if (mb < 4096) issues.push(fmt(R.disk, { drive: path.slice(0, 2), free: (mb / 1024).toFixed(1) }));
     }
@@ -3192,14 +3194,14 @@
   }
 
   // ---- OdysseyVI 1.1: community fixes (from other projects), each with a switch ----
-  const COMMUNITY_KEYS = ["map_group", "budget_low", "oom_retry", "residency_priority", "bcpack_fixes", "early_exposure", "srgb_view_cast", "xma_priority", "stats_file", "timed_shots"];
+  const COMMUNITY_KEYS = ["map_group", "budget_low", "pressure_skip", "oom_retry", "residency_priority", "bcpack_fixes", "early_exposure", "srgb_view_cast", "xma_priority", "stats_file", "timed_shots"];
   function pageCommunity() {
     const C = S.community;
     const p = st.profile;
     p.community = p.community || {};
     const rb = restartBadge();
     const set = (k, v) => { p.community[k] = v; changed(true, k !== "timed_shots"); };
-    const groups = [["freezes", ["map_group", "budget_low"]], ["textures", ["oom_retry", "residency_priority", "bcpack_fixes"]], ["picture", ["early_exposure", "srgb_view_cast"]], ["smooth", ["xma_priority"]], ["tools", ["stats_file", "timed_shots"]]];
+    const groups = [["freezes", ["map_group", "budget_low"]], ["textures", ["pressure_skip", "oom_retry", "residency_priority", "bcpack_fixes"]], ["picture", ["early_exposure", "srgb_view_cast"]], ["smooth", ["xma_priority"]], ["tools", ["stats_file", "timed_shots"]]];
     const allOn = COMMUNITY_KEYS.every((k) => p.community[k]);
     return h("div", { class: "page" },
       head(S.nav.community, C.lead),
@@ -3291,6 +3293,28 @@
       h("p", null, v.text),
       v.notes.length > 0 && h("ul", null, v.notes.map((n) => h("li", null, n))),
       h("p", { class: "faint small" }, S.verdict.rough));
+  }
+
+  // ---- OdysseyVI 1.1: Windows and hardware settings worth checking ----
+  function pcTipsBlock() {
+    const T = S.pcTips;
+    if (st.pcTips === undefined) {
+      st.pcTips = null;
+      invoke("pc_tips").then((x) => { st.pcTips = x || {}; render(); }).catch(() => { st.pcTips = {}; render(); });
+    }
+    const t = st.pcTips;
+    if (!t) return h("p", { class: "faint" }, T.checking);
+    const rows = [];
+    const add = (ok, label, fix) => rows.push(h("li", { class: ok ? "ok" : "warn" }, icon(ok ? "check" : "warn"), h("span", null, h("b", null, label), ok ? "" : " – " + fix)));
+    if (t.hags != null) add(t.hags, T.hags, T.hagsFix);
+    if (t.bar_mb != null) add(t.bar_mb > 256, t.bar_mb > 256 ? T.barOn : T.barOff, T.barFix);
+    if (t.ram_ddr && t.ram_mts) {
+      const slow = t.ram_ddr === 5 ? t.ram_mts <= 4800 : t.ram_mts <= 2666;
+      add(!slow, fmt(T.ram, { ddr: t.ram_ddr, mts: t.ram_mts }), T.ramFix);
+    }
+    if (t.pagefile_auto != null) add(t.pagefile_auto, T.pagefile, T.pagefileFix);
+    if (!rows.length) return null;
+    return h("div", { class: "pc-tips" }, h("div", { class: "setting-label" }, T.title), h("ul", null, rows));
   }
 
   // ---- OdysseyVI 1.1: shader packs ----

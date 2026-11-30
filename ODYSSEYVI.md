@@ -1,3 +1,14 @@
+# OdysseyVI 1.1.0B10 (beta)
+
+- **Show a smaller copy when memory is full** (Community fixes > Textures,
+  `VICTORY_TEXTURE_PRESSURE_SKIP=1`, after victory-tapin): over the texture line, a new texture is
+  made one detail level smaller at once instead of being held back while its slot shows the
+  texture before it. Stops at 97 % of the budget.
+- **Your PC's settings** (Graphics > Low-end PC): checks hardware-accelerated GPU scheduling,
+  Resizable BAR (NVIDIA), RAM speed (XMP/EXPO) and the page file, with how to fix each.
+- **Before Play**: warns when browsers, Discord, Spotify, Wallpaper Engine or OBS are open, which
+  use the graphics card's memory while you play.
+
 # OdysseyVI 1.1.0B9 (beta)
 
 Community fixes page, new **Freezes & memory** group (off until switched on):

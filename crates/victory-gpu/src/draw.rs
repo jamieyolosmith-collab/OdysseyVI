@@ -3252,7 +3252,18 @@ impl State {
             if !room {
                 let has_its_texture = reupload_when_full()
                     && heap.handle(index).is_some_and(|handle| host.texture_slot_made_from(index, handle));
-                if !has_its_texture {
+                // OdysseyVI 1.1: made a level smaller at once, under the hard line
+                // (`resource::pressure_skip`).
+                let squeezed = !has_its_texture
+                    && crate::resource::pressure_skip()
+                    && crate::resource::under_hard_line(crate::host::host().and_then(|h| h.video_memory()));
+                if squeezed {
+                    let n = crate::resource::PRESSURE_SKIPPED.fetch_add(1, Ordering::Relaxed) + 1;
+                    if n == 1 || n.is_power_of_two() && n >= 256 {
+                        tracing::info!(so_far = n, "textures made a level smaller instead of held back (VICTORY_TEXTURE_PRESSURE_SKIP=1)");
+                    }
+                }
+                if !has_its_texture && !squeezed {
                     refused += 1;
                     if full_card_pass() {
                         // Held back for the frames of about four seconds
@@ -3267,8 +3278,8 @@ impl State {
                     }
                     continue;
                 }
-                let n = HEAP_TEXTURES_REUPLOADED_FULL.fetch_add(1, Ordering::Relaxed) + 1;
-                if n == 1 || n.is_multiple_of(500) {
+                let n = if has_its_texture { HEAP_TEXTURES_REUPLOADED_FULL.fetch_add(1, Ordering::Relaxed) + 1 } else { 0 };
+                if n == 1 || n != 0 && n.is_multiple_of(500) {
                     tracing::info!(
                         so_far = n,
                         slot = index,

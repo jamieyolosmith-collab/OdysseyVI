@@ -1840,6 +1840,7 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("stats_file", "VICTORY_FRAMETIME_DUMP", ""),
     ("map_group", "VICTORY_MAP_GROUP", "1"),
     ("budget_low", "VICTORY_BUDGET_LOW", "1"),
+    ("pressure_skip", "VICTORY_TEXTURE_PRESSURE_SKIP", "1"),
 ];
 
 pub fn launcher_dir() -> PathBuf {
