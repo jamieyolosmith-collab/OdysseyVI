@@ -1,3 +1,10 @@
+# OdysseyVI 1.1.1B16 (beta)
+
+- **Load textures faster** (Community fixes > Textures): up to 40 ms a frame uploading textures
+  (instead of 16-24), textures still loading looked at every quarter second (instead of every
+  second), and half-loaded ones checked every frame. B15's log: memory waits down from 425 s to 3 s,
+  10-20 fps; what was left was textures taking up to half a minute to sharpen.
+
 # OdysseyVI 1.1.1B15 (beta)
 
 - **The freezes when moving, the real cause.** The B14 log named it: each command list the engine

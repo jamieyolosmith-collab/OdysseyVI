@@ -1364,6 +1364,14 @@ impl Profile {
             }
         }
 
+        // Community "Load textures faster" over the profile's and presets' figures: slots whose
+        // memory wasn't there are looked at every 250 ms (not 1 s), up to 40 ms a frame staging
+        // textures (not 16-24), and partly uploaded ones checked every frame.
+        if self.community.get("fast_textures").copied().unwrap_or(false) {
+            put("VICTORY_TEXTURE_LOOK_MS", "250");
+            put("VICTORY_TEXTURE_STAGE_MS", "40");
+            put("VICTORY_TEXTURE_PARTIAL_FRAMES", "1");
+        }
         // Community "Use less RAM" over the presets' own figures.
         if self.community.get("ram_saver").copied().unwrap_or(false) {
             put("VICTORY_TEXTURE_STORE_KEPT_MB", "128");
@@ -1850,6 +1858,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("windows_bar", "VICTORY_WINDOWS_BAR_MB", "1024"),
     // OdysseyVI 1.1.1B5: the freezes when driving.
     ("buffer_pool", "VICTORY_BUFFER_POOL", "1"),
+    // OdysseyVI 1.1.1B16: textures sharpen sooner (set below, over the profile's own figures).
+    ("fast_textures", "VICTORY_TEXTURE_LOOK_MS", "250"),
     ("ram_saver", "VICTORY_TEXTURE_STORE_KEPT_MB", "128"),
 ];
 
