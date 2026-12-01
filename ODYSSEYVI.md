@@ -1,3 +1,19 @@
+# OdysseyVI 1.1.3B7 (beta)
+
+- **Hard drive check:** before Play, the launcher says if the game or a cache folder is on a
+  hard drive (a spinning disk) and why that makes textures late and the game stutter.
+- **One cache folder:** changing the shader & pipeline cache's folder (Shaders & Tune or
+  Advanced) offers to move the texture cache into the same folder, so both caches live together.
+  (Choosing the texture cache's folder already takes the shader cache along when it's there.)
+- **After-session summary:** when you close the game after two minutes or more, a short card
+  says how it went in the world (menus, loading and warm-ups left out): average and lowest fps,
+  how long the graphics card was over its memory budget, how many textures waited for room, and
+  how low the PC's memory got, with a tip when one stands out. It's read from the log on your
+  PC, and nothing is sent anywhere. "Don't show again" turns it off.
+- **Fairer PortWatch estimate:** the "You" marker uses the in-world frame rate from those
+  summaries, allows for your graphics card next to the Lab's RTX 4070 (roughly, from published
+  averages), and shows its working.
+
 # OdysseyVI 1.1.3B6 (beta)
 
 - **New page: Easy graphics** (first in the menu). The main picture settings in plain words,

@@ -1000,7 +1000,7 @@ fn lossless_start() -> R<()> {
 
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.1.3B6";
+const BUILD_NAME: &str = "OdysseyVI 1.1.3B7";
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -1148,6 +1148,12 @@ async fn preflight(paths: Vec<String>) -> R<health::Preflight> {
 #[tauri::command]
 async fn diagnose_last_run() -> R<health::Diagnosis> {
     blocking(|| health::diagnose(&runner::log_path())).await
+}
+
+/// OdysseyVI 1.1.3B7: the last run in the world, from its log (the after-session summary).
+#[tauri::command]
+async fn session_summary() -> R<health::Summary> {
+    blocking(|| health::summary(&runner::log_path())).await
 }
 
 #[tauri::command]
@@ -1452,6 +1458,7 @@ fn main() {
             discord_clear,
             preflight,
             diagnose_last_run,
+            session_summary,
             make_report,
             ports_list,
             ports_save,

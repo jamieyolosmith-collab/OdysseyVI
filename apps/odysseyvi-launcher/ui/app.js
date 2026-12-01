@@ -2204,9 +2204,28 @@
     const f = await invoke("pick_folder").catch(() => null);
     if (!f) return;
     p.cache_dir = f;
-    changed(true, true);
-    await saveNow(false).catch((e) => toast(errText(e), true));
-    await refreshCache();
+    // OdysseyVI 1.1.3B7: one cache folder. The texture cache goes along to <folder>\OdysseyCache\textures
+    // (the layout the Texture cache card makes), unless the player keeps it where it is.
+    const root = f.replace(/[\\/]+$/, "");
+    const texTo = root + "\\OdysseyCache\\textures";
+    const texNow = (p.texture_cache_dir || "").replace(/[\\/]+$/, "");
+    const finish = async () => {
+      changed(true, true);
+      await saveNow(false).catch((e) => toast(errText(e), true));
+      await refreshCache();
+      refreshCacheInfo();
+    };
+    if (texNow.toLowerCase() === texTo.toLowerCase()) return finish();
+    const K = S.cache;
+    choose({
+      iconName: "folder",
+      title: K.bothTitle,
+      lines: [fmt(K.bothLine, { dir: texTo, now: texNow || K.bothAuto })],
+      choices: [
+        [K.bothYes, true, () => { p.texture_cache_dir = texTo; finish(); }],
+        [K.bothNo, false, () => { finish(); }],
+      ],
+    });
   }
 
   async function refreshCache() {
@@ -2730,7 +2749,7 @@
     if (fromCommandLine || store.get("skipChecks") === "1") return startFlowInner(fromCommandLine);
     const R = S.ready;
     const p = st.profile;
-    const paths = [p.game_exe, st.victory && st.victory.path, st.cacheInfo && st.cacheInfo.dir].filter(Boolean);
+    const paths = [p.game_exe, st.victory && st.victory.path, st.cacheInfo && st.cacheInfo.dir, st.texInfo && st.texInfo.dir].filter(Boolean);
     let pf = null;
     try { pf = await invoke("preflight", { paths }); } catch {}
     const issues = [];
@@ -2743,6 +2762,9 @@
       issues.push(fmt(R.ram, { free: (pf.free_ram_mb / 1024).toFixed(1) }) + (hogs ? " " + fmt(R.hogs, { list: hogs }) : ""));
     }
     if (pf && pf.gpu_apps && pf.gpu_apps.length) issues.push(fmt(R.gpuApps, { list: pf.gpu_apps.join(", ") }));
+    // OdysseyVI 1.1.3B7: the game or a cache on a hard drive (the streaming then waits on it).
+    const slow = [...new Set(((pf && pf.hard_drives) || []).map((x) => x.slice(0, 2).toUpperCase()))];
+    if (slow.length) issues.push(fmt(R.hdd, { drives: slow.join(", ") }));
     for (const [path, mb] of (pf && pf.free_disk_mb) || []) {
       if (mb < 4096) issues.push(fmt(R.disk, { drive: path.slice(0, 2), free: (mb / 1024).toFixed(1) }));
     }
@@ -2923,20 +2945,47 @@
   /// the Lab's test (1440p rendered, upscaled to 4K) by how many pixels this PC renders; fidelity a
   /// fixed estimate; memory as it runs here (an 8 GB card full at 1080p, about 12 GB at 4K, and a
   /// 24 GB PC's RAM all but full).
+  // OdysseyVI 1.1.3B7: graphics cards' speed next to the Lab's RTX 4070 (1.0), roughly, from
+  // published 1440p averages; the first name found in the card's name counts.
+  const CARD_SPEED = [
+    ["5090", 2.5], ["5080", 1.8], ["5070 ti", 1.55], ["5070", 1.2], ["5060 ti", 0.85], ["5060", 0.72],
+    ["4090", 1.95], ["4080", 1.6], ["4070 ti super", 1.35], ["4070 ti", 1.25], ["4070 super", 1.15], ["4070", 1.0], ["4060 ti", 0.78], ["4060", 0.66],
+    ["3090 ti", 1.12], ["3090", 1.03], ["3080 ti", 1.0], ["3080", 0.95], ["3070 ti", 0.86], ["3070", 0.8], ["3060 ti", 0.7], ["3060", 0.55], ["2080 ti", 0.75], ["2080", 0.62], ["2070", 0.52], ["2060", 0.45],
+    ["9070 xt", 1.5], ["9070", 1.3], ["7900 xtx", 1.6], ["7900 xt", 1.4], ["7900 gre", 1.15], ["7800 xt", 1.1], ["7700 xt", 0.95], ["7600", 0.65],
+    ["6950 xt", 1.2], ["6900 xt", 1.12], ["6800 xt", 1.08], ["6800", 0.95], ["6750 xt", 0.82], ["6700 xt", 0.78], ["6650 xt", 0.65], ["6600", 0.58],
+    ["b580", 0.7], ["a770", 0.6], ["a750", 0.55],
+  ];
+  function cardSpeed() {
+    const name = ((st.system && st.system.gpu && st.system.gpu.name) || "").toLowerCase();
+    const hit = CARD_SPEED.find(([k]) => name.includes(k));
+    return hit ? hit[1] : null;
+  }
+
   function ourLabEstimate() {
     const P = S.portwatch;
     const sessions = JSON.parse(store.get("sessions") || "[]").slice(0, 20);
     const bench = JSON.parse(store.get("bench") || "[]").slice(0, 5);
-    const fpsOf = bench.length ? bench.map((x) => x.avg) : sessions.filter((x) => x.avg).map((x) => x.avg);
+    // Frame rate in the world (the after-session summary's), else the whole session's.
+    const world = sessions.filter((x) => x.world);
+    const fpsOf = bench.length ? bench.map((x) => x.avg) : world.length ? world.map((x) => x.world) : sessions.filter((x) => x.avg).map((x) => x.avg);
     const fps = fpsOf.length ? fpsOf.reduce((a, x) => a + x, 0) / fpsOf.length : null;
+    const speed = cardSpeed();
     const p = st.profile || {};
     const [w, hgt] = String(p.output_resolution || "1920x1080").split("x").map(Number);
     const scale = p.dlss && p.dlss !== "off" ? (p.dlss === "dlaa" ? 1 : p.dlss === "quality" ? 0.667 : 0.58) : 1;
     const pixels = (w || 1920) * (hgt || 1080) * scale * scale;
     const factor = Math.min(1, Math.pow(pixels / (2560 * 1440), 0.7));
-    const labFps = (fps == null ? 18 : fps) * factor;
+    // On the Lab's RTX 4070 this PC's frame rate would be about fps / speed.
+    const onCard = speed ? 1 / speed : 1;
+    const labFps = (fps == null ? 18 : fps) * onCard * factor;
     const score = LAB.score({ fps: labFps, render: 0.55, vramGb: 12, ramGb: 24 });
-    const basis = fmt(fps == null ? P.labUsBasisNone : P.labUsBasis, { fps: fps == null ? "" : fps.toFixed(0), lab: labFps.toFixed(0) });
+    const basis = fps == null ? P.labUsBasisNone : fmt(P.labUsBasis2, {
+      fps: fps.toFixed(1),
+      where: bench.length ? P.labWhereBench : world.length ? P.labWhereWorld : P.labWhereAll,
+      card: speed ? fmt(P.labCard, { x: onCard.toFixed(2) }) : P.labCardUnknown,
+      px: factor.toFixed(2),
+      lab: labFps.toFixed(1),
+    });
     return { score, basis };
   }
 
@@ -3244,6 +3293,37 @@
     });
     store.set("sessions", JSON.stringify(list.slice(0, 200)));
     if (store.get("discordOn") === "1") invoke("discord_clear").catch(() => {});
+    if (!list[0].crashed && (prev.seconds || 0) >= 120) sessionSummary(list[0].at);
+  }
+
+  // OdysseyVI 1.1.3B7: after a run, what it was like in the world (from its log, on this PC):
+  // kept with the session (the PortWatch estimate uses its frame rate) and shown once.
+  async function sessionSummary(at) {
+    let m = null;
+    try { m = await invoke("session_summary"); } catch {}
+    if (!m || !m.avg_fps || m.minutes < 1) return;
+    const list = JSON.parse(store.get("sessions") || "[]");
+    const it = list.find((x) => x.at === at);
+    if (it) { it.world = +m.avg_fps.toFixed(1); it.worldMin = +m.minutes.toFixed(1); store.set("sessions", JSON.stringify(list)); }
+    if (store.get("noSummary") === "1") return;
+    const U = S.summary;
+    const lines = [fmt(U.world, { min: Math.round(m.minutes), avg: m.avg_fps.toFixed(1), low: m.low_fps != null ? m.low_fps.toFixed(0) : "?" })];
+    if (m.over_vram_pct != null && m.vram_peak) lines.push(fmt(U.vram, { pct: Math.round(m.over_vram_pct), used: m.vram_peak[0].toFixed(1), budget: m.vram_peak[1].toFixed(1) }));
+    if (m.textures_waiting_most) lines.push(fmt(U.textures, { n: m.textures_waiting_most.toLocaleString() }));
+    if (m.ram_free_low != null) lines.push(fmt(U.ram, { free: m.ram_free_low.toFixed(1) }));
+    const tips = [];
+    if ((m.over_vram_pct || 0) >= 20 || (m.textures_waiting_most || 0) >= 2000) tips.push(U.tipTextures);
+    if (m.ram_free_low != null && m.ram_free_low < 2) tips.push(U.tipRam);
+    choose({
+      iconName: "info",
+      title: U.title,
+      lines: [...lines.map((x) => "• " + x), ...tips],
+      choices: [
+        [U.close, true, () => {}],
+        [U.easy, false, () => openSettings("easy")],
+        [U.never, false, () => store.set("noSummary", "1")],
+      ],
+    });
   }
   const dur = (sec) => sec >= 3600 ? `${Math.floor(sec / 3600)} h ${Math.floor((sec % 3600) / 60)} m` : `${Math.max(1, Math.round(sec / 60))} m`;
   // ---- OdysseyVI 1.1.1B13: What's new (the change log built into the launcher) ----
