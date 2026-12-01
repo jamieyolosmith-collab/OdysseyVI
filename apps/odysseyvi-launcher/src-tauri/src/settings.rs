@@ -1899,6 +1899,9 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("squeeze_old", "VICTORY_TEXTURE_SQUEEZE_OLD", "1"),
     // OdysseyVI 1.1.3B2: black ground (VIctory-NVIDIA c9c53541).
     ("neutral_slots", "VICTORY_NEUTRAL_SLOTS", "1"),
+    // OdysseyVI 1.1.3B3: the keyboard's steering eased in (off by default now: see keyboard_events.rs).
+    ("smooth_steer", "VICTORY_STEER_RAMP_MS", "110"),
+    ("mouse_with_pads", "VICTORY_MOUSE_WITH_PADS", "1"),
 ];
 
 pub fn launcher_dir() -> PathBuf {

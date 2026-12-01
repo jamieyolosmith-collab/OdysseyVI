@@ -198,7 +198,11 @@ static WHEEL_HOLD: std::sync::Mutex<Option<(u32, std::time::Instant, std::time::
     std::sync::Mutex::new(None);
 
 /// Smooth analog steering ramp for A/D (`LX`, 0x3010) in vehicles so quick highway taps steer
-/// gently while holding hits full lock. Configured via `VICTORY_STEER_RAMP_MS` (default 110; 0 off).
+/// gently while holding hits full lock. Configured via `VICTORY_STEER_RAMP_MS` (OdysseyVI 1.1.3B3:
+/// off by default, 0; the launcher's "Smooth keyboard steering" sets 110). Its steps are sent to the
+/// title's buffer from [`watch_menus`]' thread, not the title's: with it on, steering with A/D put
+/// the title's "Controller disconnected" screen up within half a second, again and again (a
+/// player's run, 2026-12-01; gone with 0).
 struct SteerRamp {
     current: f32,
     target: f32,
@@ -221,7 +225,7 @@ impl SteerRamp {
                 .ok()
                 .and_then(|v| v.trim().parse::<f32>().ok())
                 .filter(|v| v.is_finite() && *v >= 0.0)
-                .unwrap_or(110.0)
+                .unwrap_or(0.0)
         })
     }
 

@@ -1,3 +1,18 @@
+# OdysseyVI 1.1.3B3 (beta)
+
+Keyboard and mouse.
+
+- **"Controller disconnected" while steering, fixed:** the keyboard's smooth steering (A/D eased
+  in over 110 ms, `VICTORY_STEER_RAMP_MS`) sent its steps to the game from outside the game's
+  input thread. In a run on 1 December the game put its "Controller disconnected" screen up
+  within half a second of each turn; with it off, it didn't. It's now off by default, and
+  **Community fixes → Smoothness → Smooth keyboard steering** turns it back on.
+- **Mouse look that stops after a few seconds:** the mouse gives the camera back whenever
+  Windows lists any controller, including one you aren't using, a wireless receiver, a wheel
+  or Steam's virtual pad. The log now says when that happens and which controller slots were
+  listed ("host pads now"). **Community fixes → Smoothness → Mouse look with a controller
+  connected** (`VICTORY_MOUSE_WITH_PADS=1`) keeps the mouse working either way.
+
 # OdysseyVI 1.1.3B2 (beta)
 
 - **No black ground while textures are missing** (`VICTORY_NEUTRAL_SLOTS=1`, Community fixes →

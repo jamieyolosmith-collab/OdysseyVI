@@ -251,6 +251,13 @@ fn merged(a: PadState, b: PadState) -> PadState {
     }
 }
 
+/// OdysseyVI 1.1.3B3 (`VICTORY_MOUSE_WITH_PADS=1`): the mouse is taken and turns the view with a
+/// host pad listed too (by default a pad listed gives the mouse back).
+fn mouse_with_pads() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_MOUSE_WITH_PADS").is_some_and(|v| v == "1"))
+}
+
 /// Whether the title sees one pad that is always there, fed by the keyboard
 /// and by every host pad (on by default; `VICTORY_ONE_PAD=0` shows each host
 /// pad as a device of its own, and the stand-in only while there is none).
@@ -574,7 +581,19 @@ impl Hub {
         let (pads, keys, native, mouse) = {
             let mut source = lock(&self.source);
             let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
-            let wanted = pads.iter().all(Option::is_none);
+            let no_pad = pads.iter().all(Option::is_none);
+            // OdysseyVI 1.1.3B3: the mouse lets go whenever the host lists a pad; said once each
+            // way, so a pad the player does not know of (a receiver, a wheel, a remapper's) shows.
+            static NO_PAD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+            if NO_PAD.swap(u8::from(no_pad), std::sync::atomic::Ordering::Relaxed) != u8::from(no_pad) {
+                let slots: Vec<usize> = pads.iter().enumerate().filter(|(_, p)| p.is_some()).map(|(i, _)| i).collect();
+                tracing::info!(
+                    pads = ?slots,
+                    mouse_with_pads = mouse_with_pads(),
+                    "host pads now: the mouse turns the view only while none is listed (VICTORY_MOUSE_WITH_PADS=1: whatever is)"
+                );
+            }
+            let wanted = no_pad || mouse_with_pads();
             (pads, source.keys(), source.native_keys(), source.mouse(now(), wanted, window))
         };
         let events = self.state().poll(&self.devices, self.one_pad, pads, keys, native, &mouse);
