@@ -626,6 +626,9 @@ mod host {
     static DX: AtomicI32 = AtomicI32::new(0);
     static DY: AtomicI32 = AtomicI32::new(0);
     static WHEEL: AtomicI32 = AtomicI32::new(0);
+    /// OdysseyVI 1.1.3B5: raw mouse reports read, and motion in them, since the start.
+    static REPORTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static TRAVEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// No pad is connected (the pad poll says so).
     static WANTED: AtomicBool = AtomicBool::new(false);
     /// The buttons that count, `None` while the mouse is not taken.
@@ -775,15 +778,29 @@ mod host {
             let thread = std::thread::Builder::new()
                 .name("victory-mouse".into())
                 .spawn(|| {
-                    if open().is_null() {
+                    let hwnd = open();
+                    if hwnd.is_null() {
                         tracing::warn!("no raw mouse input: the mouse does not turn the view");
                     }
-                    run();
+                    run(hwnd);
                 });
             if let Err(e) = thread {
                 tracing::warn!(%e, "no mouse thread: the mouse is not taken");
             }
         });
+    }
+
+    /// Registers `hwnd` for the raw mouse input (again): one window of a process gets it, the
+    /// last one registered.
+    fn register(hwnd: HWND) -> bool {
+        let mouse = RAWINPUTDEVICE {
+            usUsagePage: 1,
+            usUsage: 2,
+            dwFlags: RIDEV_INPUTSINK,
+            hwndTarget: hwnd,
+        };
+        // SAFETY: one device of ours, its size.
+        unsafe { RegisterRawInputDevices(&mouse, 1, size_of::<RAWINPUTDEVICE>() as u32) != 0 }
     }
 
     /// A message-only window of this thread that gets raw mouse input, with
@@ -806,15 +823,7 @@ mod host {
                 null,
                 std::ptr::null(),
             );
-            let mouse = RAWINPUTDEVICE {
-                usUsagePage: 1,
-                usUsage: 2,
-                dwFlags: RIDEV_INPUTSINK,
-                hwndTarget: hwnd,
-            };
-            if hwnd.is_null()
-                || RegisterRawInputDevices(&mouse, 1, size_of::<RAWINPUTDEVICE>() as u32) == 0
-            {
+            if hwnd.is_null() || !register(hwnd) {
                 return null;
             }
             hwnd
@@ -823,9 +832,21 @@ mod host {
 
     /// Reads this thread's raw mouse input and looks after the cursor every
     /// [`TICK`], until the process ends.
-    fn run() {
+    ///
+    /// OdysseyVI 1.1.3B5: a process gets the raw mouse input at one window only, the last one
+    /// registered. Something else in the process that registers its own (an overlay or a
+    /// library loaded later) takes it, and the mouse, though taken, turns nothing: a player saw
+    /// that after some reboots and not others. While the mouse is taken and no report came for
+    /// [`QUIET`], this window registers again; each time is said, and every [`SAY_EVERY`] how
+    /// many reports came, so a log shows which it was.
+    fn run(hwnd: HWND) {
+        const QUIET: Duration = Duration::from_secs(2);
+        const SAY_EVERY: Duration = Duration::from_secs(10);
         let mut grab = Grab::default();
         let mut last: Option<Instant> = None;
+        let mut heard = (Instant::now(), 0u64);
+        let mut said = (Instant::now(), 0u64, 0u64);
+        let mut again = 0u32;
         loop {
             let wait = last.map_or(Duration::ZERO, |at| TICK.saturating_sub(at.elapsed()));
             // SAFETY: waits for this thread's messages or the time; the
@@ -859,6 +880,31 @@ mod host {
                 !std::env::var_os("VICTORY_NATIVE_INPUT").is_some_and(|v| v == "1")
             });
             let buttons = grab.tick_mode(&mut Win32, WANTED.load(Ordering::Relaxed), *ESC_RELEASES);
+            let reports = REPORTS.load(Ordering::Relaxed);
+            if reports != heard.1 || !grab.held() {
+                heard = (Instant::now(), reports);
+            } else if !hwnd.is_null() && heard.0.elapsed() >= QUIET {
+                heard = (Instant::now(), reports);
+                again += 1;
+                let ok = register(hwnd);
+                if again <= 20 || again.is_power_of_two() {
+                    tracing::info!(
+                        times = again,
+                        ok,
+                        "no raw mouse report for 2 s while the mouse is taken: registered for it again"
+                    );
+                }
+            }
+            if grab.held() && said.0.elapsed() >= SAY_EVERY {
+                let travel = TRAVEL.load(Ordering::Relaxed);
+                tracing::info!(
+                    reports = reports - said.1,
+                    travel = travel - said.2,
+                    registered_again = again,
+                    "raw mouse reports while taken, the last 10 s (motion in counts)"
+                );
+                said = (Instant::now(), reports, travel);
+            }
             if grab.held() != was {
                 tracing::info!(taken = !was, "mouse");
                 DX.store(0, Ordering::Relaxed);
@@ -887,6 +933,8 @@ mod host {
                 return;
             }
             let mouse = input.data.mouse;
+            REPORTS.fetch_add(1, Ordering::Relaxed);
+            TRAVEL.fetch_add(u64::from(mouse.lLastX.unsigned_abs() + mouse.lLastY.unsigned_abs()), Ordering::Relaxed);
             // shortcut: pointers that report places (tablets, remote
             // desktops) press buttons but do not turn the view.
             if mouse.usFlags & MOUSE_MOVE_ABSOLUTE == 0 {

@@ -1,3 +1,12 @@
+# OdysseyVI 1.1.3B5 (beta)
+
+- **Mouse look that doesn't work after some reboots:** with the mouse taken (clicked in), the
+  camera didn't turn, and no controller was listed. Windows gives a program's raw mouse input to
+  one window only, the last one to ask for it; if anything else in the process asks after
+  OdysseyVI does, OdysseyVI's mouse goes quiet. Now, while the mouse is taken and no mouse report
+  has come for 2 seconds, OdysseyVI asks for it again. The log says each time it does, and every
+  10 seconds how many mouse reports came, so if the camera still doesn't turn the log shows why.
+
 # OdysseyVI 1.1.3B4 (beta)
 
 - **Copy every shader result back** (Community fixes → Picture, off until turned on): OdysseyVI
