@@ -1,3 +1,14 @@
+# OdysseyVI 1.1.3B2 (beta)
+
+- **No black ground while textures are missing** (`VICTORY_NEUTRAL_SLOTS=1`, Community fixes →
+  Picture, off until turned on): a texture slot whose texture was let go, or couldn't be made,
+  now shows the gray stand-in instead of a null view. The game reads a null view as zeros:
+  black sand and ground, green where a normal map is missing. From VIctory-NVIDIA c9c53541
+  (EduardoMFOliveira, GPL-3.0), "black albedo on 8 GB cards". Its three places: a slot let go
+  (`unmake`), a dynamic slot the host couldn't make (`make_at`), and a slot made from a
+  recorded view that couldn't be made. If ground still goes black with this on, the black isn't
+  a missing texture.
+
 # OdysseyVI 1.1.3B1 (beta)
 
 Graphics card memory. In a session on an RTX 3070 Ti (8 GB) the card held 8.2–8.4 GB against

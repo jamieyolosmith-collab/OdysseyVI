@@ -1897,6 +1897,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("empty_blocks", "VICTORY_TEXTURE_EMPTY_BLOCKS", "1"),
     ("sweep_fast", "VICTORY_SWEEP_FAST", "1"),
     ("squeeze_old", "VICTORY_TEXTURE_SQUEEZE_OLD", "1"),
+    // OdysseyVI 1.1.3B2: black ground (VIctory-NVIDIA c9c53541).
+    ("neutral_slots", "VICTORY_NEUTRAL_SLOTS", "1"),
 ];
 
 pub fn launcher_dir() -> PathBuf {
