@@ -266,6 +266,10 @@ pub struct Profile {
     pub lite_mode: bool,
     /// OdysseyVI 1.1: a steady frame-rate cap (0 = the game's own) (`VICTORY_FRAME_INTERVAL_MS`).
     pub fps_cap: u32,
+    /// OdysseyVI 1.1.3B6 (Easy graphics → Texture quality): the largest texture size kept on
+    /// the card (`VICTORY_TEXTURE_MAX_SIZE`): 0 as the mode says (2048 in Performance, 1024 in
+    /// Lite), 512, 1024, 2048, or 16384 for every level the game has.
+    pub texture_max: u32,
     /// OdysseyVI 1.1: AMD FidelityFX frame generation (FSR 3), experimental (`VICTORY_FSR_FG`).
     pub frame_gen: bool,
     /// OdysseyVI 1.1: fixes taken from other projects, each on or off ([`COMMUNITY`]).
@@ -350,6 +354,7 @@ impl Default for Profile {
             upscale_sharp: 40,
             lite_mode: false,
             fps_cap: 0,
+            texture_max: 0,
             frame_gen: false,
             community: BTreeMap::new(),
             honest_title_memory: true,
@@ -1394,6 +1399,11 @@ impl Profile {
             }
         }
 
+        // Easy graphics' texture quality, over the mode's and Lite mode's caps.
+        if let Some(cap) = [512u32, 1024, 2048, 16384].into_iter().find(|&c| c == self.texture_max) {
+            put("VICTORY_TEXTURE_MAX_SIZE", &cap.to_string());
+        }
+
         // Community "Load textures faster" over the profile's and presets' figures: slots whose
         // memory wasn't there are looked at every 250 ms (not 1 s), up to 40 ms a frame staging
         // textures (not 16-24), and partly uploaded ones checked every frame.
@@ -2157,6 +2167,20 @@ mod tests {
         assert_eq!(val_with_dlss(&p, "VICTORY_OUTPUT", false).as_deref(), Some("1280x720"));
         assert_eq!(val_with_dlss(&p, "VICTORY_OWN_UPSCALER", false).as_deref(), Some("fallback"));
         assert_eq!(val_with_dlss(&p, "VICTORY_TEXTURE_MAX_SIZE", false).as_deref(), Some("1024"));
+    }
+
+    #[test]
+    fn easy_texture_quality_wins_over_the_mode_and_lite() {
+        let mut p = Profile::default();
+        p.apply_preset(Preset::Performance);
+        assert_eq!(val_with_dlss(&p, "VICTORY_TEXTURE_MAX_SIZE", true).as_deref(), Some("2048"));
+        p.texture_max = 512;
+        assert_eq!(val_with_dlss(&p, "VICTORY_TEXTURE_MAX_SIZE", true).as_deref(), Some("512"));
+        p.lite_mode = true;
+        p.texture_max = 16384;
+        assert_eq!(val_with_dlss(&p, "VICTORY_TEXTURE_MAX_SIZE", true).as_deref(), Some("16384"));
+        p.texture_max = 777;
+        assert_eq!(val_with_dlss(&p, "VICTORY_TEXTURE_MAX_SIZE", true).as_deref(), Some("1024"));
     }
 
     #[test]

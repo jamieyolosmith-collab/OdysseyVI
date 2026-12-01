@@ -1,3 +1,20 @@
+# OdysseyVI 1.1.3B6 (beta)
+
+- **New page: Easy graphics** (first in the menu). The main picture settings in plain words,
+  like GTA V's menu:
+  - **Preset:** Low, Medium, High or Ultra sets texture quality, sharpness and resolution at
+    once.
+  - **Texture quality** (new, `VICTORY_TEXTURE_MAX_SIZE`): Auto (the mode's size), Low 512,
+    Medium 1024, High 2048, Ultra full size. Each step down needs a quarter of the memory for
+    big textures, so fewer show up black or late.
+  - **Texture sharpness:** Sharp (DLSS's own bias), Normal (0) or Soft (+0.5).
+  - **Resolution, console detail (Series S/X), ray tracing, frame generation and the
+    frame-rate cap.**
+
+  Every row except texture quality is the same setting as on the Graphics page, so changing it
+  on either page changes it on both. Shadows, reflections, grass and fog can't be set: the
+  game's own shaders decide them.
+
 # OdysseyVI 1.1.3B5 (beta)
 
 - **Mouse look that doesn't work after some reboots:** with the mouse taken (clicked in), the

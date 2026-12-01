@@ -36,6 +36,7 @@
     play: ["M7 4.5v15l12-7.5z", true],
     stop: ["M6.5 6.5h11v11h-11z", true],
     graphics: ["M3 5h18v12H3z M8 21h8 M12 17v4"],
+    easy: ["M4 7h10 M18 7h2 M16 5v4 M4 12h4 M12 12h8 M10 10v4 M4 17h12 M20 17h0 M18 15v4"],
     controls: ["M3 7h18v10H3z M7 10.5h.01 M10.5 10.5h.01 M14 10.5h.01 M17.5 10.5h.01 M7 14h10"],
     engine: ["M4 17a8 8 0 1 1 16 0 M12 17l4.5-5.5 M7 17h.01 M17 17h.01"],
     cache: ["M13 2.5L4.5 14H11l-1 7.5L19 10h-6.5z"],
@@ -1228,6 +1229,91 @@
           ),
         );
       })(),
+    );
+  }
+
+  // ------------------------------------------------------------- Easy graphics
+
+  // OdysseyVI 1.1.3B6: the main picture settings in plain words, GTA V style. Each row is the
+  // same profile field the Graphics, Engine and low-end cards change, so they show each other's
+  // choice; texture quality (`texture_max`) is set here alone.
+  function pageEasy() {
+    const p = st.profile;
+    const E = S.easy;
+    const rb = restartBadge();
+    const locked = requiredConsole[p.preset];
+    const dlssOn = !!st.dlssAvailable;
+    const set = (fn) => () => { fn(); changed(true, true); };
+    const near = (a, b) => a != null && b != null && Math.abs(a - b) < 0.02;
+    const scaleVal = p.render_scale != null ? p.render_scale : (p.preset === "high-quality" || p.preset === "native-4k" ? 1.0 : 0.6667);
+    const tex = p.texture_max || 0;
+
+    // Resolution: DLSS modes with DLSS, the render scale without.
+    const resolution = dlssOn
+      ? [["dlaa", 1], ["quality", 0.6667], ["balanced", 0.58], ["performance", 0.5]].map(([k]) => [E.resOpts[k], p.dlss === k, set(() => { p.dlss = k; p.lod_bias = p.lod_bias === 0 || p.lod_bias === 0.5 ? p.lod_bias : null; })])
+      : [[1.0, "dlaa"], [0.85, "quality"], [0.6667, "balanced"], [0.58, "performance"]].map(([v, k]) => [E.resOpts[k], near(scaleVal, v) || (v === 1.0 && scaleVal >= 0.99), set(() => { p.render_scale = v; })]);
+
+    // Overall: what each level sets. (Console and ray tracing are left to their own rows.)
+    const levels = {
+      low: { tex: 512, bias: 0.5, dlss: "performance", scale: 0.58 },
+      medium: { tex: 1024, bias: 0, dlss: "balanced", scale: 0.6667 },
+      high: { tex: 2048, bias: null, dlss: "quality", scale: 0.85 },
+      ultra: { tex: 16384, bias: null, dlss: "dlaa", scale: 1.0 },
+    };
+    const matches = (l) => tex === l.tex && (l.bias == null ? p.lod_bias == null : near(p.lod_bias, l.bias)) && (dlssOn ? p.dlss === l.dlss : near(scaleVal, l.scale));
+    const apply = (l) => set(() => {
+      p.texture_max = l.tex;
+      p.lod_bias = l.bias;
+      if (dlssOn) p.dlss = l.dlss; else p.render_scale = l.scale;
+    });
+
+    const bias = p.lod_bias;
+    const sharpness = [
+      [E.sharpOpts.sharp, bias == null, set(() => { p.lod_bias = null; })],
+      [E.sharpOpts.normal, near(bias, 0), set(() => { p.lod_bias = 0; })],
+      [E.sharpOpts.soft, near(bias, 0.5), set(() => { p.lod_bias = 0.5; })],
+    ];
+    const rtOn = !!p.bvh_ray_tracing || !!p.reflections;
+    const cap = p.fps_cap || 0;
+
+    return h(
+      "div",
+      { class: "page" },
+      head(S.nav.easy, E.lead, rb),
+      st.restartNeeded && notice("warn", S.ingame.pendingBanner),
+      card(
+        E.overallTitle,
+        E.overallTip,
+        settingRow(E.overall, null, seg(["low", "medium", "high", "ultra"].map((k) => [E.levels[k], matches(levels[k]), apply(levels[k])]))),
+      ),
+      card(
+        E.texCard,
+        null,
+        settingRow(E.texture, rb, seg([0, 512, 1024, 2048, 16384].map((k) => [E.texOpts[k], tex === k, set(() => { p.texture_max = k; })]))),
+        settingRow(E.sharpness, rb, seg(sharpness)),
+        bias != null && !near(bias, 0) && !near(bias, 0.5) && h("p", { class: "muted small" }, fmt(E.sharpCustom, { v: Number(bias).toFixed(2) })),
+      ),
+      card(
+        E.pictureCard,
+        null,
+        settingRow(dlssOn ? E.resolution : E.resolutionScale, rb, seg(resolution)),
+        settingRow(E.console, rb, seg([
+          [E.consoleOpts["series-s"], p.console === "series-s", set(() => { p.console = "series-s"; }), locked === "series-x"],
+          [E.consoleOpts["series-x"], p.console === "series-x", set(() => { p.console = "series-x"; }), locked === "series-s"],
+        ])),
+        locked && h("p", { class: "muted small" }, fmt(E.consoleLocked, { mode: S.home.modes[p.preset] ? S.home.modes[p.preset].title : p.preset })),
+        settingRow(E.rt, rb, seg([
+          [E.rtOpts.off, !rtOn, set(() => { p.bvh_ray_tracing = false; p.reflections = false; p.bvh_quarantine = false; })],
+          [E.rtOpts.on, !!p.bvh_ray_tracing, set(() => { p.bvh_ray_tracing = true; p.reflections = false; })],
+        ])),
+      ),
+      card(
+        E.smoothCard,
+        null,
+        boolSetting(S.lowend.fg, !!p.frame_gen, (v) => { p.frame_gen = v; changed(true, true); }, rb),
+        settingRow(S.lowend.cap, rb, seg([0, 30, 40, 60, 1000].map((k) => [S.lowend.capOpts[k], cap === k || (k === 1000 && cap >= 240), set(() => { p.fps_cap = k === 1000 ? 240 : k; })]))),
+      ),
+      notice("info", E.cant),
     );
   }
 
@@ -3955,6 +4041,7 @@
   }
 
   const PAGES = {
+    easy: pageEasy,
     graphics: pageGraphics,
     controls: pageControls,
     engine: pageEngine,
@@ -4036,7 +4123,7 @@
     $("#settings-title").textContent = S.settings.title;
 
     const nav = $("#nav");
-    const GROUPS = [["game", ["graphics", "controls", "bench", "help", "changelog"]], ["library", ["profile", "portwatch", "market", "captures", "activity"]], ["advanced", ["community", "engine", "cache", "advanced"]]];
+    const GROUPS = [["game", ["easy", "graphics", "controls", "bench", "help", "changelog"]], ["library", ["profile", "portwatch", "market", "captures", "activity"]], ["advanced", ["community", "engine", "cache", "advanced"]]];
     for (const [group, pages] of GROUPS) {
       nav.append(h("div", { class: "nav-group" }, S.navGroups[group]));
       for (const page of pages) {

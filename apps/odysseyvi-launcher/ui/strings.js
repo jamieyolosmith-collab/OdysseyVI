@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B5",
+    version: "1.1.3B6",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -130,6 +130,7 @@ window.STR = {
     engineTip: "Auto-discovered: vertex.exe or victory.exe beside the launcher, in bin\\, or in target\\diag / target\\release.",
   },
   nav: {
+    easy: "Easy graphics",
     graphics: "Graphics",
     controls: "Controls",
     engine: "Engine & Textures",
@@ -799,6 +800,30 @@ window.STR = {
     grainFixed: "Graphics set back to 1080p with the game's own upscaler: the grainy look is gone.",
     cap: ["Frame-rate cap", "A steady cap feels smoother than a frame rate that keeps jumping.", "The game normally runs its clock at 30. A cap of 40 or 60 lets it go faster when your PC can; Unlocked removes the limit."],
     capOpts: { 0: "Off", 30: "30", 40: "40", 60: "60", 1000: "Unlocked" },
+  },
+  easy: {
+    lead: "The main picture settings in plain words, like GTA V's menu. They're the same settings as on the Graphics and Engine pages, so changing one here changes it there too.",
+    overallTitle: "Overall quality",
+    overallTip: "Sets texture quality, texture sharpness and resolution together. Console detail, ray tracing and smoothness stay as you set them.",
+    overall: ["Preset", "Low runs lightest; Ultra looks best and needs the most from your PC.", "Low: small textures, soft and low resolution, for the most room on the graphics card and the fewest missing textures. Medium: what most 8 GB cards are happy with. High: sharp textures and DLSS Quality. Ultra: every texture at full size and full resolution, for 12 GB cards and up. Change any row below afterwards to fine-tune."],
+    levels: { low: "Low", medium: "Medium", high: "High", ultra: "Ultra" },
+    texCard: "Textures",
+    texture: ["Texture quality", "The largest size any texture is kept at on the graphics card.", "Each step down needs a quarter of the memory for big textures, so more of them fit and fewer show up black, gray or late. Lower is softer up close. Auto uses the mode's size: 2048 in Performance, 1024 in Lite mode, full size otherwise."],
+    texOpts: { 0: "Auto", 512: "Low", 1024: "Medium", 2048: "High", 16384: "Ultra" },
+    sharpness: ["Texture sharpness", "How detailed a version of each texture is used at a distance.", "Sharp uses the more detailed versions, which look crisper with DLSS but need more of the card's memory and bandwidth. Normal is the game's own choice. Soft blurs distant textures a little and eases memory use the most."],
+    sharpOpts: { sharp: "Sharp", normal: "Normal", soft: "Soft" },
+    sharpCustom: "Set on the Graphics page to {v}: pick one here to replace it.",
+    pictureCard: "Picture",
+    resolution: ["Resolution (DLSS)", "How many pixels are really drawn before DLSS upscales them. The biggest frame-rate setting.", "Ultra draws every pixel (DLAA). High draws about two thirds of the width and height, Medium a bit over half, Low half. On Series S the game won't go below Medium's size, so Low looks and runs like Medium."],
+    resolutionScale: ["Resolution", "How many pixels are really drawn before they're upscaled. The biggest frame-rate setting.", "Ultra is full resolution; High 85%, Medium 67% and Low 58% of the width and height."],
+    resOpts: { dlaa: "Ultra", quality: "High", balanced: "Medium", performance: "Low" },
+    console: ["Console detail", "Which Xbox the game thinks it runs on. Series S is its lighter version.", "On Series S the game uses its own lower settings for the smaller console: lower resolution targets and lighter effects. Series X looks better and needs more memory and graphics power."],
+    consoleOpts: { "series-s": "Series S (lighter)", "series-x": "Series X" },
+    consoleLocked: "The {mode} mode needs this one; change the mode on the Graphics page to pick the other.",
+    rt: ["Ray tracing", "Ray-traced lighting. Experimental, and heavy.", "Off is the safe choice on most PCs. On turns on OdysseyVI's ray tracing (BVH builder), which costs a lot of frame rate and can still flicker."],
+    rtOpts: { off: "Off", on: "On" },
+    smoothCard: "Smoothness",
+    cant: "Shadows, reflections, grass, fog and other effects can't be set here. On Xbox the game's own shaders decide them and there's no menu behind them, and changing those shaders would risk breaking the picture.",
   },
   graphics: {
     lead: "Resolution, NVIDIA DLSS upscaling, frame generation, sharpness, and display.",
