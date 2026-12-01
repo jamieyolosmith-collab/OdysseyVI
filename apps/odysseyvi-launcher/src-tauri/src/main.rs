@@ -602,6 +602,15 @@ async fn pick_folder(window: tauri::Window) -> Option<String> {
         .map(|p| p.display().to_string())
 }
 
+/// OdysseyVI 1.1.2: whether `dir` holds a shader & pipeline cache (one the
+/// player moved there whole), so choosing it for the texture cache can take
+/// the shader cache along.
+#[tauri::command]
+async fn has_shader_cache(dir: String) -> bool {
+    let dir = PathBuf::from(dir);
+    dir.join("pipelines").join("host-pipelines.bin").is_file() || dir.join("shaders").is_dir()
+}
+
 #[tauri::command]
 async fn cache_check(app: State<'_, App>) -> R<runner::CacheCheck> {
     let profile = app.profile();
@@ -991,7 +1000,7 @@ fn lossless_start() -> R<()> {
 
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.1.1";
+const BUILD_NAME: &str = "OdysseyVI 1.1.2";
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -1461,6 +1470,7 @@ fn main() {
             clear_background,
             check_gdkx,
             cache_check,
+            has_shader_cache,
             clear_shader_cache,
             start_play,
             restart_game,

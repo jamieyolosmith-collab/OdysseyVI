@@ -1,3 +1,18 @@
+# OdysseyVI 1.1.2
+
+Hotfix: moving the cache to another drive.
+
+- **Shaders & Tune → Pipeline & Shader Cache** has its own **Change folder** button. It's the
+  same setting as Advanced → Cache & Data Folders, and the card shows the new folder straight
+  away. Before, changing it in Advanced didn't update this card until a restart.
+- **Engine & Textures → Texture cache → Change:** if the folder you pick already holds your
+  shader & pipeline cache (you moved the whole OdysseyCache folder there), that cache moves
+  too. Before, only the texture cache moved, and the shaders kept going to the old drive. If
+  the old folder was gone, they were rebuilt from scratch there: a black screen while
+  pipelines were made.
+- The texture cache card and the shader cache card no longer share one status, so each shows
+  its own folder.
+
 # OdysseyVI 1.1.1
 
 The 1.1.1 betas (B1–B21) as a finished release, unchanged from 1.1.1B21. Everything since 1.0.4 is

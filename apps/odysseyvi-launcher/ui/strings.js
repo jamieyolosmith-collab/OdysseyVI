@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.1",
+    version: "1.1.2",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -896,9 +896,10 @@ window.STR = {
       tip: "Keeps the full-detail version of every texture you've seen on your drive. When the game streams that texture in again (driving back through an area, or next time you play), it's sharp straight away instead of blurry for seconds. It fills up as you play: the first time through an area is the same as before.",
       on: ["Texture cache", "Sharp textures straight away in places you've been before, this session and next.", "VICTORY_TEXTURE_STORE=<folder>, VICTORY_TEXTURE_STORE_GB, VICTORY_TEXTURE_STORE_KEPT_MB=768 (RAM it may hold)."],
       badge: "Faster textures",
-      folder: ["Cache folder", "A big, fast drive is best (an SSD). Automatic uses D:\\OdysseyCache\\textures when there's a D: drive.", "Choosing a folder adds OdysseyCache\\textures inside it."],
+      folder: ["Cache folder", "A big, fast drive is best (an SSD). Automatic uses D:\\OdysseyCache\\textures when there's a D: drive.", "Choosing a folder adds OdysseyCache\\textures inside it. If your shader & pipeline cache is in that folder too, it moves with it."],
       change: "Change",
       auto: "Automatic",
+      movedToo: "Your shader & pipeline cache is in that folder too, so it now uses {dir} as well.",
       size: ["Cache size limit", "When it's full, the textures you haven't used for longest are removed at the next start.", "VICTORY_TEXTURE_STORE_GB"],
       status: "Using {used} in {files} files · {free} free on that drive.",
       refresh: "Refresh",
@@ -938,6 +939,8 @@ window.STR = {
     clearDone: "Shader cache cleared in the background — ready for a fresh warm or launch.",
     clearEmpty: "Shader cache is already empty.",
     cacheInfo: "Cache folder: {dir} · {mb} MB library · {warmed} warmed / {known} known pipelines",
+    changeFolder: "Change folder",
+    changeFolderTip: "Where your shaders and pipelines are kept (the same setting as Advanced → Cache & Data Folders). Moved the cache yourself? Pick the folder you moved it to and nothing is rebuilt. An empty folder starts a fresh cache.",
     tuneCard: "Hardware Auto Tune",
     tuneBtn: "Detect Hardware & Auto Tune",
     tuneApply: "Apply Recommended Settings",

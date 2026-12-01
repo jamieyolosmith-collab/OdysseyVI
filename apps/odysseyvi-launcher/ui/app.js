@@ -1983,21 +1983,29 @@
 
   // ---- OdysseyVI: texture cache on disk ----
   function refreshCacheInfo() {
-    invoke("texture_cache_info", { profile: st.profile }).then((i) => { st.cacheInfo = i; if (st.settingsOpen && st.page === "engine") render(); }).catch(() => {});
+    invoke("texture_cache_info", { profile: st.profile }).then((i) => { st.texInfo = i; if (st.settingsOpen && st.page === "engine") render(); }).catch(() => {});
   }
 
   function cacheCard() {
     const p = st.profile;
     const C = S.engine.cache;
     const rb = restartBadge();
-    const info = st.cacheInfo;
+    const info = st.texInfo;
     if (!info && !st.cacheAsked) { st.cacheAsked = true; refreshCacheInfo(); }
     const gb = (b) => (b / 1073741824).toFixed(b >= 10737418240 ? 0 : 1) + " GB";
     return card(C.title, C.tip,
       boolSetting(C.on, p.texture_cache !== false, (v) => { p.texture_cache = v; changed(true, true); refreshCacheInfo(); }, [h("span", { class: "badge ok" }, C.badge), rb]),
       settingRow(C.folder, null, h("div", { class: "row end" },
         h("code", { class: "cache-dir" }, info ? info.dir : "…"),
-        h("button", { class: "btn small", onclick: async () => { const d = await invoke("pick_folder").catch(() => null); if (d) { p.texture_cache_dir = d.replace(/[\\/]+$/, "") + "\\OdysseyCache\\textures"; changed(true, true); refreshCacheInfo(); } } }, icon("folder"), C.change),
+        h("button", { class: "btn small", onclick: async () => { const d = await invoke("pick_folder").catch(() => null); if (d) {
+          const root = d.replace(/[\\/]+$/, "");
+          p.texture_cache_dir = root + "\\OdysseyCache\\textures";
+          // OdysseyVI 1.1.2: a folder that already holds a shader & pipeline cache (one moved
+          // over whole) takes that cache too, so both caches move together.
+          const both = await invoke("has_shader_cache", { dir: d }).catch(() => false);
+          if (both && (p.cache_dir || "").replace(/[\\/]+$/, "").toLowerCase() !== root.toLowerCase()) { p.cache_dir = root; toast(fmt(C.movedToo, { dir: root })); }
+          changed(true, true); refreshCacheInfo();
+        } } }, icon("folder"), C.change),
         p.texture_cache_dir && h("button", { class: "btn ghost small", onclick: () => { p.texture_cache_dir = ""; changed(true, true); refreshCacheInfo(); } }, C.auto))),
       sliderRow({
         triple: C.size,
@@ -2104,6 +2112,17 @@
 
   // ------------------------------------------------------------- Shaders & Auto Tune
 
+  /** OdysseyVI 1.1.2: the shader & pipeline cache's folder, chosen here or in Advanced: saved
+   * at once, then the card above reads the new folder. */
+  async function pickShaderCache(p) {
+    const f = await invoke("pick_folder").catch(() => null);
+    if (!f) return;
+    p.cache_dir = f;
+    changed(true, true);
+    await saveNow(false).catch((e) => toast(errText(e), true));
+    await refreshCache();
+  }
+
   async function refreshCache() {
     try { st.cacheInfo = await invoke("cache_check"); } catch { st.cacheInfo = null; }
     if (st.settingsOpen && st.page === "cache") render();
@@ -2130,6 +2149,9 @@
         K.cacheCard,
         null,
         ci && notice(ci.cold ? "warn" : "ok", fmt(K.cacheInfo, { dir: ci.dir, mb: ci.pipelines_mb, warmed: ci.warmed_pipelines, known: ci.known_pipelines })),
+        h("div", { class: "row" },
+          h("button", { class: "btn small", disabled: running, onclick: () => pickShaderCache(st.profile) }, icon("folder"), K.changeFolder),
+          tip(K.changeFolderTip)),
         h(
           "div",
           { class: "row" },
@@ -2226,8 +2248,11 @@
           h("div", { class: "path selectable", title: folder.path }, folder.path),
           h("div", { class: "row" },
             h("div", { class: "spacer" }),
-            p[key] && h("button", { class: "btn ghost small", onclick: () => { p[key] = ""; changed(true, true); } }, S.common.useDefault),
-            h("button", { class: "btn small", onclick: async () => { const f = await invoke("pick_folder"); if (f) { p[key] = f; changed(true, true); } } }, icon("folder"), S.common.browse),
+            p[key] && h("button", { class: "btn ghost small", onclick: async () => { p[key] = ""; changed(true, true); if (key === "cache_dir") { await saveNow(false).catch(() => {}); refreshCache(); } } }, S.common.useDefault),
+            h("button", { class: "btn small", onclick: async () => {
+              if (key === "cache_dir") return pickShaderCache(p);
+              const f = await invoke("pick_folder"); if (f) { p[key] = f; changed(true, true); }
+            } }, icon("folder"), S.common.browse),
           ),
         ],
       );
