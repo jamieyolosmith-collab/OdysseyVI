@@ -1159,6 +1159,13 @@ impl Profile {
                 if *key == "stats_file" {
                     let path = launcher_dir().join("stats.csv").display().to_string();
                     put(*var, &path);
+                } else if *key == "decoded_cache" {
+                    // Beside the texture cache: `...\decoded`, up to 100 GB.
+                    let folder = self.texture_cache_folder();
+                    let dir = folder.parent().map_or_else(|| folder.join("decoded"), |p| p.join("decoded"));
+                    let s = dir.display().to_string();
+                    put(*var, &s);
+                    put("VICTORY_DECODED_CACHE_GB", "100");
                 } else if *key == "water_fix" {
                     // Tiles with local lights lit by the plain program, and every lane writes its column.
                     put(*var, *value);
@@ -1874,6 +1881,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("shader_upgrades", "VICTORY_HOST_FLOAT", "23"),
     // OdysseyVI 1.1.1B18: the water's dark blocks (foxhound 85b56b9).
     ("water_fix", "VICTORY_WATER_LOCAL_PLAIN", "1"),
+    // OdysseyVI 1.1.1B19: decoded textures and data kept on disk (the folder is set below).
+    ("decoded_cache", "VICTORY_DECODED_CACHE", ""),
     ("ram_saver", "VICTORY_TEXTURE_STORE_KEPT_MB", "128"),
 ];
 

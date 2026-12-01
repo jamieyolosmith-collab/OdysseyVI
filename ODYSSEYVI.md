@@ -1,3 +1,14 @@
+# OdysseyVI 1.1.1B19 (beta)
+
+- **Keep unpacked textures on disk** (Community fixes > Textures, `VICTORY_DECODED_CACHE`): the game's
+  textures stream in packed (BCPack, some data zlib) and the processor unpacked each one every time.
+  Now the first unpack is saved, ready to use, in a `decoded` folder beside the texture cache (up to
+  100 GB) and later streams copy it straight in: no read of the packed bytes, no unpacking. It
+  fills as you play. Each entry carries a checksum and is written whole or not at all; anything
+  that doesn't check out is unpacked as before.
+- The log now has a streaming line every 5 seconds: requests, MB/s, how many unpacking workers were
+  busy, and the cache's hits and misses. It shows whether unpacking is what holds textures up.
+
 # OdysseyVI 1.1.1B18 (beta)
 
 - **Fix dark blocks on water** (Community fixes > Picture; `VICTORY_WATER_LOCAL_PLAIN=1`,

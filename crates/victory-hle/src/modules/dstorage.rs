@@ -149,12 +149,14 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
     tracing::info!(path = name, iid = iid_text(iid), "dstorage: file opened");
     // SAFETY: a handle we just opened and nobody else owns.
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
+    let ident = decoded::file_ident(&name, &file);
     let files = Files::new(file, Io::chosen());
     let file = Instance::create(
         Object::new("dstorage file", &FILE_VTABLE),
         File {
             files,
             key: AtomicUsize::new(0),
+            ident,
         },
     );
     let key = file as usize;
@@ -296,6 +298,8 @@ struct File {
     files: Files,
     /// Address of the owning `Instance<File>` registered in [`WALLS_FILES`].
     key: AtomicUsize,
+    /// The file's path, length and last write, hashed ([`decoded::file_ident`]).
+    ident: u64,
 }
 
 impl Drop for File {
@@ -883,8 +887,9 @@ impl Lanes {
         if elapsed.as_secs() >= 5 {
             let waiting: usize = self.lanes.values().map(|l| l.reads.len()).sum();
             let reading = READING.swap(0, Ordering::Relaxed) as f64 / 1e9;
-            tracing::debug!(
+            tracing::info!(
                 requests = *requests,
+                decoded_cache = %decoded::line(),
                 mb_per_s = format_args!("{:.1}", *bytes as f64 / elapsed.as_secs_f64() / 1e6),
                 busy_workers = format_args!("{:.2}", busy.as_secs_f64() / elapsed.as_secs_f64()),
                 reading_workers = format_args!("{:.2}", reading / elapsed.as_secs_f64()),
@@ -1476,6 +1481,19 @@ fn execute(request: &Request) -> Result<(), HRESULT> {
         return into_destination(request, size, |out| read_into(request, out).map(|()| size))
             .map_err(|hr| fail(hr, "copying"));
     }
+    // OdysseyVI 1.1.1B19 (`VICTORY_DECODED_CACHE`): what this request decoded before, read from
+    // the disk cache instead of read and decoded again.
+    let cache_key = decoded::key(request);
+    if let Some(key) = cache_key
+        && let Some(bytes) = decoded::get(key, size)
+    {
+        return into_destination(request, size, |out| {
+            let n = bytes.len().min(out.len());
+            out[..n].copy_from_slice(&bytes[..n]);
+            Ok(n)
+        })
+        .map_err(|hr| fail(hr, "copying from the decoded cache"));
+    }
     let tables = if bc != 0 { Some(bcpack_tables()?) } else { None };
     let source = read_source(request).map_err(|hr| fail(hr, "reading the source"))?;
     // The console's order: zlib first, then BCPack.
@@ -1487,12 +1505,25 @@ fn execute(request: &Request) -> Result<(), HRESULT> {
     } else {
         source
     };
-    into_destination(request, size, |out| match tables {
-        Some(tables) => bcpack::decode(bc, &source, out, tables)
-            .map(|()| out.len())
-            .map_err(|e| fail(INVALID_DATA, &e.to_string())),
-        None => inflate(&source, out).map_err(|hr| fail(hr, "zlib")),
+    let mut decoded_bytes: Option<Vec<u8>> = None;
+    into_destination(request, size, |out| {
+        let result = match tables {
+            Some(tables) => bcpack::decode(bc, &source, out, tables)
+                .map(|()| out.len())
+                .map_err(|e| fail(INVALID_DATA, &e.to_string())),
+            None => inflate(&source, out).map_err(|hr| fail(hr, "zlib")),
+        };
+        if let Ok(n) = result
+            && cache_key.is_some()
+            && decoded_bytes.is_none()
+        {
+            decoded_bytes = Some(out[..n.min(out.len())].to_vec());
+        }
+        result
     })?;
+    if let (Some(key), Some(bytes)) = (cache_key, decoded_bytes) {
+        decoded::put(key, bytes);
+    }
     tracing::trace!(
         options = format_args!("{options:#x}"),
         offset = request.offset,
@@ -1500,6 +1531,224 @@ fn execute(request: &Request) -> Result<(), HRESULT> {
         "dstorage: request done"
     );
     Ok(())
+}
+
+/// OdysseyVI 1.1.1B19: a disk cache of what compressed requests decode to
+/// (`VICTORY_DECODED_CACHE=<folder>`; off unless set). The title's textures arrive as BCPack (and
+/// some data as zlib) and are read and decoded on the CPU every time they stream in; with a
+/// busy CPU (90-95 % on a 6-core while driving) that work queues behind everything else. A
+/// request decoded once is kept, as it was decoded, under a key made of its file (path, length,
+/// last write), offset, sizes and options, and the decoder's own settings; the next time it is
+/// read from the cache and copied in, with no file read of the packed bytes and no decode.
+///
+/// Each entry is a file `<2 hex>/<32 hex>.bin`: a 24-byte header (magic, length, a checksum of
+/// the bytes) and the bytes; written as `.part` and renamed, so a half-written entry is never
+/// read, and one whose header or checksum does not match is passed over (and decoded as before).
+/// `VICTORY_DECODED_CACHE_GB` (default 50) is the most it holds; past it nothing more is
+/// written. Writes are on a thread of their own and dropped when it is behind.
+mod decoded {
+    use super::*;
+
+    /// Bump when what an entry holds changes.
+    const VERSION: u64 = 1;
+    const MAGIC: u64 = 0x4f44_5953_4445_4331; // "ODYSDEC1"
+    const HEADER: usize = 24;
+
+    fn dir() -> Option<&'static std::path::PathBuf> {
+        static DIR: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+        DIR.get_or_init(|| {
+            let dir = std::path::PathBuf::from(std::env::var_os("VICTORY_DECODED_CACHE").filter(|v| !v.is_empty())?);
+            std::fs::create_dir_all(&dir).ok()?;
+            // What the folder holds already, counted beside the game.
+            let counted = dir.clone();
+            let _ = std::thread::Builder::new().name("victory-decoded-size".into()).spawn(move || {
+                let mut total = 0u64;
+                for sub in std::fs::read_dir(&counted).into_iter().flatten().flatten() {
+                    for entry in std::fs::read_dir(sub.path()).into_iter().flatten().flatten() {
+                        total += entry.metadata().map_or(0, |m| m.len());
+                    }
+                }
+                BYTES.fetch_add(total, Ordering::Relaxed);
+                SIZED.store(true, Ordering::Relaxed);
+            });
+            tracing::info!(dir = %dir.display(), most_gb = most() >> 30, "dstorage: decoded requests kept on disk (VICTORY_DECODED_CACHE)");
+            Some(dir)
+        })
+        .as_ref()
+    }
+
+    fn most() -> u64 {
+        static MOST: OnceLock<u64> = OnceLock::new();
+        *MOST.get_or_init(|| {
+            std::env::var("VICTORY_DECODED_CACHE_GB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(50) << 30
+        })
+    }
+
+    /// Bytes in the folder (once counted), and whether the count is done.
+    static BYTES: AtomicU64 = AtomicU64::new(0);
+    static SIZED: AtomicBool = AtomicBool::new(false);
+    /// Bytes handed to the writer and not yet taken, and the most there may be.
+    static PENDING: AtomicU64 = AtomicU64::new(0);
+    const PENDING_MOST: u64 = 64 << 20;
+    /// Since the last line: hits, misses, entries written, entries dropped (writer behind or full).
+    static STATS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+    fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
+        for &b in bytes {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        h
+    }
+
+    /// A file's identity for the key: its path (as the title names it, lower case), length and
+    /// last write time. 0 when the cache is off.
+    pub(super) fn file_ident(path: &str, file: &std::fs::File) -> u64 {
+        if dir().is_none() {
+            return 0;
+        }
+        let meta = file.metadata().ok();
+        let len = meta.as_ref().map_or(0, std::fs::Metadata::len);
+        let written = meta
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as u64);
+        let mut h = fnv(0xcbf2_9ce4_8422_2325, path.to_lowercase().as_bytes());
+        h = fnv(h, &len.to_le_bytes());
+        fnv(h, &written.to_le_bytes())
+    }
+
+    /// The request's key, or `None` (cache off, a source in memory, or a file without identity).
+    pub(super) fn key(request: &Request) -> Option<u128> {
+        dir()?;
+        if request.options & MEMORY_SOURCE != 0 || request.options & (ZLIB | BCPACK) == 0 {
+            return None;
+        }
+        // SAFETY: a file object we created; the title keeps it open while the request runs.
+        let ident = unsafe { &*request.source.cast::<Instance<File>>() }.state.ident;
+        if ident == 0 {
+            return None;
+        }
+        let fixes = std::env::var_os("VICTORY_BCPACK_FIXES").is_some_and(|v| v == "1");
+        let mut parts = Vec::with_capacity(64);
+        for v in [
+            VERSION,
+            ident,
+            request.offset,
+            u64::from(request.source_size),
+            u64::from(request.destination_size),
+            u64::from(request.intermediate_size),
+            request.options & (ZLIB | BCPACK),
+            u64::from(fixes),
+        ] {
+            parts.extend_from_slice(&v.to_le_bytes());
+        }
+        let lo = fnv(0xcbf2_9ce4_8422_2325, &parts);
+        let hi = fnv(0x6c62_272e_07bb_0142, &parts);
+        Some((u128::from(hi) << 64) | u128::from(lo))
+    }
+
+    fn path_of(dir: &std::path::Path, key: u128) -> std::path::PathBuf {
+        dir.join(format!("{:02x}", (key & 0xff) as u8)).join(format!("{key:032x}.bin"))
+    }
+
+    /// The bytes kept for `key` (at most `most` of them), if any and whole.
+    pub(super) fn get(key: u128, most: usize) -> Option<Vec<u8>> {
+        let dir = dir()?;
+        let Ok(data) = std::fs::read(path_of(dir, key)) else {
+            STATS[1].fetch_add(1, Ordering::Relaxed);
+            return None;
+        };
+        let word = |at: usize| data.get(at..at + 8).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
+        let ok = data.len() >= HEADER
+            && word(0) == Some(MAGIC)
+            && word(8) == Some((data.len() - HEADER) as u64)
+            && data.len() - HEADER <= most
+            && word(16) == Some(fnv(0xcbf2_9ce4_8422_2325, &data[HEADER..]));
+        if !ok {
+            STATS[1].fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        STATS[0].fetch_add(1, Ordering::Relaxed);
+        let mut data = data;
+        Some(data.split_off(HEADER))
+    }
+
+    /// Keeps `bytes` under `key`, on the writer's thread (dropped if it is behind or the folder full).
+    pub(super) fn put(key: u128, bytes: Vec<u8>) {
+        static WRITER: OnceLock<Option<std::sync::mpsc::SyncSender<(u128, Vec<u8>)>>> = OnceLock::new();
+        let Some(dir) = dir() else {
+            return;
+        };
+        let len = bytes.len() as u64 + HEADER as u64;
+        if !SIZED.load(Ordering::Relaxed) || BYTES.load(Ordering::Relaxed) + len > most() {
+            STATS[3].fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        // At most 64 MB of RAM waits for the writer (the PC's memory is short).
+        if PENDING.fetch_add(len, Ordering::Relaxed) + len > PENDING_MOST {
+            PENDING.fetch_sub(len, Ordering::Relaxed);
+            STATS[3].fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        let writer = WRITER.get_or_init(|| {
+            let (send, take) = std::sync::mpsc::sync_channel::<(u128, Vec<u8>)>(256);
+            let dir = dir.clone();
+            std::thread::Builder::new()
+                .name("victory-decoded-write".into())
+                .spawn(move || {
+                    while let Ok((key, bytes)) = take.recv() {
+                        PENDING.fetch_sub(bytes.len() as u64 + HEADER as u64, Ordering::Relaxed);
+                        if write(&dir, key, &bytes).is_ok() {
+                            BYTES.fetch_add(bytes.len() as u64 + HEADER as u64, Ordering::Relaxed);
+                            STATS[2].fetch_add(1, Ordering::Relaxed);
+                        } else {
+                            STATS[3].fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                })
+                .ok()?;
+            Some(send)
+        });
+        let sent = writer.as_ref().is_some_and(|w| w.try_send((key, bytes)).is_ok());
+        if !sent {
+            PENDING.fetch_sub(len, Ordering::Relaxed);
+            STATS[3].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn write(dir: &std::path::Path, key: u128, bytes: &[u8]) -> std::io::Result<()> {
+        let path = path_of(dir, key);
+        if path.exists() {
+            return Ok(());
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let part = path.with_extension("part");
+        let mut out = Vec::with_capacity(HEADER + bytes.len());
+        out.extend_from_slice(&MAGIC.to_le_bytes());
+        out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        out.extend_from_slice(&fnv(0xcbf2_9ce4_8422_2325, bytes).to_le_bytes());
+        out.extend_from_slice(bytes);
+        std::fs::write(&part, &out)?;
+        std::fs::rename(&part, &path)
+    }
+
+    /// The streaming line's part: hits, misses, written and dropped since the last, and the folder's size.
+    pub(super) fn line() -> String {
+        if dir().is_none() {
+            return "off".into();
+        }
+        let take = |i: usize| STATS[i].swap(0, Ordering::Relaxed);
+        format!(
+            "{} hits, {} misses, {} written, {} not written; {} MB kept",
+            take(0),
+            take(1),
+            take(2),
+            take(3),
+            BYTES.load(Ordering::Relaxed) >> 20
+        )
+    }
 }
 
 /// Inflates a zlib stream into `out`, returning the bytes written. A stream
