@@ -2686,13 +2686,79 @@ pub(crate) fn let_go_idle() {
     }
     // With a limit, the longest idle first.
     let mut by_age: Vec<(u64, usize)> = Vec::new();
+    // OdysseyVI 1.1.3 (`VICTORY_TEXTURE_SQUEEZE_OLD=1`): copies in use that the line would
+    // now make a level smaller ([`cap_base`] with `VICTORY_TEXTURE_PRESSURE_SKIP=1`), by bytes.
+    let mut squeeze: Vec<(u64, usize)> = Vec::new();
+    const TEXTURE_2D: u32 = 3;
+    let squeezing = most != u64::MAX && squeeze_old() && pressure_skip() && held_only();
+    let now = crate::host::now_ms();
+    // OdysseyVI 1.1.3 (`VICTORY_TEXTURE_EMPTY_BLOCKS=1`): copies in use in a texture block being
+    // emptied ([`crate::pool::in_draining_block`]), by bytes.
+    let mut moving: Vec<(u64, usize)> = Vec::new();
+    let draining = most != u64::MAX && crate::pool::draining();
     if most != u64::MAX {
-        for &at in all.iter() {
+        let mut consider = |at: usize| {
             // SAFETY: as below.
             let r = unsafe { &*(at as *const Resource) };
             let used = r.host.used.load(Relaxed);
-            if used != 0 && fills(&r.desc) && crate::host::long_ago(used, idle_ms, IDLE_FRAMES) {
+            if used == 0 || !fills(&r.desc) {
+                return;
+            }
+            if crate::host::long_ago(used, idle_ms, IDLE_FRAMES) {
                 by_age.push((used & 0xffff_ffff, at));
+            } else if squeezing
+                && r.desc.dimension == TEXTURE_2D
+                && r.desc.depth_or_array_size == 1
+                && r.desc.mip_levels > 1
+                && r.desc.sample_count <= 1
+                && r.host.placed.load(Relaxed)
+                && r.host.shrunk_at.load(Relaxed) + 10_000 <= now
+                && cap_base(r) > 0
+                // (Not waiting on a copy's lock in the scan: one busy now is left for the next look.)
+                && let Ok(made) = r.host.made.try_lock()
+                && let Some((host, _)) = made.as_ref()
+                && host.base < cap_base(r)
+            {
+                squeeze.push((host.bytes, at));
+            } else if draining
+                && r.host.shrunk_at.load(Relaxed) + 10_000 <= now
+                && let Ok(made) = r.host.made.try_lock()
+                && let Some((host, _)) = made.as_ref()
+                && host.tiled.is_none()
+                && host.bytes > 0
+                && crate::pool::in_draining_block(&host.texture)
+            {
+                moving.push((host.bytes, at));
+            }
+        };
+        if fast_sweep() {
+            // OdysseyVI 1.1.3 (`VICTORY_SWEEP_FAST=1`): a part of the textures a look, from where
+            // the last one stopped, for at most FAST_SCAN_US; the next look goes on from there.
+            // Every texture used to be read and sorted at each look over the line (233,000 of
+            // them: 9.7 ms a look, 31 ms the longest, with the table's lock held), on the thread
+            // that submits.
+            const FAST_PART: usize = 4096;
+            const FAST_SCAN_US: u128 = 1_500;
+            let scan = std::time::Instant::now();
+            let mut cursor = FAST_FROM.load(Relaxed);
+            let mut seen = 0;
+            while seen < all.len() && scan.elapsed().as_micros() < FAST_SCAN_US {
+                let mut last = None;
+                for at in sweep_batch(&all, cursor, FAST_PART.min(all.len() - seen)) {
+                    consider(at);
+                    last = Some(at);
+                    seen += 1;
+                }
+                let Some(last) = last else {
+                    cursor = 0;
+                    break;
+                };
+                cursor = last + 1;
+            }
+            FAST_FROM.store(cursor, Relaxed);
+        } else {
+            for &at in all.iter() {
+                consider(at);
             }
         }
         by_age.sort_unstable();
@@ -2759,6 +2825,74 @@ pub(crate) fn let_go_idle() {
             crate::host::retire(host);
         }
     }
+    // Still over the line: the largest copies in use made again a level smaller (on their next
+    // use, as [`shrink_candidates`] does), at most SQUEEZE_MOST a look. A copy shows its texture
+    // a level softer while the card is short; once there is room again a view of its larger
+    // levels makes it whole ([`want_level`]).
+    if bytes < most && !squeeze.is_empty() {
+        const SQUEEZE_MOST: usize = 48;
+        squeeze.sort_unstable_by_key(|&(size, _)| std::cmp::Reverse(size));
+        let mut n = 0;
+        for &(_, at) in &squeeze {
+            if bytes >= most || n >= SQUEEZE_MOST {
+                break;
+            }
+            // SAFETY: a live texture (in `all`, whose lock is held).
+            let r = unsafe { &*(at as *const Resource) };
+            if alias_of(at as This).is_some() || r.host.whole.load(Relaxed) {
+                continue;
+            }
+            let mut made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
+            let Some((host, _)) = made.as_ref() else { continue };
+            if host.base >= cap_base(r) {
+                continue;
+            }
+            r.host.shrunk_at.store(now, Relaxed);
+            host.replaced.store(true, Relaxed);
+            crate::texture::unstage(at as This);
+            r.host.grown.store(true, Relaxed);
+            // A level less: three quarters of its bytes.
+            bytes += host.bytes / 4 * 3;
+            n += 1;
+            if let Some(old) = made.take() {
+                REPLACED.lock().unwrap_or_else(|e| e.into_inner()).push((crate::host::moment(), old));
+            }
+        }
+        SQUEEZED.fetch_add(n as u64, Relaxed);
+    }
+    // Copies in a block being emptied, made again on their next use: their new piece goes to
+    // another block first ([`crate::pool::empty_blocks`]), and the block, once empty, is let go.
+    // At most MOVE_MOST bytes a look: each is uploaded again.
+    if !moving.is_empty() {
+        const MOVE_MOST: u64 = 96 << 20;
+        moving.sort_unstable_by_key(|&(size, _)| std::cmp::Reverse(size));
+        let (mut moved, mut n) = (0u64, 0u64);
+        for &(_, at) in &moving {
+            if moved >= MOVE_MOST {
+                break;
+            }
+            // SAFETY: a live texture (in `all`, whose lock is held).
+            let r = unsafe { &*(at as *const Resource) };
+            if alias_of(at as This).is_some() {
+                continue;
+            }
+            let mut made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
+            let Some((host, _)) = made.as_ref() else { continue };
+            if host.tiled.is_some() || !crate::pool::in_draining_block(&host.texture) {
+                continue;
+            }
+            r.host.shrunk_at.store(now, Relaxed);
+            host.replaced.store(true, Relaxed);
+            crate::texture::unstage(at as This);
+            r.host.grown.store(true, Relaxed);
+            moved += host.bytes;
+            n += 1;
+            if let Some(old) = made.take() {
+                REPLACED.lock().unwrap_or_else(|e| e.into_inner()).push((crate::host::moment(), old));
+            }
+        }
+        crate::pool::MOVED.fetch_add(n, Relaxed);
+    }
     SWEPT_US[0].fetch_add(1, Relaxed);
     SWEPT_US[1].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
     SWEPT_US[2].fetch_max(began.elapsed().as_micros() as u64, Relaxed);
@@ -2772,6 +2906,29 @@ pub(crate) fn let_go_idle() {
         });
     }
 }
+
+/// Where the next look of [`let_go_idle`] over the line goes on from (`VICTORY_SWEEP_FAST=1`).
+#[cfg(windows)]
+static FAST_FROM: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// `VICTORY_SWEEP_FAST=1`: [`let_go_idle`] looks at a part of the textures at a time over the line.
+#[cfg(windows)]
+pub(crate) fn fast_sweep() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SWEEP_FAST").is_some_and(|v| v == "1"))
+}
+
+/// `VICTORY_TEXTURE_SQUEEZE_OLD=1` (with `VICTORY_TEXTURE_PRESSURE_SKIP=1`): over the line,
+/// copies already made are made a level smaller too, not only new ones.
+#[cfg(windows)]
+fn squeeze_old() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_TEXTURE_SQUEEZE_OLD").is_some_and(|v| v == "1"))
+}
+
+/// Copies made a level smaller over the line since the start (`VICTORY_TEXTURE_SQUEEZE_OLD=1`).
+#[cfg(windows)]
+pub(crate) static SQUEEZED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Since the start: looks of [`let_go_idle`], their microseconds, and the
 /// longest one's.

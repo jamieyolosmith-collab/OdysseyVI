@@ -67,6 +67,12 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
     // A busy allocator observes the new limit on its next allocation or tick.
     if let Ok(mut pool) = TEXTURES.try_lock() {
         pool.reclaim(tick, limit, true);
+        if empty_blocks() {
+            let over = memory.is_some_and(|[budget, used, ..]| u128::from(used) * 100 >= u128::from(budget) * 85);
+            let drain = if over { blocks_to_empty(&pool) } else { Vec::new() };
+            pool.avoid.clone_from(&drain);
+            *lock(&DRAINING) = drain;
+        }
     }
     if let Ok(mut pool) = STAGING.try_lock() {
         let staging_limit = if crate::residency::critical_commit() {
@@ -78,6 +84,70 @@ pub(crate) fn room(memory: Option<[u64; 4]>) {
         };
         pool.reclaim(tick, staging_limit, true);
     }
+}
+
+/// OdysseyVI 1.1.3 (`VICTORY_TEXTURE_EMPTY_BLOCKS=1`, off by default): with the card near its
+/// budget and much of the texture blocks free, the emptiest blocks are emptied, to be let go:
+/// new pieces go elsewhere first ([`Pool::avoid`]) and the host copies in them are made again
+/// elsewhere on their next use (`resource.rs` `let_go_idle`, [`in_draining_block`]). A free
+/// range inside a block that still holds one texture is the card's memory all the same: 1.5 GB
+/// of them in a session on an 8 GB card that was 1.4 GB over its budget.
+pub(crate) fn empty_blocks() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("VICTORY_TEXTURE_EMPTY_BLOCKS").is_some_and(|v| v == "1");
+        if on {
+            tracing::info!("near the card's budget, the emptiest texture blocks are emptied and let go (VICTORY_TEXTURE_EMPTY_BLOCKS=1)");
+        }
+        on
+    })
+}
+
+/// The texture blocks being emptied now ([`empty_blocks`]); a lock nothing else is taken under.
+static DRAINING: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// Pooled textures by their address, and the block each lies in ([`empty_blocks`]); a lock
+/// nothing else is taken under.
+static PLACED: Mutex<BTreeMap<usize, usize>> = Mutex::new(BTreeMap::new());
+
+/// Host copies made again elsewhere to empty a block, since the start.
+pub(crate) static MOVED: AtomicU64 = AtomicU64::new(0);
+
+/// Free bytes in the texture blocks past which blocks are emptied, and the most emptied at once.
+const DRAIN_FROM: u64 = 512 << 20;
+const DRAIN_MOST: usize = 2;
+
+/// The blocks to empty: with [`DRAIN_FROM`] free across the blocks, those at most half full
+/// (and not empty), the emptiest first, [`DRAIN_MOST`] of them.
+fn blocks_to_empty(pool: &Pool<ID3D12Heap>) -> Vec<usize> {
+    let free: u64 = pool.blocks.iter().flatten().map(|b| b.room).sum();
+    if free < DRAIN_FROM {
+        return Vec::new();
+    }
+    let mut sparse: Vec<(u64, usize)> = pool
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| {
+            let b = b.as_ref()?;
+            (b.room >= BLOCK / 2 && !b.free.whole(BLOCK)).then_some((b.room, i))
+        })
+        .collect();
+    sparse.sort_unstable_by_key(|&pair| std::cmp::Reverse(pair));
+    sparse.into_iter().take(DRAIN_MOST).map(|(_, i)| i).collect()
+}
+
+/// Whether blocks are being emptied now.
+pub(crate) fn draining() -> bool {
+    empty_blocks() && !lock(&DRAINING).is_empty()
+}
+
+/// Whether pooled texture `texture` lies in a block being emptied.
+pub(crate) fn in_draining_block(texture: &ID3D12Resource) -> bool {
+    let Some(block) = lock(&PLACED).get(&(texture.as_raw() as usize)).copied() else {
+        return false;
+    };
+    lock(&DRAINING).contains(&block)
 }
 
 /// OdysseyVI: whether empty texture blocks are kept under the PC's memory pressure
@@ -271,6 +341,8 @@ struct Pool<B> {
     /// The most empty blocks this pool keeps, whatever [`SPARES`] says (the
     /// buffer pools: their blocks are mostly the PC's memory, which is short).
     spare_most: usize,
+    /// Blocks being emptied ([`empty_blocks`]): taken from last.
+    avoid: Vec<usize>,
 }
 
 impl<B: Clone> Pool<B> {
@@ -285,6 +357,7 @@ impl<B: Clone> Pool<B> {
             best_fit: false,
             rest: REST,
             spare_most: usize::MAX,
+            avoid: Vec::new(),
         }
     }
 
@@ -313,17 +386,18 @@ impl<B: Clone> Pool<B> {
         let mut found = None;
         if self.pack {
             // Pick the fullest ripe block that has room so sparse blocks drain.
-            let mut order: Vec<(u64, usize)> = self
+            // (A block being emptied last: [`empty_blocks`].)
+            let mut order: Vec<(bool, u64, usize)> = self
                 .blocks
                 .iter()
                 .enumerate()
                 .filter_map(|(i, b)| {
                     let b = b.as_ref()?;
-                    (ripe.is(b) && b.room >= len).then_some((b.room, i))
+                    (ripe.is(b) && b.room >= len).then_some((self.avoid.contains(&i), b.room, i))
                 })
                 .collect();
             order.sort_unstable();
-            for (_, i) in order {
+            for (_, _, i) in order {
                 let best = self.best_fit;
                 if let Some(block) = self.blocks[i].as_mut()
                     && let Some(start) = if best { block.free.take_best(len, align) } else { block.free.take(len, align) }
@@ -580,6 +654,8 @@ struct Reclaim {
     /// The pool the piece is from: 0 textures, 1 card buffers, 2 buffers in
     /// the PC's memory ([`buffer_pool`]).
     which: u8,
+    /// The texture's address in [`PLACED`] (0: not there).
+    texture: usize,
 }
 
 struct Methods([*const (); 3]);
@@ -616,6 +692,9 @@ unsafe extern "system" fn release(this: *mut c_void) -> u32 {
         let left = (*this.cast::<Reclaim>()).references.fetch_sub(1, Ordering::AcqRel) - 1;
         if left == 0 {
             let gone = Box::from_raw(this.cast::<Reclaim>());
+            if gone.texture != 0 {
+                lock(&PLACED).remove(&gone.texture);
+            }
             match gone.which {
                 0 => {
                     HELD.fetch_sub(gone.piece.len, Ordering::Relaxed);
@@ -811,7 +890,12 @@ fn give_back_with(texture: &ID3D12Resource, piece: Piece) {
 /// [`give_back_with`] into pool `which` ([`Reclaim::which`]).
 fn give_back_to(texture: &ID3D12Resource, piece: Piece, which: u8) {
     const KEY: GUID = GUID::from_u128(0x6f0e2f0c_5a59_4b1e_9a3f_7f4d2c9be713);
-    let made = Box::into_raw(Box::new(Reclaim { methods: &RECLAIM.0, references: AtomicU32::new(1), piece, which }));
+    // (A texture in [`PLACED`] leaves it when this goes: as the texture is destroyed.)
+    let placed = if which == 0 && empty_blocks() { texture.as_raw() as usize } else { 0 };
+    if placed != 0 {
+        lock(&PLACED).insert(placed, piece.block);
+    }
+    let made = Box::into_raw(Box::new(Reclaim { methods: &RECLAIM.0, references: AtomicU32::new(1), piece, which, texture: placed }));
     // SAFETY: a COM object of ours with one reference, which this takes and
     // drops at the end; the texture takes its own.
     unsafe {

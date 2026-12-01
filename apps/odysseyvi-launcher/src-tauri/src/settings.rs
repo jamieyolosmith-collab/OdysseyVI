@@ -1181,6 +1181,10 @@ impl Profile {
                     // Textures kept in RAM from the disk cache 128 MB; idle copies of game memory 1 GB.
                     put(*var, *value);
                     put("VICTORY_WINDOW_BUDGET_MB", "1024");
+                } else if *key == "squeeze_old" {
+                    // Works with the smaller copies new textures get over the line.
+                    put(*var, *value);
+                    put("VICTORY_TEXTURE_PRESSURE_SKIP", "1");
                 } else if *key == "wc_bar" {
                     // At most 512 MB of an 8 GB card; past it, copies as before.
                     put(*var, *value);
@@ -1889,6 +1893,10 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     // OdysseyVI 1.1.1B20: a log of every streaming read, to work out the texture packs' layout.
     ("stream_record", "VICTORY_DSTORAGE_LOG", ""),
     ("ram_saver", "VICTORY_TEXTURE_STORE_KEPT_MB", "128"),
+    // OdysseyVI 1.1.3B1: the graphics card's memory (an 8 GB card was 1.4 GB over its budget).
+    ("empty_blocks", "VICTORY_TEXTURE_EMPTY_BLOCKS", "1"),
+    ("sweep_fast", "VICTORY_SWEEP_FAST", "1"),
+    ("squeeze_old", "VICTORY_TEXTURE_SQUEEZE_OLD", "1"),
 ];
 
 pub fn launcher_dir() -> PathBuf {

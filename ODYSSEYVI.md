@@ -1,3 +1,27 @@
+# OdysseyVI 1.1.3B1 (beta)
+
+Graphics card memory. In a session on an RTX 3070 Ti (8 GB) the card held 8.2–8.4 GB against
+Windows' 6.8 GB budget: about 1,700 textures waited for room (black ground until they loaded), and
+1.5 GB of the texture blocks on the card sat free inside blocks that couldn't be given back. Three
+new switches, in **Community fixes → Graphics card memory**, each off until you turn it on:
+
+- **Hand back empty texture space** (`VICTORY_TEXTURE_EMPTY_BLOCKS=1`): near the card's budget,
+  with 512 MB or more free inside the texture blocks, the two emptiest blocks (half full at most)
+  are emptied. New textures go to other blocks first, and the textures in them are made again
+  elsewhere the next time they're used (up to 96 MB a second). Once a block is empty, it's let go.
+- **Quicker texture clear-outs** (`VICTORY_SWEEP_FAST=1`): near the budget, the search for
+  textures to free read every texture each second (about 233,000 of them: 9.7 ms on average, up
+  to 31 ms, holding the texture table's lock). Now each look reads a part, for at most 1.5 ms,
+  and the next one carries on from there.
+- **Lower texture detail only when memory is full** (`VICTORY_TEXTURE_SQUEEZE_OLD=1`, turns on
+  `VICTORY_TEXTURE_PRESSURE_SKIP=1` too): over the budget, after the idle textures are freed, the
+  largest textures already loaded drop one detail level (at most 48 a second, each at most once
+  in 10 s), which frees three quarters of each. They sharpen again once there's room.
+
+None of them changes how shaders are translated, so turning them on or off doesn't rebuild the
+shader cache. The log's texture line counts what they did ("copies in use made a level
+smaller", "made again elsewhere to empty a block").
+
 # OdysseyVI 1.1.2
 
 Hotfix: moving the cache to another drive.

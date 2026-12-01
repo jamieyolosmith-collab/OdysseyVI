@@ -10518,7 +10518,9 @@ impl Meter {
                          levels viewed alone ({} MB on the card, {} MB of title memory whole), {grown} replaced by one with more levels, \
                          {flipped} slots made from their new view after its upload had run ({missed} written again first); {} uploads left \
                          out as the host copy held those bytes (VICTORY_TEXTURE_SAME=0: made); {} MB of texture blocks free; \
-                         {} looks for textures to let go, {:.2} ms each, the longest {:.1}",
+                         {} looks for textures to let go, {:.2} ms each, the longest {:.1} (VICTORY_SWEEP_FAST={}); {} copies in use \
+                         made a level smaller over the line (VICTORY_TEXTURE_SQUEEZE_OLD); {} made again elsewhere to empty a block \
+                         (VICTORY_TEXTURE_EMPTY_BLOCKS)",
                         bytes >> 20,
                         whole >> 20,
                         crate::draw::HEAP_TEXTURES_SAME.load(Ordering::Relaxed),
@@ -10527,7 +10529,10 @@ impl Meter {
                         crate::resource::SWEPT_US[1].load(Ordering::Relaxed) as f64
                             / 1e3
                             / crate::resource::SWEPT_US[0].load(Ordering::Relaxed).max(1) as f64,
-                        crate::resource::SWEPT_US[2].load(Ordering::Relaxed) as f64 / 1e3
+                        crate::resource::SWEPT_US[2].load(Ordering::Relaxed) as f64 / 1e3,
+                        u8::from(crate::resource::fast_sweep()),
+                        crate::resource::SQUEEZED.load(Ordering::Relaxed),
+                        crate::pool::MOVED.load(Ordering::Relaxed)
                     );
                     if let Some(cap) = crate::tiles::max_size() {
                         tracing::info!(
