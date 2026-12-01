@@ -114,6 +114,7 @@ mod waterfall_tests;
 #[cfg(all(test, windows))]
 mod wave64_tests;
 mod wave;
+mod water_light_writers;
 mod water_tile_slots;
 
 use crate::dxbc::{Container, FourCC};
@@ -542,10 +543,23 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
 /// from the program as the title has it: on 32-lane wave hosts the water light's
 /// tile lists take one slot per lane ([`water_tile_slots`]).
 pub fn host_form(c: &Container, native: &mut NativeProgram) -> bool {
-    lower::host_max_wave() == 32
-        && c.digest == water_tile_slots::CONTAINER
-        && water_tile_slots::on()
-        && water_tile_slots::rewrite(native)
+    if lower::host_max_wave() != 32 {
+        return false;
+    }
+    let mut changed = c.digest == water_tile_slots::CONTAINER && water_tile_slots::on() && water_tile_slots::rewrite(native);
+    // OdysseyVI 1.1.1B18 (from readmet3xt-lab/foxhound 85b56b9, GPL-3.0): the water's tiles with
+    // local lights lit by the plain program (`VICTORY_WATER_LOCAL_PLAIN=1`), after the slots'
+    // rewrite above (which checks the program as built); and every lane of the tiled light
+    // programs writes the tile's column (`VICTORY_WATER_ALL_WRITE=1`).
+    if c.digest == water_tile_slots::CONTAINER && water_tile_slots::local_plain() {
+        changed |= water_tile_slots::local_to_plain(native);
+    }
+    if water_light_writers::on() {
+        let before = native.code.clone();
+        water_light_writers::rewrite(&c.digest, native);
+        changed |= native.code != before;
+    }
+    changed
 }
 
 fn translate_plain(container: &[u8]) -> Result<HostShader, ShaderError> {

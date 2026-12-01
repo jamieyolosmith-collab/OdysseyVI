@@ -1,3 +1,13 @@
+# OdysseyVI 1.1.1B18 (beta)
+
+- **Fix dark blocks on water** (Community fixes > Picture; `VICTORY_WATER_LOCAL_PLAIN=1`,
+  `VICTORY_WATER_ALL_WRITE=1`; from readmet3xt-lab/foxhound 85b56b9, GPL-3.0): on NVIDIA's 32-lane
+  waves the water tiles near lamps were lit by a program that never finishes (dark rectangles, 8.5
+  ms of the card a frame); they're now lit by the plain water program. And in that program every
+  lane saves the tile's light, not one lane that sometimes wasn't running. foxhound's replay: the
+  dark block gone, 55.6 to 45.9 ms of the card a frame. Changing the switch translates the shaders
+  again once. (The water tile slot fix foxhound also has was already in OdysseyVI.)
+
 # OdysseyVI 1.1.1B17 (beta)
 
 Brought over from readmet3xt-lab/foxhound and trustno1-coder/VIctory-NVIDIA (both GPL-3.0), each

@@ -1159,6 +1159,10 @@ impl Profile {
                 if *key == "stats_file" {
                     let path = launcher_dir().join("stats.csv").display().to_string();
                     put(*var, &path);
+                } else if *key == "water_fix" {
+                    // Tiles with local lights lit by the plain program, and every lane writes its column.
+                    put(*var, *value);
+                    put("VICTORY_WATER_ALL_WRITE", "1");
                 } else if *key == "shader_upgrades" {
                     // Faster maths forms on NVIDIA, and particle emitters translated instead of dropped.
                     put(*var, *value);
@@ -1868,6 +1872,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("card_batch", "VICTORY_CARD_BATCH", "1"),
     ("terrain_fix", "VICTORY_UNORDERED_NOW_KB", "1024"),
     ("shader_upgrades", "VICTORY_HOST_FLOAT", "23"),
+    // OdysseyVI 1.1.1B18: the water's dark blocks (foxhound 85b56b9).
+    ("water_fix", "VICTORY_WATER_LOCAL_PLAIN", "1"),
     ("ram_saver", "VICTORY_TEXTURE_STORE_KEPT_MB", "128"),
 ];
 
