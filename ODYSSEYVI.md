@@ -1,3 +1,11 @@
+# OdysseyVI 1.1.3B8 (beta)
+
+- **Easy graphics presets no longer change texture sharpness.** Sharpness (`VICTORY_LOD_BIAS`)
+  is built into every pipeline's samplers, so a new value makes them all again once: a black
+  screen in game until they're made (about 2,000 here, 15–20 minutes). Picking Low in 1.1.3B6
+  did exactly that. The sharpness row now says so ("Rebuilds pipelines") and points to Warm Used
+  Pipelines. Going back to a value used before is instant.
+
 # OdysseyVI 1.1.3B7 (beta)
 
 - **Hard drive check:** before Play, the launcher says if the game or a cache folder is on a

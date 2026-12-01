@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B7",
+    version: "1.1.3B8",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -823,13 +823,14 @@ window.STR = {
   easy: {
     lead: "The main picture settings in plain words, like GTA V's menu. They're the same settings as on the Graphics and Engine pages, so changing one here changes it there too.",
     overallTitle: "Overall quality",
-    overallTip: "Sets texture quality, texture sharpness and resolution together. Console detail, ray tracing and smoothness stay as you set them.",
-    overall: ["Preset", "Low runs lightest; Ultra looks best and needs the most from your PC.", "Low: small textures, soft and low resolution, for the most room on the graphics card and the fewest missing textures. Medium: what most 8 GB cards are happy with. High: sharp textures and DLSS Quality. Ultra: every texture at full size and full resolution, for 12 GB cards and up. Change any row below afterwards to fine-tune."],
+    overallTip: "Sets texture quality and resolution together. Texture sharpness, console detail, ray tracing and smoothness stay as you set them.",
+    overall: ["Preset", "Low runs lightest; Ultra looks best and needs the most from your PC.", "Low: small textures and low resolution, for the most room on the graphics card and the fewest missing textures. Medium: what most 8 GB cards are happy with. High: 2048 textures and DLSS Quality. Ultra: every texture at full size and full resolution, for 12 GB cards and up. Texture sharpness isn't part of a preset (it rebuilds the pipelines). Change any row below afterwards to fine-tune."],
     levels: { low: "Low", medium: "Medium", high: "High", ultra: "Ultra" },
     texCard: "Textures",
     texture: ["Texture quality", "The largest size any texture is kept at on the graphics card.", "Each step down needs a quarter of the memory for big textures, so more of them fit and fewer show up black, gray or late. Lower is softer up close. Auto uses the mode's size: 2048 in Performance, 1024 in Lite mode, full size otherwise."],
     texOpts: { 0: "Auto", 512: "Low", 1024: "Medium", 2048: "High", 16384: "Ultra" },
-    sharpness: ["Texture sharpness", "How detailed a version of each texture is used at a distance.", "Sharp uses the more detailed versions, which look crisper with DLSS but need more of the card's memory and bandwidth. Normal is the game's own choice. Soft blurs distant textures a little and eases memory use the most."],
+    rebuildBadge: "Rebuilds pipelines",
+    sharpness: ["Texture sharpness", "How detailed a version of each texture is used at a distance. Changing it rebuilds every pipeline once (a black screen in game until they're made): warm them on Shaders & Tune first.", "Sharpness is built into every pipeline the game uses, so a new setting makes them all again, once (about 15 to 20 minutes on a 6-core CPU; Warm Used Pipelines does it before you play). Going back to a setting you've used before is instant. Sharp uses the more detailed versions, which look crisper with DLSS but need more of the card's memory and bandwidth. Normal is the game's own choice. Soft blurs distant textures a little and eases memory use the most."],
     sharpOpts: { sharp: "Sharp", normal: "Normal", soft: "Soft" },
     sharpCustom: "Set on the Graphics page to {v}: pick one here to replace it.",
     pictureCard: "Picture",

@@ -1250,20 +1250,22 @@
 
     // Resolution: DLSS modes with DLSS, the render scale without.
     const resolution = dlssOn
-      ? [["dlaa", 1], ["quality", 0.6667], ["balanced", 0.58], ["performance", 0.5]].map(([k]) => [E.resOpts[k], p.dlss === k, set(() => { p.dlss = k; p.lod_bias = p.lod_bias === 0 || p.lod_bias === 0.5 ? p.lod_bias : null; })])
+      ? [["dlaa", 1], ["quality", 0.6667], ["balanced", 0.58], ["performance", 0.5]].map(([k]) => [E.resOpts[k], p.dlss === k, set(() => { p.dlss = k; })])
       : [[1.0, "dlaa"], [0.85, "quality"], [0.6667, "balanced"], [0.58, "performance"]].map(([v, k]) => [E.resOpts[k], near(scaleVal, v) || (v === 1.0 && scaleVal >= 0.99), set(() => { p.render_scale = v; })]);
 
-    // Overall: what each level sets. (Console and ray tracing are left to their own rows.)
+    // Overall: what each level sets. (Console, ray tracing and texture sharpness are left to
+    // their own rows: 1.1.3B8, sharpness is in every pipeline's samplers, so changing it makes
+    // them all again once, a black screen while they're made.)
     const levels = {
-      low: { tex: 512, bias: 0.5, dlss: "performance", scale: 0.58 },
-      medium: { tex: 1024, bias: 0, dlss: "balanced", scale: 0.6667 },
-      high: { tex: 2048, bias: null, dlss: "quality", scale: 0.85 },
-      ultra: { tex: 16384, bias: null, dlss: "dlaa", scale: 1.0 },
+      low: { tex: 512, dlss: "performance", scale: 0.58 },
+      medium: { tex: 1024, dlss: "balanced", scale: 0.6667 },
+      high: { tex: 2048, dlss: "quality", scale: 0.85 },
+      ultra: { tex: 16384, dlss: "dlaa", scale: 1.0 },
     };
-    const matches = (l) => tex === l.tex && (l.bias == null ? p.lod_bias == null : near(p.lod_bias, l.bias)) && (dlssOn ? p.dlss === l.dlss : near(scaleVal, l.scale));
+    const matches = (l) => tex === l.tex && (dlssOn ? p.dlss === l.dlss : near(scaleVal, l.scale));
+    // (A DLSS mode keeps the sharpness the player chose: null stays DLSS's own.)
     const apply = (l) => set(() => {
       p.texture_max = l.tex;
-      p.lod_bias = l.bias;
       if (dlssOn) p.dlss = l.dlss; else p.render_scale = l.scale;
     });
 
@@ -1290,7 +1292,7 @@
         E.texCard,
         null,
         settingRow(E.texture, rb, seg([0, 512, 1024, 2048, 16384].map((k) => [E.texOpts[k], tex === k, set(() => { p.texture_max = k; })]))),
-        settingRow(E.sharpness, rb, seg(sharpness)),
+        settingRow(E.sharpness, [h("span", { class: "badge warn" }, E.rebuildBadge), rb], seg(sharpness)),
         bias != null && !near(bias, 0) && !near(bias, 0.5) && h("p", { class: "muted small" }, fmt(E.sharpCustom, { v: Number(bias).toFixed(2) })),
       ),
       card(
