@@ -1247,10 +1247,16 @@
     const near = (a, b) => a != null && b != null && Math.abs(a - b) < 0.02;
     const scaleVal = p.render_scale != null ? p.render_scale : (p.preset === "high-quality" || p.preset === "native-4k" ? 1.0 : 0.6667);
     const tex = p.texture_max || 0;
+    // The LOD bias in force: the profile's, else the DLSS mode's own (settings.rs default_lod_bias).
+    const modeBias = { quality: -0.58, balanced: -0.79, performance: -1.0, dlaa: 0 };
+    const biasNow = p.lod_bias != null ? p.lod_bias : (dlssOn ? (modeBias[p.dlss] != null ? modeBias[p.dlss] : null) : null);
+    // 1.1.3B9: a DLSS mode picked here keeps the bias in force (written down when it was the mode's
+    // own), so the pipelines, which carry it in their samplers, stay as they are.
+    const keepBias = () => { if (p.lod_bias == null && biasNow != null) p.lod_bias = biasNow; };
 
     // Resolution: DLSS modes with DLSS, the render scale without.
     const resolution = dlssOn
-      ? [["dlaa", 1], ["quality", 0.6667], ["balanced", 0.58], ["performance", 0.5]].map(([k]) => [E.resOpts[k], p.dlss === k, set(() => { p.dlss = k; })])
+      ? [["dlaa", 1], ["quality", 0.6667], ["balanced", 0.58], ["performance", 0.5]].map(([k]) => [E.resOpts[k], p.dlss === k, set(() => { keepBias(); p.dlss = k; })])
       : [[1.0, "dlaa"], [0.85, "quality"], [0.6667, "balanced"], [0.58, "performance"]].map(([v, k]) => [E.resOpts[k], near(scaleVal, v) || (v === 1.0 && scaleVal >= 0.99), set(() => { p.render_scale = v; })]);
 
     // Overall: what each level sets. (Console, ray tracing and texture sharpness are left to
@@ -1266,12 +1272,13 @@
     // (A DLSS mode keeps the sharpness the player chose: null stays DLSS's own.)
     const apply = (l) => set(() => {
       p.texture_max = l.tex;
-      if (dlssOn) p.dlss = l.dlss; else p.render_scale = l.scale;
+      if (dlssOn) { keepBias(); p.dlss = l.dlss; } else p.render_scale = l.scale;
     });
 
-    const bias = p.lod_bias;
+    // Sharp is -0.58 (DLSS Quality's own, what most caches were made with), whatever the mode.
+    const bias = biasNow;
     const sharpness = [
-      [E.sharpOpts.sharp, bias == null, set(() => { p.lod_bias = null; })],
+      [E.sharpOpts.sharp, near(bias, -0.58), set(() => { p.lod_bias = -0.58; })],
       [E.sharpOpts.normal, near(bias, 0), set(() => { p.lod_bias = 0; })],
       [E.sharpOpts.soft, near(bias, 0.5), set(() => { p.lod_bias = 0.5; })],
     ];
@@ -1293,7 +1300,7 @@
         null,
         settingRow(E.texture, rb, seg([0, 512, 1024, 2048, 16384].map((k) => [E.texOpts[k], tex === k, set(() => { p.texture_max = k; })]))),
         settingRow(E.sharpness, [h("span", { class: "badge warn" }, E.rebuildBadge), rb], seg(sharpness)),
-        bias != null && !near(bias, 0) && !near(bias, 0.5) && h("p", { class: "muted small" }, fmt(E.sharpCustom, { v: Number(bias).toFixed(2) })),
+        bias != null && !near(bias, -0.58) && !near(bias, 0) && !near(bias, 0.5) && h("p", { class: "muted small" }, fmt(E.sharpCustom, { v: Number(bias).toFixed(2) })),
       ),
       card(
         E.pictureCard,

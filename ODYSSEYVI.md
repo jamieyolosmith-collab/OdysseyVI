@@ -1,3 +1,13 @@
+# OdysseyVI 1.1.3B9 (beta)
+
+- **The menu's list of pages scrolls** when it doesn't fit the window; the title and the button
+  at the bottom stay put.
+- **Easy graphics: resolution and presets keep the texture sharpness in force.** With no
+  sharpness of its own, a DLSS mode brings its own (Quality −0.58, Balanced −0.79, Performance
+  −1.0, DLAA 0), and a new value rebuilds every pipeline. Picking a resolution or a preset on
+  Easy graphics now writes the current value down first, so the pipelines stay as they are.
+  **Sharp** is −0.58 (DLSS Quality's, what most caches were made with) whatever the mode.
+
 # OdysseyVI 1.1.3B8 (beta)
 
 - **Easy graphics presets no longer change texture sharpness.** Sharpness (`VICTORY_LOD_BIAS`)

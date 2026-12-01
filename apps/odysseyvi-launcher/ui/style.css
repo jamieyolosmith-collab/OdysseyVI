@@ -288,13 +288,23 @@ button { font: inherit; color: inherit; }
 }
 @keyframes settings-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .set-side {
-  width: 224px; flex: none; display: flex; flex-direction: column;
+  width: 224px; flex: none; display: flex; flex-direction: column; min-height: 0; height: 100%;
   padding: 18px 12px; border-right: 1px solid var(--line);
   background: rgba(9, 10, 12, 0.68);
 }
 .back { align-self: flex-start; margin-bottom: 10px; }
 .set-title { font-size: 19px; font-weight: 720; letter-spacing: 0.01em; margin: 4px 10px 14px; }
 nav { display: flex; flex-direction: column; gap: 3px; }
+/* OdysseyVI 1.1.3B9: the menu's list scrolls on its own when it doesn't fit; the title above
+   and the button below stay put. */
+#nav {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  margin: 0 -6px; padding: 0 6px 6px;
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+#nav::-webkit-scrollbar { width: 6px; }
+#nav::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 3px; }
+#nav::-webkit-scrollbar-track { background: transparent; }
 .nav-item {
   display: flex; align-items: center; gap: 11px;
   padding: 9px 12px; border: 1px solid transparent; border-radius: 10px;
