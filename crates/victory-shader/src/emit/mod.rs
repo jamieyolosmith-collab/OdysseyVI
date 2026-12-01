@@ -122,7 +122,7 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use bitcode::census;
 pub use sampler::StaticSampler;
-pub use lower::{host_settings, set_host_max_wave, set_host_rdna, set_thread_max_wave};
+pub use lower::{host_settings, set_host_max_wave, set_host_nvidia, set_host_rdna, set_thread_max_wave};
 pub use rect::rect_list_gs;
 pub use shader::{
     MEMORY_FAULTS, MEMORY_PAGES, MEMORY_READ_ONLY, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY, SLOT_STRIDES,
@@ -329,6 +329,46 @@ pub fn rdna_float() -> u32 {
     })
 }
 
+/// On an NVIDIA host ([`set_host_nvidia`]): which of [`rdna`]'s forms are written all the
+/// same, each kept only where it gives the console's result to the bit on the
+/// card (`valu_tests::host_forms_give_what_the_spelled_out_ones_give`); the
+/// legacy product then asks its factors whether one is 0 even where they are
+/// bounded ([`rdna::ZERO_SIGN`]), so its zeros are the hardware's. Never
+/// [`rdna::FRACT`] (hosts that give 1.0). `VICTORY_HOST_FLOAT`: a set of those
+/// bits; unset: [`HOST_FLOAT_DEFAULT`] (OdysseyVI: none, the launcher's switch sets 23 for all four), `0` none (as before).
+///
+/// Measured on an RTX 4070 SUPER (city1, the night drive, replayed turn by
+/// turn with the CPU's writes as recorded, `--no-merge`; the replay is 2 GB
+/// over the card's budget, as the game runs near it). In two of four replays
+/// the title's pipelines took 50.7 -> 40.3 and 44.4 -> 36.5 ms with all four
+/// bits: `CS_GatherRaymarchedLocalLightsClassified30` (`1ac5f63486c4698b`)
+/// 5.0 -> 1.2 and 3.3 -> 0.9 ms (MAX_MIN and MED3 alone: 4.6 -> 0.8), the
+/// tiled lighting `TL_PS_NoDir` (`48e74d16cbfa45e3`) 4.1 -> 0.2 and 2.6 ->
+/// 0.2 ms (LEGACY with ZERO_SIGN, its own code alone); in the other two the
+/// old forms ran fast too (30.8 -> 31.5 and 32.1 -> 30.7 ms, no pipeline off
+/// by more than its noise): the cost of the old forms depends on where the
+/// system put memory, as a spilling program's would. The outputs of both
+/// differ between translations no more than between two runs of one with a
+/// full wait after every command (`--wait-all`); without it the faster
+/// lighting read unfinished inputs in two of five replays (a band without
+/// light), the capture lacking the frame's 80 enhanced barriers. (An
+/// earlier ZERO_SIGN that turned a -0 product to +0 also turned an underflow
+/// of two numbers to +0; one replay of the lighting had 18 texels of 2,300.)
+///
+/// Part of the translation: the shader cache keys on it ([`host_settings`]).
+pub fn host_float() -> u32 {
+    static BITS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BITS.get_or_init(|| {
+        let value = std::env::var("VICTORY_HOST_FLOAT").ok();
+        parse_set(value.as_deref(), HOST_FLOAT_DEFAULT, HOST_FLOAT_ALL)
+    })
+}
+
+/// What [`host_float`] may hold.
+pub const HOST_FLOAT_ALL: u32 = rdna::MAX_MIN | rdna::LEGACY | rdna::MED3 | rdna::ZERO_SIGN;
+/// [`host_float`] when unset.
+pub const HOST_FLOAT_DEFAULT: u32 = 0;
+
 /// The bits of [`rdna_float`].
 pub mod rdna {
     /// `v_max_f32` and the like: the host's FMax and FMin, without the code
@@ -344,6 +384,10 @@ pub mod rdna {
     /// `v_fract_f32`: the host's Frc as it is.
     pub const FRACT: u32 = 8;
     pub const ALL: u32 = 15;
+    /// With [`LEGACY`], +0 where a factor is 0 (as the hardware's zero), and
+    /// the product as it rounds elsewhere: no plain product of bounded
+    /// factors (only [`super::host_float`]).
+    pub const ZERO_SIGN: u32 = 16;
 }
 
 /// A switch's set of bits; `unset` when it is unset or unreadable. Pure, for
@@ -687,7 +731,22 @@ pub fn emit(
                 c.digest,
                 [0x58, 0x1d, 0xab, 0x2c, 0xd8, 0xbc, 0xf2, 0x2e, 0x5c, 0x96, 0x4b, 0x98, 0xe9, 0x03, 0x48, 0xd1]
                     | [0x24, 0x31, 0xbb, 0xe7, 0xdc, 0x15, 0x4a, 0xd7, 0x59, 0xd2, 0x0b, 0xc9, 0x54, 0x82, 0x9c, 0x1c]
-            );
+            )
+            // OdysseyVI 1.1.1B17 (`VICTORY_WIDE_MORE=1`, off by default; from readmet3xt-lab/foxhound
+            // 4ec928a and its scene kernels, GPL-3.0): more console-wave programs a 32-lane card
+            // only translates in the wide form, their dispatches dropped every frame otherwise:
+            // the GPU particle emitters from models (CS_Emit_Dynamic_Model_Skinned
+            // ae0deeafe219c15c, _AttachMesh_Skinned 5e3dd99e0f067aee, _EdgeHashGrid
+            // 57f1b81de55c2842, _AttachMesh 407eca669212d400).
+            || matches!(native.io, crate::native::StageIo::Cs(cs) if cs.threads.iter().product::<u32>() == 64)
+                && std::env::var_os("VICTORY_WIDE_MORE").is_some_and(|v| v == "1")
+                && matches!(
+                    c.digest,
+                    [0x27, 0x7f, 0x65, 0x9e, 0x06, 0xf0, 0x2b, 0xa2, 0x68, 0x5a, 0xff, 0x1d, 0x0d, 0xf0, 0x3f, 0x5e]
+                        | [0xb3, 0x0a, 0x8c, 0x4e, 0xe5, 0x8b, 0x40, 0x88, 0x85, 0x61, 0xd5, 0x2b, 0x15, 0xa8, 0x0a, 0xe2]
+                        | [0xe4, 0x91, 0x94, 0x2b, 0xdc, 0xb5, 0x01, 0x47, 0x3a, 0x9a, 0x4a, 0x00, 0xa0, 0xbd, 0x59, 0x33]
+                        | [0x37, 0x0e, 0x87, 0xce, 0x06, 0x2b, 0x9a, 0x4d, 0xed, 0x2a, 0xa7, 0x90, 0xf9, 0xea, 0x6b, 0xfd]
+                );
         // With `VICTORY_WAVE_WIDE` unset, a nonempty `VICTORY_WAVE_WIDE_ONLY`
         // names programs that take the wide form anyway: the launch sets list
         // the four programs a 32-lane card translates only in that form, and

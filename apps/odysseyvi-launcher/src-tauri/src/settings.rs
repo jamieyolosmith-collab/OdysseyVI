@@ -1159,6 +1159,10 @@ impl Profile {
                 if *key == "stats_file" {
                     let path = launcher_dir().join("stats.csv").display().to_string();
                     put(*var, &path);
+                } else if *key == "shader_upgrades" {
+                    // Faster maths forms on NVIDIA, and particle emitters translated instead of dropped.
+                    put(*var, *value);
+                    put("VICTORY_WIDE_MORE", "1");
                 } else if *key == "ram_saver" {
                     // Textures kept in RAM from the disk cache 128 MB; idle copies of game memory 1 GB.
                     put(*var, *value);
@@ -1860,6 +1864,10 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("buffer_pool", "VICTORY_BUFFER_POOL", "1"),
     // OdysseyVI 1.1.1B16: textures sharpen sooner (set below, over the profile's own figures).
     ("fast_textures", "VICTORY_TEXTURE_LOOK_MS", "250"),
+    // OdysseyVI 1.1.1B17: from readmet3xt-lab/foxhound and trustno1-coder/VIctory-NVIDIA (GPL-3.0).
+    ("card_batch", "VICTORY_CARD_BATCH", "1"),
+    ("terrain_fix", "VICTORY_UNORDERED_NOW_KB", "1024"),
+    ("shader_upgrades", "VICTORY_HOST_FLOAT", "23"),
     ("ram_saver", "VICTORY_TEXTURE_STORE_KEPT_MB", "128"),
 ];
 

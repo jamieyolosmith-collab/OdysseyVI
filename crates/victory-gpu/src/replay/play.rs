@@ -40,6 +40,8 @@ mod upcopies;
 pub const CLAMP: &str = "victory: argument clamp";
 /// The name of the pipeline that compares and hashes card buffers.
 pub const COMPARE: &str = "victory: card compare";
+/// The name of the batched card compare/hash pipeline.
+pub const COMPARE_BATCH: &str = "victory: card compare batch";
 
 /// An upload buffer contents come back through.
 const STAGING: u64 = 256 << 20;

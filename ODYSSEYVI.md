@@ -1,3 +1,20 @@
+# OdysseyVI 1.1.1B17 (beta)
+
+Brought over from readmet3xt-lab/foxhound and trustno1-coder/VIctory-NVIDIA (both GPL-3.0), each
+behind its own switch on the Community fixes page, off until you turn it on:
+
+- **Fewer change checks on the card** (Smoothness, `VICTORY_CARD_BATCH=1`): a buffer's changed
+  ranges are hashed and compared on the card in one dispatch, not one per range (foxhound 03cd747,
+  from VIctory-NVIDIA 330d1c27 by Ethan Anderson).
+- **Faster shaders on NVIDIA, and more particles** (Smoothness, `VICTORY_HOST_FLOAT=23`,
+  `VICTORY_WIDE_MORE=1`): max/min/median and the zero-safe multiply in the card's own forms on NVIDIA
+  (foxhound 03ab739: lighting 4.1 to 0.2 ms in their test), and the four particle emitters from
+  models translated instead of dropped (foxhound 4ec928a). Turning it on or off translates the
+  shaders again once (a long warm-up).
+- **Fix smeared or blocky ground** (Picture, `VICTORY_UNORDERED_NOW_KB=1024`): the terrain's texture
+  page table gets its copy on the card when the game sets it up, so the ground isn't drawn from one
+  repeated tile (foxhound 39e33eb, from VIctory-NVIDIA cfa18bfb by seabed-dev).
+
 # OdysseyVI 1.1.1B16 (beta)
 
 - **Load textures faster** (Community fixes > Textures): up to 40 ms a frame uploading textures

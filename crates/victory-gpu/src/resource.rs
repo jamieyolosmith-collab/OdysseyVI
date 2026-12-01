@@ -1831,6 +1831,48 @@ pub(crate) fn title_fills(this: This) -> bool {
     !this.is_null() && fills(&resource(this).desc)
 }
 
+/// OdysseyVI 1.1.1B17 (from readmet3xt-lab/foxhound 39e33eb, a port of trustno1-coder/VIctory-NVIDIA
+/// cfa18bfb by seabed-dev, GPL-3.0): whether a texture described by `desc` gets its host copy when a
+/// view of it is written into a view heap, instead of on its first use: one written through
+/// unordered access alone (no target or depth flag) whose texels take `most` bytes or fewer.
+///
+/// The terrain's virtual texture page table (256x256 R16_UINT, six levels) is written by
+/// `terrain_indirection_texture:CS_UpdateIndirection` and read by the terrain's
+/// `PS_TexturedDeferred` through views taken from the heap by index, so no list names it: its slot
+/// waited for the whole run and read as nothing, every lookup gave page 0, and the ground (most
+/// next to water) was drawn from one tile of the atlas.
+#[cfg(windows)]
+fn made_with_view(desc: &ResourceDesc, most: u64) -> bool {
+    const TARGET_DEPTH_UNORDERED: u32 = 0x7;
+    const UNORDERED: u32 = 0x4;
+    if desc.dimension == BUFFER || desc.flags & TARGET_DEPTH_UNORDERED != UNORDERED {
+        return false;
+    }
+    let Some((bytes, block)) = element(desc.format) else {
+        return false;
+    };
+    let first = desc.width.div_ceil(block)
+        * u64::from(desc.height).div_ceil(block)
+        * bytes
+        * u64::from(desc.depth_or_array_size.max(1))
+        * u64::from(desc.sample_count.max(1));
+    // (All levels are a third more than the first.)
+    let all = if desc.mip_levels == 1 { first } else { first + first / 3 };
+    all <= most
+}
+
+/// Whether texture `this` gets its host copy when a view of it is written into a view heap
+/// ([`made_with_view`]). `VICTORY_UNORDERED_NOW_KB` is the most its texels take; unset or 0: none
+/// does, as before.
+#[cfg(windows)]
+pub(crate) fn made_with_its_view(this: This) -> bool {
+    static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let most = *MOST.get_or_init(|| {
+        std::env::var("VICTORY_UNORDERED_NOW_KB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0) << 10
+    });
+    !this.is_null() && most > 0 && made_with_view(&resource(this).desc, most)
+}
+
 /// Whether `this` is a texture whose host copy is not made yet (and may
 /// still be): a descriptor slot written with a view of it waits
 /// (`crate::descriptor::make_waiting`).
