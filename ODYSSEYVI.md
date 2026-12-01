@@ -1,3 +1,12 @@
+# OdysseyVI 1.1.3B4 (beta)
+
+- **Copy every shader result back** (Community fixes → Picture, off until turned on): OdysseyVI
+  leaves some shader writes on the graphics card instead of copying them back into the game's
+  memory: ranges over 256 KB (`VICTORY_GPU_BACK_MAX_KB`) and write-combined writes over 1 MB
+  (`VICTORY_WC_NO_BACK`). VIctory-NVIDIA dropped the same kind of shortcut (075750a4) after it
+  pulled faces and hair out of shape on every card, for about 1 fps. With this on, neither limit
+  is set. For the dark stripes and blocks around Jason's head in dark rooms.
+
 # OdysseyVI 1.1.3B3 (beta)
 
 Keyboard and mouse.

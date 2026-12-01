@@ -1228,8 +1228,14 @@ impl Profile {
         }
 
         // --- Unified GPU/VRAM optimizations (each overridable via extra_env) ---
-        put("VICTORY_WC_NO_BACK", "1");
-        put("VICTORY_WC_NO_BACK_MIN_KB", "1024");
+        // OdysseyVI 1.1.3B4: "Copy every shader result back" (community `full_copy_back`) leaves
+        // these two out: shader writes left on the card pulled faces and hair out of shape in
+        // VIctory-NVIDIA (075750a4, #4028 #4055 and others).
+        let full_back = self.community.get("full_copy_back").copied().unwrap_or(false);
+        if !full_back {
+            put("VICTORY_WC_NO_BACK", "1");
+            put("VICTORY_WC_NO_BACK_MIN_KB", "1024");
+        }
         put("VICTORY_SOFT_VIEWS", "copies");
         put("VICTORY_RIPE_BLOCKS", "0");
         put("VICTORY_TEXTURE_CATCHUP", "0");
@@ -1256,7 +1262,9 @@ impl Profile {
             Preset::Performance | Preset::Balanced => "256",
             Preset::HighQuality | Preset::Native4k => "512",
         };
-        put("VICTORY_GPU_BACK_MAX_KB", back_max_kb);
+        if !full_back {
+            put("VICTORY_GPU_BACK_MAX_KB", back_max_kb);
+        }
         // OdysseyVI (24 GB RAM, 8 GB card). The memory-map walk of diagnostics builds asks Windows
         // about every region (0.9 s in a street, with the title's page faults waiting): off.
         put("VICTORY_MEMORY_MAP", "0");
@@ -1902,6 +1910,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     // OdysseyVI 1.1.3B3: the keyboard's steering eased in (off by default now: see keyboard_events.rs).
     ("smooth_steer", "VICTORY_STEER_RAMP_MS", "110"),
     ("mouse_with_pads", "VICTORY_MOUSE_WITH_PADS", "1"),
+    // OdysseyVI 1.1.3B4: every shader write copied back (and the two size limits left out, above).
+    ("full_copy_back", "VICTORY_WC_NO_BACK", "0"),
 ];
 
 pub fn launcher_dir() -> PathBuf {
