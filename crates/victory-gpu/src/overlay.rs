@@ -505,7 +505,8 @@ fn fps_colour(fps: f64) -> [u8; 3] {
     }
 }
 
-/// One line of the panel's body.
+/// One line of the panel's body (the panel before B21; kept for its tests).
+#[cfg_attr(not(test), allow(dead_code))]
 enum Item {
     Row(&'static str, String),
     /// One thin bar per logical CPU, as tall as its busy percent.
@@ -534,6 +535,7 @@ fn bar_height(pct: f32, h: i32) -> i32 {
 }
 
 /// The panel's rows, in order: the figures, the per-core bars under CPU, then the pools.
+#[cfg_attr(not(test), allow(dead_code))]
 fn body_items(stats: &Stats, figures: Vec<(&'static str, String)>) -> Vec<Item> {
     let mut items = Vec::new();
     for (label, value) in figures {
@@ -550,97 +552,234 @@ fn body_items(stats: &Stats, figures: Vec<(&'static str, String)>) -> Vec<Item> 
     items
 }
 
+/// OdysseyVI 1.1.1B21: the panel's look. A dark glass card with a thin border and the launcher's
+/// sunset accent along the top; the frame rate large, a 30-second frame-rate graph under it, the
+/// half-minute high / low / average as three chips, CPU, GPU, RAM and VRAM as smooth gauges, the
+/// cores as rounded pills, then the worker pools and the hardware. Everything is anti-aliased.
+const ACCENT: [[u8; 3]; 2] = [[255, 79, 139], [255, 176, 59]];
+const CARD: [u8; 3] = [14, 15, 20];
+
+/// Linear mix of two colours, `t` in 0..1.
+fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [0, 1, 2].map(|i| (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t).round() as u8)
+}
+
+/// A rounded rectangle at `(x, y)` (`w` x `h`) filled with a left-to-right gradient `c0` -> `c1`.
+fn fill_grad(bm: &mut Bitmap, (x, y, w, h): (i32, i32, i32, i32), radius: f32, (c0, c1): ([u8; 3], [u8; 3]), a: u32) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    for dy in 0..h {
+        for dx in 0..w {
+            let c = crate::pixels::round_coverage(dx as f32 + 0.5, dy as f32 + 0.5, w as f32, h as f32, radius);
+            let (px, py) = (x + dx, y + dy);
+            if c > 0.0 && px >= 0 && py >= 0 {
+                let rgb = mix(c0, c1, dx as f32 / (w.max(2) - 1) as f32);
+                bm.over(px as usize, py as usize, rgb, (c * a as f32 + 0.5) as u32);
+            }
+        }
+    }
+}
+
+/// A rounded rectangle's 1-pixel outline.
+fn outline(bm: &mut Bitmap, (w, h): (i32, i32), radius: f32, rgb: [u8; 3], a: u32) {
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let outer = crate::pixels::round_coverage(fx, fy, w as f32, h as f32, radius);
+            let inner = crate::pixels::round_coverage(fx - 1.0, fy - 1.0, w as f32 - 2.0, h as f32 - 2.0, (radius - 1.0).max(0.0));
+            let c = (outer - inner).clamp(0.0, 1.0);
+            if c > 0.0 {
+                bm.over(x as usize, y as usize, rgb, (c * a as f32 + 0.5) as u32);
+            }
+        }
+    }
+}
+
+/// A gauge: a faint track and the share `frac` filled in its load's colour.
+fn gauge(bm: &mut Bitmap, (x, y, w, h): (i32, i32, i32, i32), frac: f32) {
+    let r = h as f32 / 2.0;
+    fill_grad(bm, (x, y, w, h), r, ([255, 255, 255], [255, 255, 255]), 26);
+    let frac = frac.clamp(0.0, 1.0);
+    let fw = ((w as f32 * frac).round() as i32).max(if frac > 0.0 { h } else { 0 });
+    let end = load_colour(frac * 100.0);
+    fill_grad(bm, (x, y, fw.min(w), h), r, (mix(end, [255, 255, 255], 0.25), end), 255);
+}
+
+/// The last half minute's frame rates as a filled line graph, with a faint guide at 30 fps.
+fn graph(bm: &mut Bitmap, (x, y, w, h): (i32, i32, i32, i32), rates: &[f64]) {
+    fill_grad(bm, (x, y, w, h), 6.0, ([255, 255, 255], [255, 255, 255]), 10);
+    if rates.len() < 2 || w < 4 || h < 4 {
+        return;
+    }
+    let top = rates.iter().copied().fold(30.0_f64, f64::max) * 1.15;
+    let value_at = |px: f32| {
+        let t = px / (w - 1) as f32 * (rates.len() - 1) as f32;
+        let i = (t.floor() as usize).min(rates.len() - 2);
+        let f = t - i as f32;
+        let v = rates[i] as f32 * (1.0 - f) + rates[i + 1] as f32 * f;
+        (h - 2) as f32 * (1.0 - v / top as f32) + 1.0
+    };
+    // The 30 fps guide, dashed.
+    let guide = ((h - 2) as f32 * (1.0 - 30.0 / top as f32) + 1.0).round() as i32;
+    for dx in (0..w).filter(|dx| (dx / 3) % 2 == 0) {
+        bm.over((x + dx) as usize, (y + guide) as usize, [255, 255, 255], 46);
+    }
+    for dx in 0..w {
+        let line_y = value_at(dx as f32);
+        let rgb = mix(ACCENT[0], ACCENT[1], dx as f32 / (w - 1) as f32);
+        for dy in 0..h {
+            let fy = dy as f32 + 0.5;
+            // The area under the line, fading towards the bottom.
+            if fy > line_y {
+                let fade = 1.0 - (fy - line_y) / (h as f32 - line_y).max(1.0);
+                bm.over((x + dx) as usize, (y + dy) as usize, rgb, (70.0 * fade) as u32);
+            }
+            // The line itself, about 1.6 px thick with soft edges.
+            let d = (fy - line_y).abs();
+            let c = (1.3 - d).clamp(0.0, 1.0);
+            if c > 0.0 {
+                bm.over((x + dx) as usize, (y + dy) as usize, rgb, (255.0 * c) as u32);
+            }
+        }
+    }
+}
+
 /// Draws the panel for a frame `frame_h` pixels tall: a premultiplied RGBA bitmap, sized to its
 /// content. The overlay window and the screenshot both call this, so they look alike.
 pub(crate) fn render(stats: &Stats, frame_h: usize) -> Option<Bitmap> {
     let s = scale(frame_h);
     let px = |v: f32| (v * s).round() as i32;
     let g = Gdi::new(s)?;
-    let (pad, gap) = (px(12.0), px(10.0));
+    let (pad, gap) = (px(14.0), px(10.0));
     let pct = |p: f64| format!("{p:.0}%");
-    let rate = |r: f64| if r < 10.0 { format!("{r:.1} fps") } else { format!("{r:.0} fps") };
-    let figures: Vec<(&'static str, String)> = vec![
-        ("30 s high", stats.half_minute.map_or("...".into(), |(high, _, _)| rate(high))),
-        ("30 s low", stats.half_minute.map_or("...".into(), |(_, low, _)| rate(low))),
-        ("30 s avg", stats.half_minute.map_or("...".into(), |(_, _, mean)| format!("{mean:.1} fps"))),
-        ("Draws", format!("{:.0} / frame", stats.draws)),
-        ("CPU", pct(stats.cpu)),
-        ("GPU", stats.gpu.map_or("n/a".into(), pct)),
-        ("RAM", format!("{:.1} GB  \u{b7}  {:.1} / {:.0} GB", stats.ram.0, stats.ram.1, stats.ram.2)),
-        ("VRAM", stats.vram.map_or("n/a".into(), |(u, b)| format!("{u:.1} / {b:.1} GB"))),
+    let rate = |r: f64| if r < 10.0 { format!("{r:.1}") } else { format!("{r:.0}") };
+    let meters: Vec<(&'static str, String, Option<f32>)> = vec![
+        ("CPU", pct(stats.cpu), Some(stats.cpu as f32 / 100.0)),
+        ("GPU", stats.gpu.map_or("n/a".into(), pct), stats.gpu.map(|p| p as f32 / 100.0)),
+        (
+            "RAM",
+            format!("{:.1} / {:.0} GB", stats.ram.1, stats.ram.2),
+            Some((stats.ram.1 / stats.ram.2.max(0.1)) as f32),
+        ),
+        (
+            "VRAM",
+            stats.vram.map_or("n/a".into(), |(u, b)| format!("{u:.1} / {b:.1} GB")),
+            stats.vram.map(|(u, b)| (u / b.max(0.1)) as f32),
+        ),
     ];
-    let items = body_items(stats, figures);
+    let chips: [(&str, String); 3] = match stats.half_minute {
+        Some((high, low, mean)) => [("HIGH", rate(high)), ("LOW", rate(low)), ("AVG", format!("{mean:.1}"))],
+        None => [("HIGH", "...".into()), ("LOW", "...".into()), ("AVG", "...".into())],
+    };
+    let draws = format!("{:.0} / frame", stats.draws);
+    let pools: Vec<(&'static str, String)> = pools::POOLS
+        .iter()
+        .map(|&pool| (pools::pool_label(pool), pools::pool_value(pool, stats.pools[pool as usize], stats.making)))
+        .collect();
     let hardware = [
         short_cpu(&stats.cpu_name),
         short_gpu(&stats.gpu_name),
-        format!("{:.0} GB RAM  \u{b7}  build {}", stats.ram.2.round(), option_env!("VICTORY_BUILD").unwrap_or("?")),
+        format!("{:.0} GB RAM  \u{b7}  OdysseyVI {}", stats.ram.2.round(), option_env!("VICTORY_BUILD").unwrap_or("?")),
     ];
     let fps_text = format!("{:.0}", stats.fps);
     let ms_text = format!("{:.1} ms", stats.ms);
-    // Width: the widest line, with at least a comfortable minimum.
+
+    // Width: the widest line, at least a comfortable card.
     let top = g.measure(BIG, &fps_text).0 + px(6.0) + g.measure(SMALL, "FPS").0 + gap * 2 + g.measure(VALUE, &ms_text).0;
-    let (bar_min, bar_gap) = (px(3.0), px(2.0));
-    let cores_min = stats.cores.len() as i32 * (bar_min + bar_gap);
-    let body = items.iter().filter_map(|it| match it {
-        Item::Row(l, v) => Some(g.measure(ROW, l).0 + gap * 2 + g.measure(ROW, v).0),
-        Item::Cores => Some(cores_min),
-        Item::Header(_) => None,
-    });
-    let foot = hardware.iter().map(|t| g.measure(SMALL, t).0);
-    let inner = body.chain(foot).chain([top]).max().unwrap_or(0).max(px(190.0));
-    let (w, row_h) = (inner + 2 * pad, g.measure(ROW, "Ag").1 + px(3.0));
-    let big_h = g.measure(BIG, "0").1;
-    let small_h = g.measure(SMALL, "Ag").1 + px(1.0);
-    let sep = px(9.0);
-    let (bars_h, header_h) = (px(18.0) + px(4.0), small_h + px(7.0));
-    let body_h: i32 = items
+    let rows = meters
         .iter()
-        .map(|it| match it {
-            Item::Row(..) => row_h,
-            Item::Cores => bars_h,
-            Item::Header(_) => header_h,
-        })
-        .sum();
-    let h = pad + big_h + sep + body_h + sep + hardware.len() as i32 * small_h + pad - px(1.0);
+        .map(|(l, v, _)| (*l, v.as_str()))
+        .chain([("Draws", draws.as_str())])
+        .chain(pools.iter().map(|(l, v)| (*l, v.as_str())))
+        .map(|(l, v)| g.measure(ROW, l).0 + gap * 2 + g.measure(ROW, v).0);
+    let foot = hardware.iter().map(|t| g.measure(SMALL, t).0);
+    let inner = rows.chain(foot).chain([top]).max().unwrap_or(0).max(px(220.0));
+    let w = inner + 2 * pad;
+    let row_h = g.measure(ROW, "Ag").1;
+    let small_h = g.measure(SMALL, "Ag").1;
+    let value_h = g.measure(VALUE, "Ag").1;
+    let big_h = g.measure(BIG, "0").1;
+    let (graph_h, chip_h, gauge_h, cores_h) = (px(34.0), small_h + value_h + px(10.0), px(5.0), px(16.0));
+    let meter_h = row_h + px(3.0) + gauge_h + px(9.0);
+    let h = px(3.0)
+        + pad
+        + big_h
+        + px(6.0)
+        + graph_h
+        + gap
+        + chip_h
+        + gap
+        + meters.len() as i32 * meter_h
+        + if stats.cores.is_empty() { 0 } else { cores_h + px(10.0) }
+        + row_h
+        + gap
+        + small_h
+        + px(4.0)
+        + pools.len() as i32 * row_h
+        + gap
+        + hardware.len() as i32 * small_h
+        + pad;
+
     let mut bm = Bitmap::new(w as usize, h as usize);
-    bm.fill_round((0, 0, w as usize, h as usize), 10.0 * s, BG, 218);
+    let radius = 12.0 * s;
+    bm.fill_round((0, 0, w as usize, h as usize), radius, CARD, 226);
+    // A faint lift towards the top.
+    fill_grad(&mut bm, (0, 0, w, h / 3), radius, ([255, 255, 255], [255, 255, 255]), 6);
+    outline(&mut bm, (w, h), radius, [255, 255, 255], 30);
+    // The accent along the top edge.
+    fill_grad(&mut bm, (px(10.0), 0, w - px(20.0), px(3.0)), 1.5 * s, (ACCENT[0], ACCENT[1]), 255);
 
     let right = |font, text: &str| w - pad - g.measure(font, text).0;
-    let mut y = pad;
-    // The big number with FPS beside it on the same baseline; the frame time at the right edge.
+    let mut y = px(3.0) + pad;
+    // The frame rate, large, with FPS beside it; the frame time at the right.
     g.draw(&mut bm, BIG, &fps_text, pad, y, fps_colour(stats.fps));
     let nx = pad + g.measure(BIG, &fps_text).0 + px(6.0);
     g.draw(&mut bm, SMALL, "FPS", nx, y + g.ascent[BIG] - g.ascent[SMALL], DIM);
     g.draw(&mut bm, VALUE, &ms_text, right(VALUE, &ms_text), y + g.ascent[BIG] - g.ascent[VALUE], WHITE);
-    y += big_h + sep / 2;
-    let line = |bm: &mut Bitmap, y: i32| {
-        for x in pad..w - pad {
-            bm.over(x as usize, y as usize, [255, 255, 255], 24);
-        }
-    };
-    line(&mut bm, y);
-    y += sep - sep / 2;
-    for item in &items {
-        match item {
-            Item::Row(label, value) => {
-                g.draw(&mut bm, ROW, label, pad, y, DIM);
-                g.draw(&mut bm, ROW, value, right(ROW, value), y, WHITE);
-                y += row_h;
-            }
-            Item::Cores => {
-                draw_cores(&mut bm, &stats.cores, (pad, y + px(2.0)), (inner, px(18.0)), (bar_min, bar_gap));
-                y += bars_h;
-            }
-            Item::Header(text) => {
-                line(&mut bm, y + px(3.0));
-                g.draw(&mut bm, SMALL, text, pad, y + px(5.0), DIMMER);
-                y += header_h;
-            }
+    y += big_h + px(6.0);
+    let history = RATES.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().collect::<Vec<f64>>();
+    graph(&mut bm, (pad, y, inner, graph_h), &history);
+    y += graph_h + gap;
+    // High, low and average as three chips.
+    let chip_gap = px(6.0);
+    let chip_w = (inner - 2 * chip_gap) / 3;
+    for (i, (label, value)) in chips.iter().enumerate() {
+        let cx = pad + i as i32 * (chip_w + chip_gap);
+        fill_grad(&mut bm, (cx, y, chip_w, chip_h), 7.0 * s, ([255, 255, 255], [255, 255, 255]), 14);
+        let lw = g.measure(SMALL, label).0;
+        g.draw(&mut bm, SMALL, label, cx + (chip_w - lw) / 2, y + px(4.0), DIMMER);
+        let vw = g.measure(VALUE, value).0;
+        g.draw(&mut bm, VALUE, value, cx + (chip_w - vw) / 2, y + px(4.0) + small_h + px(1.0), WHITE);
+    }
+    y += chip_h + gap;
+    for (label, value, frac) in &meters {
+        g.draw(&mut bm, ROW, label, pad, y, DIM);
+        g.draw(&mut bm, ROW, value, right(ROW, value), y, WHITE);
+        y += row_h + px(3.0);
+        gauge(&mut bm, (pad, y, inner, gauge_h), frac.unwrap_or(0.0));
+        y += gauge_h + px(9.0);
+        if *label == "CPU" && !stats.cores.is_empty() {
+            draw_cores(&mut bm, &stats.cores, (pad, y), (inner, cores_h), (px(3.0), px(3.0)));
+            y += cores_h + px(10.0);
         }
     }
-    y += sep / 2 - 1;
-    line(&mut bm, y);
-    y += sep - sep / 2 + 1;
+    g.draw(&mut bm, ROW, "Draws", pad, y, DIM);
+    g.draw(&mut bm, ROW, &draws, right(ROW, &draws), y, WHITE);
+    y += row_h + gap;
+    g.draw(&mut bm, SMALL, "Threads", pad, y, DIMMER);
+    y += small_h + px(4.0);
+    for (label, value) in &pools {
+        g.draw(&mut bm, ROW, label, pad, y, DIM);
+        g.draw(&mut bm, ROW, value, right(ROW, value), y, WHITE);
+        y += row_h;
+    }
+    y += gap / 2;
+    for dx in pad..w - pad {
+        bm.over(dx as usize, y as usize, [255, 255, 255], 22);
+    }
+    y += gap / 2;
     for (i, t) in hardware.iter().enumerate() {
         g.draw(&mut bm, SMALL, t, pad, y, if i < 2 { DIM } else { DIMMER });
         y += small_h;
@@ -648,25 +787,22 @@ pub(crate) fn render(stats: &Stats, frame_h: usize) -> Option<Bitmap> {
     Some(bm)
 }
 
-/// Draws one thin vertical bar per core in a `(width, height)` box at `(x, y)`: a faint track and
-/// the load filled from the bottom. Bars are as wide as fit (at least `min_w`), `gap` apart.
+/// Draws one rounded pill per core in a `(width, height)` box at `(x, y)`: a faint track and the
+/// load filled from the bottom in its colour. Pills are as wide as fit (at least `min_w`), `gap` apart.
 fn draw_cores(bm: &mut Bitmap, cores: &[f32], (x, y): (i32, i32), (w, h): (i32, i32), (min_w, gap): (i32, i32)) {
     let n = cores.len() as i32;
     if n == 0 {
         return;
     }
     let bar_w = ((w - gap * (n - 1)) / n).max(min_w).max(1);
+    let r = (bar_w as f32 / 2.0).min(4.0);
     for (i, &pct) in cores.iter().enumerate() {
         let bx = x + i as i32 * (bar_w + gap);
+        fill_grad(bm, (bx, y, bar_w, h), r, ([255, 255, 255], [255, 255, 255]), 22);
         let filled = bar_height(pct, h);
-        for dy in 0..h {
-            let (rgb, a) = if dy >= h - filled { (load_colour(pct), 255) } else { ([255, 255, 255], 22) };
-            for dx in 0..bar_w {
-                let (px, py) = (bx + dx, y + dy);
-                if px >= 0 && py >= 0 && (px as usize) < bm.w && (py as usize) < bm.h {
-                    bm.over(px as usize, py as usize, rgb, a);
-                }
-            }
+        if filled > 0 {
+            let c = load_colour(pct);
+            fill_grad(bm, (bx, y + h - filled, bar_w, filled), r.min(filled as f32 / 2.0), (c, c), 255);
         }
     }
 }

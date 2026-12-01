@@ -1,3 +1,11 @@
+# OdysseyVI 1.1.1B21 (beta)
+
+- **New in-game stats panel** (F10): a dark glass card with the launcher's sunset accent, smooth
+  anti-aliased text and shapes throughout. The frame rate large, a 30-second frame-rate graph with a
+  30 fps guide line, the half-minute high / low / average as chips, CPU, GPU, RAM and VRAM as
+  rounded gauges coloured by load, the processor's cores as rounded bars, then the worker threads
+  and your hardware. F12 screenshots carry the same panel.
+
 # OdysseyVI 1.1.1B20 (beta)
 
 - **Record texture streaming** (Community fixes > Tools): writes every read the game makes from its
