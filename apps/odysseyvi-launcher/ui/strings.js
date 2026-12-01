@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.1B19",
+    version: "1.1.1B20",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -649,7 +649,7 @@ window.STR = {
     allOn: "Turn them all on",
     allOff: "Turn them all off",
     groups: { memory: "Shared memory (CPU ↔ card) · experimental", freezes: "Freezes & memory", textures: "Textures", picture: "Picture", smooth: "Smoothness", tools: "Tools" },
-    from: { decoded_cache: "OdysseyVI", card_batch: "foxhound · VIctory-NVIDIA", terrain_fix: "foxhound · VIctory-NVIDIA", shader_upgrades: "foxhound", water_fix: "foxhound", fast_textures: "OdysseyVI", buffer_pool: "OdysseyVI", ram_saver: "OdysseyVI", wc_bar: "victory-tapin", inplace_readonly: "victory-tapin r33", windows_bar: "VIctoryUnified", timeline: "OdysseyVI", fresh_first: "victory-tapin", shrink: "OdysseyVI", defrag: "OdysseyVI", pressure_skip: "victory-tapin", map_group: "OdysseyVI", budget_low: "OdysseyVI", oom_retry: "upstream #3276", residency_priority: "victory-tapin", bcpack_fixes: "Marvisak", early_exposure: "victory-tapin", srgb_view_cast: "fxceless #644", xma_priority: "victory-tapin", stats_file: "OdysseyVI", timed_shots: "victory-tapin" },
+    from: { stream_record: "OdysseyVI", decoded_cache: "OdysseyVI", card_batch: "foxhound · VIctory-NVIDIA", terrain_fix: "foxhound · VIctory-NVIDIA", shader_upgrades: "foxhound", water_fix: "foxhound", fast_textures: "OdysseyVI", buffer_pool: "OdysseyVI", ram_saver: "OdysseyVI", wc_bar: "victory-tapin", inplace_readonly: "victory-tapin r33", windows_bar: "VIctoryUnified", timeline: "OdysseyVI", fresh_first: "victory-tapin", shrink: "OdysseyVI", defrag: "OdysseyVI", pressure_skip: "victory-tapin", map_group: "OdysseyVI", budget_low: "OdysseyVI", oom_retry: "upstream #3276", residency_priority: "victory-tapin", bcpack_fixes: "Marvisak", early_exposure: "victory-tapin", srgb_view_cast: "fxceless #644", xma_priority: "victory-tapin", stats_file: "OdysseyVI", timed_shots: "victory-tapin" },
     items: {
       buffer_pool: ["Fix freezes when driving", "Small buffers (up to 4 MB) are cut from big blocks of memory made once, instead of each asking Windows for memory and waiting for it.", "While you move, the game makes about a thousand small buffers a second. Each one asked Windows for its own memory and waited until the graphics card could see it: your log had 67,000 such waits in 2 minutes, 23 seconds in all, the longest over half a second, with both the processor and the card sitting idle. That's the freeze. With this on, memory is asked for in 64 MB blocks and waited for once per block."],
       card_batch: ["Fewer change checks on the card", "Checks for changed game memory on the graphics card in one batch per buffer, instead of one small job per range.", "Each frame the card checks which parts of the game's memory changed: your log had 110–230 hashing jobs and 386 compare jobs a frame, each costing about as much as a full one however small. This sends each buffer's ranges as one job list. Same results, fewer jobs; foxhound measured those checks at 5.3 ms of the card's time a frame before the change. Helps most when the graphics card is the bottleneck."],
@@ -676,6 +676,7 @@ window.STR = {
       xma_priority: ["Smoother audio when the CPU is busy", "Runs the game's audio decoding ahead of other work, so sound doesn't crackle or drop out at high CPU use.", "The console decodes audio in hardware. Here it's a thread that waits behind everything else when every core is busy. This raises its priority; its work is small and bounded."],
       stats_file: ["Write a stats file", "Writes frame times and where they went, once a second, to stats.csv in the launcher's folder.", "Useful for sending to whoever helps you: the worst and average frame each second, and the time spent preparing, copying textures and waiting for the card."],
       timeline: ["Record a performance timeline", "Records 5 frames at 2, 4 and 6 minutes into play: when every piece of work ran on the processor and the graphics card. Send the files to whoever is helping you.", "Uses a second copy of the engine built with diagnostics (a little slower). The files go to the timeline folder in the launcher's folder (%LOCALAPPDATA%\\OdysseyVI\\timeline): a .json you can open at ui.perfetto.dev, and a .txt summary. Turn it off afterwards."],
+      stream_record: ["Record texture streaming", "Writes every read the game makes from its files to streaming.log in the launcher's folder, for building the whole-game texture unpack.", "Each line is one read: which pack file, where in it, how big, and how it's packed. From a few minutes of play we can work out how the game's texture packs (.ttpf) are laid out, which the 'unpack the whole game' option needs. The file grows by a few MB a minute: turn it off afterwards."],
       timed_shots: ["Timed screenshots", "Takes a screenshot every 30 seconds while the game runs (into Pictures\\OdysseyVI).", "Handy for showing a problem that comes and goes. Turn it off afterwards: the screenshots add up."],
     },
     laterTitle: "Not brought over yet",

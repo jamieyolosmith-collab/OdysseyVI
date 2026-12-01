@@ -1159,6 +1159,9 @@ impl Profile {
                 if *key == "stats_file" {
                     let path = launcher_dir().join("stats.csv").display().to_string();
                     put(*var, &path);
+                } else if *key == "stream_record" {
+                    let path = launcher_dir().join("streaming.log").display().to_string();
+                    put(*var, &path);
                 } else if *key == "decoded_cache" {
                     // Beside the texture cache: `...\decoded`, up to 100 GB.
                     let folder = self.texture_cache_folder();
@@ -1883,6 +1886,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("water_fix", "VICTORY_WATER_LOCAL_PLAIN", "1"),
     // OdysseyVI 1.1.1B19: decoded textures and data kept on disk (the folder is set below).
     ("decoded_cache", "VICTORY_DECODED_CACHE", ""),
+    // OdysseyVI 1.1.1B20: a log of every streaming read, to work out the texture packs' layout.
+    ("stream_record", "VICTORY_DSTORAGE_LOG", ""),
     ("ram_saver", "VICTORY_TEXTURE_STORE_KEPT_MB", "128"),
 ];
 

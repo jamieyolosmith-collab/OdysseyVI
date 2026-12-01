@@ -1,3 +1,10 @@
+# OdysseyVI 1.1.1B20 (beta)
+
+- **Record texture streaming** (Community fixes > Tools): writes every read the game makes from its
+  files to `streaming.log` in the launcher's folder. It's the first step of the "unpack the whole
+  game" option: from a few minutes of it, the layout of the game's texture packs (`.ttpf`) can be
+  worked out, so every texture can be unpacked ahead of time into the B19 cache.
+
 # OdysseyVI 1.1.1B19 (beta)
 
 - **Keep unpacked textures on disk** (Community fixes > Textures, `VICTORY_DECODED_CACHE`): the game's
