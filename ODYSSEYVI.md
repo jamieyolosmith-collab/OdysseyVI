@@ -1,3 +1,16 @@
+# OdysseyVI 1.1.1
+
+The 1.1.1 betas (B1–B21) as a finished release, unchanged from 1.1.1B21. Everything since 1.0.4 is
+in the beta notes below: the new in-game stats panel, PortWatch Lab, the changelog tab, the update
+check every minute, the community fixes (freezes, textures, water, terrain, shaders) and more.
+
+- **Tip, from a recorded session:** keep the game and the cache folder on an SSD. On a hard drive
+  each of the game's small texture reads took 110–150 ms under load, and textures waited 5–22 s
+  in the streaming queue. Move the game folder, then pick its `game_scarlett_master.exe` again
+  and point the cache folders at the new place.
+- **"Keep unpacked textures on disk" is best left off on a hard drive:** reading the unpacked copy
+  back cost more than unpacking it again.
+
 # OdysseyVI 1.1.1B21 (beta)
 
 - **New in-game stats panel** (F10): a dark glass card with the launcher's sunset accent, smooth
