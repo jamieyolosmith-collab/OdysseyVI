@@ -936,7 +936,7 @@
     if (st.page === "cache") refreshCache();
     if (st.page === "advanced") refreshLossless();
     if (st.page === "market") loadMarket(false);
-    if (st.page === "graphics" && !st.lossless) refreshLossless().then(render);
+    if ((st.page === "graphics" || st.page === "easy") && !st.lossless) refreshLossless().then(render);
     if (st.page === "captures") loadCaptures();
     render();
   }
@@ -997,7 +997,7 @@
     guardUnsavedControls(() => {
       st.page = page;
       $("#set-main").scrollTop = 0;
-      if (page === "graphics") refreshLossless();
+      if (page === "graphics" || page === "easy") refreshLossless().then(render);
       if (page === "controls") loadNativeControls();
       if (page === "cache") refreshCache();
       if (page === "advanced") refreshLossless();
@@ -1284,6 +1284,27 @@
     ];
     const rtOn = !!p.bvh_ray_tracing || !!p.reflections;
     const cap = p.fps_cap || 0;
+    // Frame generation's amount (1.1.3B21): Off, Low (FSR 3), Medium (FSR 3 waiting for every
+    // frame's depth and motion), High and Extreme (Lossless Scaling 3x and 4x, FSR 3 off: the two
+    // don't go together).
+    p.community = p.community || {};
+    p.lossless = p.lossless || { multiplier: 2, start_with_game: false };
+    const lsReady = !!(st.lossless && st.lossless.installed);
+    const lsOn = !!(p.lossless.start_with_game && lsReady);
+    const fgNow = lsOn ? ((p.lossless.multiplier || 2) >= 4 ? "extreme" : "high")
+      : !p.frame_gen ? "off" : p.community.fg_wait ? "medium" : "low";
+    const fgLevels = [["off", true], ["low", true], ["medium", true], ["high", lsReady], ["extreme", lsReady]];
+    const fgApply = (k) => {
+      const ls = k === "high" || k === "extreme";
+      p.frame_gen = k === "low" || k === "medium";
+      p.community.fg_wait = k === "medium";
+      p.lossless.start_with_game = ls;
+      if (ls) {
+        p.lossless.multiplier = k === "extreme" ? 4 : 3;
+        // Written once the profile with the new multiplier is saved.
+        setTimeout(() => { saveNow(false).then(() => invoke("lossless_write")).catch(() => {}); }, 0);
+      }
+    };
 
     return h(
       "div",
@@ -1322,6 +1343,11 @@
       card(
         E.smoothCard,
         null,
+        // 1.1.3B21: frame generation by amount, low to extreme (FSR 3 makes one picture a frame
+        // at most; three and four a frame are Lossless Scaling's, which must be installed).
+        settingRow(E.fgAmount, rb, seg(fgLevels.map(([k, ok]) => [E.fgOpts[k], fgNow === k, set(() => fgApply(k)), !ok]))),
+        fgNow === "high" || fgNow === "extreme" ? (lsReady ? h("p", { class: "muted small" }, E.fgLossless) : notice("warn", E.fgNoLossless)) : null,
+        !lsReady && h("p", { class: "muted small" }, E.fgNoLosslessTip),
         boolSetting(S.lowend.fg, !!p.frame_gen, (v) => { p.frame_gen = v; changed(true, true); }, rb),
         settingRow(S.lowend.cap, rb, seg([0, 30, 40, 60, 1000].map((k) => [S.lowend.capOpts[k], cap === k || (k === 1000 && cap >= 240), set(() => { p.fps_cap = k === 1000 ? 240 : k; })]))),
       ),
@@ -2344,7 +2370,7 @@
 
   async function refreshLossless() {
     try { st.lossless = await invoke("lossless_status"); } catch { st.lossless = null; }
-    if (st.settingsOpen && (st.page === "advanced" || st.page === "graphics")) render();
+    if (st.settingsOpen && (st.page === "advanced" || st.page === "graphics" || st.page === "easy")) render();
   }
 
 

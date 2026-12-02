@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B20",
+    version: "1.1.3B21",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -852,6 +852,11 @@ window.STR = {
     rt: ["Ray tracing", "Ray-traced lighting. Experimental, and heavy.", "Off is the safe choice on most PCs. On turns on OdysseyVI's ray tracing (BVH builder), which costs a lot of frame rate and can still flicker."],
     rtOpts: { off: "Off", on: "On" },
     smoothCard: "Smoothness",
+    fgAmount: ["Frame generation", "How many generated pictures go between real ones. More is smoother, with a little more delay and smearing on fast movement.", "Low: one generated picture per real frame (FSR 3), when the frame's data is ready (about 4 frames in 10). Medium: one before nearly every frame, at up to 8 ms more delay: about double your frame rate. High: two generated per real frame (3×), Extreme: three (4×), both by Lossless Scaling (a separate app from Steam). FSR 3 can't make more than one. Controls answer at the real frame rate whatever you pick, and the delay barely grows past Medium; what limits it is your screen: at about 20 real frames a second, High already fills a 60 Hz screen, and Extreme is only worth it on a 75 Hz or faster one. Beyond 4× the pictures smear more than they help."],
+    fgOpts: { off: "Off", low: "Low", medium: "Medium", high: "High", extreme: "Extreme" },
+    fgLossless: "High and Extreme run through Lossless Scaling, started with the game. FSR 3 frame generation is off with them (the two don't go together).",
+    fgNoLossless: "Lossless Scaling isn't installed, so High and Extreme can't run. Get it on Steam (app 993090), then pick again.",
+    fgNoLosslessTip: "High and Extreme need Lossless Scaling (a separate app on Steam). Low and Medium work with nothing else."
     cant: "Shadows, reflections, grass, fog and other effects can't be set here. On Xbox the game's own shaders decide them and there's no menu behind them, and changing those shaders would risk breaking the picture.",
   },
   graphics: {
