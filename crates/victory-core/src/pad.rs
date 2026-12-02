@@ -628,3 +628,12 @@ pub static DRIVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBoo
 pub fn driving() -> bool {
     DRIVING.load(std::sync::atomic::Ordering::Relaxed)
 }
+
+/// OdysseyVI 1.1.3B11: precise sticks, switched by the loader's key (`VICTORY_PRECISE_KEY`):
+/// for lockpicking and hotwiring, the mouse puts the right stick in a place and it stays, and A/D
+/// turn the left stick round its circle.
+pub static PRECISE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn precise() -> bool {
+    PRECISE.load(std::sync::atomic::Ordering::Relaxed)
+}

@@ -1315,6 +1315,9 @@
           [E.rtOpts.off, !rtOn, set(() => { p.bvh_ray_tracing = false; p.reflections = false; p.bvh_quarantine = false; })],
           [E.rtOpts.on, !!p.bvh_ray_tracing, set(() => { p.bvh_ray_tracing = true; p.reflections = false; })],
         ])),
+        // 1.1.3B11: the light shaded places get (settings.rs SHADOW_LIGHT).
+        settingRow(E.shadows, rb, seg([0, 1, 2].map((k) => [E.shadowOpts[k], (p.shadow_light || 0) === k, set(() => { p.shadow_light = k; })]))),
+        rtOn && h("p", { class: "muted small" }, E.shadowsRt),
       ),
       card(
         E.smoothCard,
@@ -3590,14 +3593,14 @@
   }
 
   // ---- OdysseyVI 1.1: community fixes (from other projects), each with a switch ----
-  const COMMUNITY_KEYS = ["wc_bar", "inplace_readonly", "windows_bar", "buffer_pool", "ram_saver", "fast_textures", "decoded_cache", "card_batch", "terrain_fix", "water_fix", "shader_upgrades", "map_group", "budget_low", "pressure_skip", "fresh_first", "shrink", "defrag", "oom_retry", "residency_priority", "bcpack_fixes", "early_exposure", "srgb_view_cast", "xma_priority", "stats_file", "stream_record", "timed_shots", "timeline", "empty_blocks", "sweep_fast", "squeeze_old", "neutral_slots", "smooth_steer", "mouse_with_pads", "full_copy_back", "mash_r"];
+  const COMMUNITY_KEYS = ["wc_bar", "inplace_readonly", "windows_bar", "buffer_pool", "ram_saver", "fast_textures", "decoded_cache", "card_batch", "terrain_fix", "water_fix", "shader_upgrades", "map_group", "budget_low", "pressure_skip", "fresh_first", "shrink", "defrag", "oom_retry", "residency_priority", "bcpack_fixes", "early_exposure", "srgb_view_cast", "xma_priority", "stats_file", "stream_record", "timed_shots", "timeline", "empty_blocks", "sweep_fast", "squeeze_old", "neutral_slots", "smooth_steer", "mouse_with_pads", "full_copy_back", "mash_r", "precise_sticks"];
   function pageCommunity() {
     const C = S.community;
     const p = st.profile;
     p.community = p.community || {};
     const rb = restartBadge();
     const set = (k, v) => { p.community[k] = v; changed(true, k !== "timed_shots"); };
-    const groups = [["memory", ["wc_bar", "inplace_readonly", "windows_bar"]], ["vram", ["empty_blocks", "sweep_fast", "squeeze_old"]], ["freezes", ["buffer_pool", "ram_saver", "map_group", "budget_low"]], ["textures", ["fast_textures", "decoded_cache", "pressure_skip", "fresh_first", "shrink", "defrag", "oom_retry", "residency_priority", "bcpack_fixes"]], ["picture", ["full_copy_back", "neutral_slots", "terrain_fix", "water_fix", "early_exposure", "srgb_view_cast"]], ["smooth", ["mash_r", "smooth_steer", "mouse_with_pads", "card_batch", "shader_upgrades", "xma_priority"]], ["tools", ["stats_file", "stream_record", "timed_shots", "timeline"]]];
+    const groups = [["memory", ["wc_bar", "inplace_readonly", "windows_bar"]], ["vram", ["empty_blocks", "sweep_fast", "squeeze_old"]], ["freezes", ["buffer_pool", "ram_saver", "map_group", "budget_low"]], ["textures", ["fast_textures", "decoded_cache", "pressure_skip", "fresh_first", "shrink", "defrag", "oom_retry", "residency_priority", "bcpack_fixes"]], ["picture", ["full_copy_back", "neutral_slots", "terrain_fix", "water_fix", "early_exposure", "srgb_view_cast"]], ["smooth", ["precise_sticks", "mash_r", "smooth_steer", "mouse_with_pads", "card_batch", "shader_upgrades", "xma_priority"]], ["tools", ["stats_file", "stream_record", "timed_shots", "timeline"]]];
     const allOn = COMMUNITY_KEYS.every((k) => p.community[k]);
     return h("div", { class: "page" },
       head(S.nav.community, C.lead),

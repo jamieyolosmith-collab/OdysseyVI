@@ -634,8 +634,15 @@ mod host {
     /// The buttons that count, `None` while the mouse is not taken.
     static HELD: Mutex<Option<Vec<u8>>> = Mutex::new(None);
 
+    /// OdysseyVI 1.1.3B11: mouse counts from the middle to the edge of the right stick with
+    /// precise sticks on, at sensitivity 1 (about an inch of a 1600 dpi mouse, half one of 800).
+    const HOLD_COUNTS: f32 = 800.0;
+
     pub(in super::super) struct Host {
         look: FrameLook,
+        /// OdysseyVI 1.1.3B11: where the mouse holds the right stick with precise sticks on
+        /// (`victory_core::pad::precise`), `None` while they are off.
+        hold: Option<(f32, f32)>,
         taken: bool,
         /// VICTORY_MOUSE_SENSITIVITY is set: it wins over the keys file's.
         env_sensitivity: bool,
@@ -650,6 +657,7 @@ mod host {
                 .unwrap_or(1.0);
             Host {
                 look: FrameLook::new(sensitivity),
+                hold: None,
                 taken: false,
                 env_sensitivity: std::env::var_os("VICTORY_MOUSE_SENSITIVITY").is_some(),
             }
@@ -678,8 +686,37 @@ mod host {
                 moved.1 = -moved.1;
             }
             let Some(buttons) = held else {
+                self.hold = None;
                 return Mouse::default();
             };
+            // OdysseyVI 1.1.3B11: with precise sticks on (the loader's key, `VICTORY_PRECISE_KEY`),
+            // the mouse moves the right stick to a place and it stays there, as a stick held still
+            // does: lockpicking and hotwiring want a stick held at a point, and look turns only
+            // while the mouse moves.
+            if victory_core::pad::precise() {
+                let first = self.hold.is_none();
+                let at = self.hold.get_or_insert((0.0, 0.0));
+                let per_count = options.sensitivity.max(0.05) / HOLD_COUNTS;
+                at.0 += moved.0 as f32 * per_count;
+                at.1 -= moved.1 as f32 * per_count;
+                let len = at.0.hypot(at.1);
+                if len > 1.0 {
+                    at.0 /= len;
+                    at.1 /= len;
+                }
+                let stick = *at;
+                if first {
+                    self.look.clear();
+                    static SAID: AtomicBool = AtomicBool::new(false);
+                    if !SAID.swap(true, Ordering::Relaxed) {
+                        tracing::info!("precise sticks: the mouse holds the right stick where it puts it (VICTORY_PRECISE_KEY)");
+                    }
+                }
+                return Mouse { buttons, stick, raw: moved, wheel };
+            }
+            if self.hold.take().is_some() {
+                self.look.clear();
+            }
             let frame = PAD_FRAME.load(Ordering::Relaxed);
             let dt_us = PAD_DT_US.load(Ordering::Relaxed);
             Mouse {

@@ -727,6 +727,26 @@ unsafe fn translate(me: &Relay, e: &Event) {
         }
     }
     let active_mods = MODS_DOWN.load(Ordering::Relaxed) & !mbit;
+    // OdysseyVI 1.1.3B11: the precise sticks key switches them on and off ([`precise_key`]).
+    if precise_key() == Some(key) && (e.kind == 11 || active_mods == 0) {
+        // Windows repeats a held key as more presses: only the first switches.
+        if e.kind == 11 {
+            PRECISE_KEY_DOWN.store(false, Ordering::Relaxed);
+        } else if e.kind == 7 && !PRECISE_KEY_DOWN.swap(true, Ordering::Relaxed) {
+            let on = !victory_core::pad::PRECISE.load(Ordering::Relaxed);
+            victory_core::pad::PRECISE.store(on, Ordering::Relaxed);
+            PRECISE_ANGLE.store(0f32.to_bits(), Ordering::Relaxed);
+            // The left stick back to the middle either way, and the keys holding it forgotten (a
+            // release then sends nothing); pressed again they move it again.
+            HELD.lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .retain(|h| !(h.axis && matches!(h.source, 0x3010 | 0x3011)));
+            send_pad_event(me.object as usize, me.handler, 0x3010, 3, 0.0);
+            send_pad_event(me.object as usize, me.handler, 0x3011, 3, 0.0);
+            tracing::info!(target: "keyboard_events", on, "precise sticks (VICTORY_PRECISE_KEY): the mouse holds the right stick where it puts it, A/D turn the left one round its circle");
+        }
+        return;
+    }
     let (play, menu, signs) = {
         let mut map = KEY_MAP.lock().unwrap_or_else(|p| p.into_inner());
         if e.kind == 7 {
@@ -814,6 +834,29 @@ unsafe fn translate(me: &Relay, e: &Event) {
     }
     match e.kind {
         7 => {
+            // OdysseyVI 1.1.3B11, precise sticks: a key that moves the left stick sideways turns it
+            // round its circle instead, a step each press and each of Windows' repeats while held
+            // (left anticlockwise, right clockwise), and it stays where it is let go; one that
+            // moves it up or down does nothing. Lockpicking and hotwiring want the stick held at an
+            // angle, and keys alone give eight.
+            if victory_core::pad::precise() {
+                if let Some((id, source, true, value)) = resolve_active_source(base, &actions) {
+                    let value = signs.iter().find(|(a, _)| *a == id).map_or(value, |&(_, v)| v);
+                    if source == 0x3010 {
+                        let step = PRECISE_STEP_DEG.to_radians() * if value < 0.0 { 1.0 } else { -1.0 };
+                        let angle = f32::from_bits(PRECISE_ANGLE.load(Ordering::Relaxed)) + step;
+                        PRECISE_ANGLE.store(angle.to_bits(), Ordering::Relaxed);
+                        // (Up is -1 on the left stick's Y, as W sends it.) Straight to the title, past
+                        // the steering ramp and walk speed: the point is where the stick is.
+                        send_pad_event(me.object as usize, me.handler, 0x3010, 3, angle.cos());
+                        send_pad_event(me.object as usize, me.handler, 0x3011, 3, -angle.sin());
+                        return;
+                    }
+                    if source == 0x3011 {
+                        return;
+                    }
+                }
+            }
             if let Some(h) = held.iter().find(|h| h.key == key) {
                 // OdysseyVI 1.1.3B10 (`VICTORY_MASH_KEYS`, e.g. `R`): a key held down that Windows
                 // repeats (about 30 a second, after its repeat delay) presses its button again on
@@ -867,6 +910,17 @@ unsafe fn translate(me: &Relay, e: &Event) {
         _ => {}
     }
 }
+
+/// OdysseyVI 1.1.3B11: the precise sticks key (`VICTORY_PRECISE_KEY`, a key name as in the keys
+/// file; none by default), the left stick's angle then (radians from right, anticlockwise, as f32
+/// bits), and how far a press turns it.
+fn precise_key() -> Option<u32> {
+    static KEY: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *KEY.get_or_init(|| std::env::var("VICTORY_PRECISE_KEY").ok().and_then(|v| key_code(v.trim())))
+}
+static PRECISE_KEY_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PRECISE_ANGLE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+const PRECISE_STEP_DEG: f32 = 4.0;
 
 /// Presses sent by a held key's repeats ([`mash_key`]) since the start.
 static MASHED: AtomicU64 = AtomicU64::new(0);

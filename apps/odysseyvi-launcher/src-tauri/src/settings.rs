@@ -270,6 +270,10 @@ pub struct Profile {
     /// the card (`VICTORY_TEXTURE_MAX_SIZE`): 0 as the mode says (2048 in Performance, 1024 in
     /// Lite), 512, 1024, 2048, or 16384 for every level the game has.
     pub texture_max: u32,
+    /// OdysseyVI 1.1.3B11 (Easy graphics → Shadows): how much light shadows get from the
+    /// stand-in for the game's traced bounce light ([`SHADOW_LIGHT`]): 0 as before, 1 lighter,
+    /// 2 lightest.
+    pub shadow_light: u32,
     /// OdysseyVI 1.1: AMD FidelityFX frame generation (FSR 3), experimental (`VICTORY_FSR_FG`).
     pub frame_gen: bool,
     /// OdysseyVI 1.1: fixes taken from other projects, each on or off ([`COMMUNITY`]).
@@ -355,6 +359,7 @@ impl Default for Profile {
             lite_mode: false,
             fps_cap: 0,
             texture_max: 0,
+            shadow_light: 0,
             frame_gen: false,
             community: BTreeMap::new(),
             honest_title_memory: true,
@@ -1399,6 +1404,12 @@ impl Profile {
             }
         }
 
+        // Easy graphics' shadows: the stand-in's share of the light around and its crease shade.
+        if let Some(&(level, shade)) = SHADOW_LIGHT.get(self.shadow_light as usize).filter(|_| self.shadow_light > 0) {
+            put("VICTORY_AMBIENT", level);
+            put("VICTORY_AMBIENT_SHADE", shade);
+        }
+
         // Easy graphics' texture quality, over the mode's and Lite mode's caps.
         if let Some(cap) = [512u32, 1024, 2048, 16384].into_iter().find(|&c| c == self.texture_max) {
             put("VICTORY_TEXTURE_MAX_SIZE", &cap.to_string());
@@ -1878,6 +1889,12 @@ impl Profile {
 
 /// OdysseyVI 1.1: the community fixes the launcher can switch: key, variable, value when on.
 /// (Timed screenshots are the launcher's own and set nothing.)
+/// OdysseyVI 1.1.3B11: Easy graphics' shadow levels, `(VICTORY_AMBIENT, VICTORY_AMBIENT_SHADE)`:
+/// the share of the light around that the stand-in for the traced bounce light gives a point
+/// (0.8 in the baseline), and how much creases darken it (strength, radius in metres; 1, 0.6).
+/// Only without ray tracing, where the stand-in is on; with it, the game's own light.
+pub const SHADOW_LIGHT: [(&str, &str); 3] = [("0.8", "1,0.6"), ("1.15", "0.75,0.6"), ("1.5", "0.5,0.6")];
+
 pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("bcpack_fixes", "VICTORY_BCPACK_FIXES", "1"),
     ("oom_retry", "VICTORY_TEXTURE_OOM_RETRY", "1"),
@@ -1924,6 +1941,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("full_copy_back", "VICTORY_WC_NO_BACK", "0"),
     // OdysseyVI 1.1.3B10: holding R mashes it (hotwiring).
     ("mash_r", "VICTORY_MASH_KEYS", "R"),
+    // OdysseyVI 1.1.3B11: F6 switches precise sticks (lockpicking, hotwiring).
+    ("precise_sticks", "VICTORY_PRECISE_KEY", "F6"),
 ];
 
 pub fn launcher_dir() -> PathBuf {
@@ -2169,6 +2188,18 @@ mod tests {
         assert_eq!(val_with_dlss(&p, "VICTORY_OUTPUT", false).as_deref(), Some("1280x720"));
         assert_eq!(val_with_dlss(&p, "VICTORY_OWN_UPSCALER", false).as_deref(), Some("fallback"));
         assert_eq!(val_with_dlss(&p, "VICTORY_TEXTURE_MAX_SIZE", false).as_deref(), Some("1024"));
+    }
+
+    #[test]
+    fn easy_shadows_light_the_stand_in() {
+        let mut p = Profile::default();
+        assert_eq!(val_with_dlss(&p, "VICTORY_AMBIENT", true).as_deref(), Some("0.8"));
+        assert_eq!(val_with_dlss(&p, "VICTORY_AMBIENT_SHADE", true), None);
+        p.shadow_light = 2;
+        assert_eq!(val_with_dlss(&p, "VICTORY_AMBIENT", true).as_deref(), Some("1.5"));
+        assert_eq!(val_with_dlss(&p, "VICTORY_AMBIENT_SHADE", true).as_deref(), Some("0.5,0.6"));
+        p.shadow_light = 9;
+        assert_eq!(val_with_dlss(&p, "VICTORY_AMBIENT", true).as_deref(), Some("0.8"));
     }
 
     #[test]

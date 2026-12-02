@@ -1,3 +1,18 @@
+# OdysseyVI 1.1.3B11 (beta)
+
+- **F6 for lockpicking and hotwiring** (Community fixes → Smoothness, off until turned on):
+  the two-ring minigames want each stick held at one point. Press F6 when the rings appear and
+  the mouse moves the right stick to a place and leaves it there (look only turns while the mouse
+  moves), and A/D walk the left stick round its ring in 4° steps, on each press and each of
+  Windows' key repeats, staying put when let go; W/S do nothing meanwhile. F6 again puts mouse
+  look and walking back. `VICTORY_PRECISE_KEY` takes another key (names as in the keys file).
+- **Easy graphics → Shadows: Game, Lighter, Lightest.** Without ray tracing the game's bounce
+  light finds nothing, and OdysseyVI's stand-in for it fills shaded places from the light on
+  screen at 0.8 of it, with creases darkened at full strength: shadows came out too dark.
+  Lighter gives them 1.15 of it with creases at 0.75, Lightest 1.5 with creases at 0.5
+  (`VICTORY_AMBIENT`, `VICTORY_AMBIENT_SHADE`). Sunlit places stay as they are, and no pipeline
+  is rebuilt. With ray tracing on, the game's own light, as before.
+
 # OdysseyVI 1.1.3B10 (beta)
 
 - **Hold R to mash (easier hotwiring)** (Community fixes → Smoothness, off until turned on):
