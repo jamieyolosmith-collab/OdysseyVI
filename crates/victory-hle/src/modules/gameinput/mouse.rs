@@ -540,6 +540,9 @@ pub(super) struct Grab {
     capture: Capture,
     /// The cursor is hidden and kept in the window.
     held: bool,
+    /// OdysseyVI 1.1.3B12: how far the cursor went from the centre since the tick before, while
+    /// held ([`Grab::take_moved`]).
+    moved: (i32, i32),
 }
 
 impl Grab {
@@ -563,6 +566,7 @@ impl Grab {
         let release = letting_go_mode(|vk| desktop.down(vk), esc_releases);
         let held = BUTTONS.into_iter().filter(|&vk| desktop.down(vk)).collect();
         let buttons = self.capture.step(area.is_some(), inside, release, held);
+        let was_held = self.held;
         match (&buttons, area) {
             (Some(_), Some(area)) => {
                 if !self.held {
@@ -578,6 +582,10 @@ impl Grab {
                 // something let the clip go between two ticks. The view
                 // turns by raw motion, which this does not change.
                 let centre = area.centre();
+                if let Some(at) = at.filter(|_| was_held) {
+                    self.moved.0 += at.0 - centre.0;
+                    self.moved.1 += at.1 - centre.1;
+                }
                 if at != Some(centre) {
                     desktop.put_cursor(centre);
                 }
@@ -594,6 +602,12 @@ impl Grab {
 
     pub fn held(&self) -> bool {
         self.held
+    }
+
+    /// OdysseyVI 1.1.3B12: the cursor's motion since the last call (screen pixels, down
+    /// positive), from where each tick found it before putting it back at the centre.
+    pub fn take_moved(&mut self) -> (i32, i32) {
+        std::mem::take(&mut self.moved)
     }
 }
 
@@ -878,12 +892,16 @@ mod host {
     /// many reports came, so a log shows which it was.
     fn run(hwnd: HWND) {
         const QUIET: Duration = Duration::from_secs(2);
+        const CURSOR_AFTER: Duration = Duration::from_millis(150);
         const SAY_EVERY: Duration = Duration::from_secs(10);
         let mut grab = Grab::default();
         let mut last: Option<Instant> = None;
         let mut heard = (Instant::now(), 0u64);
         let mut said = (Instant::now(), 0u64, 0u64);
         let mut again = 0u32;
+        // OdysseyVI 1.1.3B12: the last raw report seen, and the cursor's motion taken instead.
+        let mut raw_at = (Instant::now(), 0u64);
+        let mut by_cursor = (0u64, 0u64, false);
         loop {
             let wait = last.map_or(Duration::ZERO, |at| TICK.saturating_sub(at.elapsed()));
             // SAFETY: waits for this thread's messages or the time; the
@@ -918,6 +936,34 @@ mod host {
             });
             let buttons = grab.tick_mode(&mut Win32, WANTED.load(Ordering::Relaxed), *ESC_RELEASES);
             let reports = REPORTS.load(Ordering::Relaxed);
+            // OdysseyVI 1.1.3B12: the raw reports stop now and then while the cursor still moves
+            // (a log had 40 s of none, keys pressed all along, registering again each 2 s no
+            // help: something else in the process takes them). The cursor is put back at the
+            // centre every tick, so where each tick finds it is the mouse's motion too: with no
+            // raw report for [`CURSOR_AFTER`], that turns the view instead (pointer speed and
+            // Windows' acceleration in it), until raw reports come again.
+            let cursor = grab.take_moved();
+            if reports != raw_at.1 {
+                raw_at = (Instant::now(), reports);
+                if by_cursor.2 {
+                    by_cursor.2 = false;
+                    tracing::info!(ticks = by_cursor.0, travel = by_cursor.1, "raw mouse reports again: the view turns by them");
+                    by_cursor = (0, 0, false);
+                }
+            } else if grab.held() && cursor != (0, 0) && raw_at.0.elapsed() >= CURSOR_AFTER {
+                DX.fetch_add(cursor.0, Ordering::Relaxed);
+                DY.fetch_add(cursor.1, Ordering::Relaxed);
+                by_cursor.0 += 1;
+                by_cursor.1 += u64::from(cursor.0.unsigned_abs() + cursor.1.unsigned_abs());
+                if !by_cursor.2 {
+                    by_cursor.2 = true;
+                    static TIMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                    let times = TIMES.fetch_add(1, Ordering::Relaxed) + 1;
+                    if times <= 20 || times.is_power_of_two() {
+                        tracing::info!(times, "no raw mouse report while the cursor moves: the view turns by the cursor's motion");
+                    }
+                }
+            }
             if reports != heard.1 || !grab.held() {
                 heard = (Instant::now(), reports);
             } else if !hwnd.is_null() && heard.0.elapsed() >= QUIET {

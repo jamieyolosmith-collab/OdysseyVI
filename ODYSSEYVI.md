@@ -1,3 +1,13 @@
+# OdysseyVI 1.1.3B13 (beta)
+
+- **Mouse look keeps working when the raw mouse reports stop.** Your last log had the mouse
+  taken but no raw report for up to 40 s at a time while keys were being pressed, and
+  registering for them again every 2 s didn't bring them back (something else in the game's
+  process takes them). The cursor is put back in the middle of the window every 4 ms anyway, so
+  how far it got from there is the mouse's motion too: after 150 ms with no raw report, the view
+  turns by that instead, until raw reports come again. Windows' pointer speed and "Enhance
+  pointer precision" affect it while it's in use. The log says each time it takes over.
+
 # OdysseyVI 1.1.3B12 (beta)
 
 - **The session summary's tip goes a step down from the texture quality you have** (it said
