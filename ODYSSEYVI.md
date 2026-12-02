@@ -1,3 +1,12 @@
+# OdysseyVI 1.1.3B20 (beta)
+
+- **More generated frames** (Community fixes → Smoothness, off until turned on): with frame
+  generation (FSR 3) on, a tester's run had a generated picture before only about 42 of 100
+  frames: the game's work is turned into graphics card work on several threads, so a frame's
+  depth and motion were often not copied yet when it was shown (5,258 presents with none, 4,974
+  copies replaced unused). With this, a present waits up to 8 ms for them
+  (`VICTORY_FSR_FG_WAIT_MS`, at most 16).
+
 # OdysseyVI 1.1.3B19 (beta)
 
 - **Q no longer brakes in a car.** The default keys had the bicycle's front brake on Q after the

@@ -1955,6 +1955,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     // OdysseyVI 1.1.3B17: only the ocean's two maps copied back (the ground around the player
     // went missing on the beach: a test of the two small kinds).
     ("ocean_maps_only", "VICTORY_TEXTURE_BACK", "256x256f41,256x256f16"),
+    // OdysseyVI 1.1.3B20: frame generation waits a little for the frame's depth and motion.
+    ("fg_wait", "VICTORY_FSR_FG_WAIT_MS", "8"),
 ];
 
 pub fn launcher_dir() -> PathBuf {

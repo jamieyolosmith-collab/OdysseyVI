@@ -680,6 +680,44 @@ pub(crate) fn copy_inputs(
         COUNTS[C_REPLACED].fetch_add(1, Relaxed);
     }
     copies.submitted = Some(snap);
+    drop(copies);
+    COPIED.notify_all();
+}
+
+/// OdysseyVI 1.1.3B20: told when a copy is submitted ([`take_copy`]).
+static COPIED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// OdysseyVI 1.1.3B20 (`VICTORY_FSR_FG_WAIT_MS`, 0 to 16; unset: 0): how long a present with
+/// no copy yet waits for one. Lists are translated on several threads (`VICTORY_THIN`), so the
+/// list with a frame's upscaling can be done after that frame's present: a tester's run had
+/// 5,258 presents with no copy and 4,974 copies replaced by the next before any present took
+/// them, and a generated picture before only 42 of 100 frames.
+fn copy_wait() -> Duration {
+    static MS: OnceLock<u64> = OnceLock::new();
+    Duration::from_millis(*MS.get_or_init(|| {
+        let ms = std::env::var("VICTORY_FSR_FG_WAIT_MS").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0).min(16);
+        if ms > 0 {
+            tracing::info!(ms, "FidelityFX frame generation: a present with no copy of depth and motion yet waits this long for one (VICTORY_FSR_FG_WAIT_MS)");
+        }
+        ms
+    }))
+}
+
+/// The newest submitted copy, waiting up to [`copy_wait`] for one.
+fn take_copy() -> Option<Snap> {
+    let mut copies = lock(&COPIES);
+    let wait = copy_wait();
+    if copies.submitted.is_none() && !wait.is_zero() {
+        let until = Instant::now() + wait;
+        while copies.submitted.is_none() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            copies = COPIED.wait_timeout(copies, left).unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
+    copies.submitted.take()
 }
 
 /// Whether `a` was made for copies of `b` (same size, format, levels).
@@ -1012,7 +1050,7 @@ pub(crate) fn plan(device: &ID3D12Device, shape: Shape, now: Instant) -> Planned
     if state.shape != shape {
         return Planned::Remake;
     }
-    let snap = lock(&COPIES).submitted.take();
+    let snap = take_copy();
     let arrived = state.pace.arrive(now);
     let Some(snap) = snap else {
         // A frame without an upscaling (menus, loading, video).
