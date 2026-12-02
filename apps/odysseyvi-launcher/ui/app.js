@@ -1285,13 +1285,13 @@
     const rtOn = !!p.bvh_ray_tracing || !!p.reflections;
     const cap = p.fps_cap || 0;
     // Frame generation's amount (1.1.3B21): Off, Low (FSR 3), Medium (FSR 3 waiting for every
-    // frame's depth and motion), High and Extreme (Lossless Scaling 3x and 4x, FSR 3 off: the two
+    // frame's depth and motion), High and Extreme (Lossless Scaling 4x and 8x, FSR 3 off: the two
     // don't go together).
     p.community = p.community || {};
     p.lossless = p.lossless || { multiplier: 2, start_with_game: false };
     const lsReady = !!(st.lossless && st.lossless.installed);
     const lsOn = !!(p.lossless.start_with_game && lsReady);
-    const fgNow = lsOn ? ((p.lossless.multiplier || 2) >= 4 ? "extreme" : "high")
+    const fgNow = lsOn ? ((p.lossless.multiplier || 2) >= 6 ? "extreme" : "high")
       : !p.frame_gen ? "off" : p.community.fg_wait ? "medium" : "low";
     const fgLevels = [["off", true], ["low", true], ["medium", true], ["high", lsReady], ["extreme", lsReady]];
     const fgApply = (k) => {
@@ -1300,7 +1300,7 @@
       p.community.fg_wait = k === "medium";
       p.lossless.start_with_game = ls;
       if (ls) {
-        p.lossless.multiplier = k === "extreme" ? 4 : 3;
+        p.lossless.multiplier = k === "extreme" ? 8 : 4;
         // Written once the profile with the new multiplier is saved.
         setTimeout(() => { saveNow(false).then(() => invoke("lossless_write")).catch(() => {}); }, 0);
       }

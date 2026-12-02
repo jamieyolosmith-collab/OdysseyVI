@@ -3,10 +3,10 @@
 - **Easy graphics → Frame generation: Off, Low, Medium, High, Extreme.** Low is FSR 3 (one
   generated picture per real frame when the frame's data is ready), Medium FSR 3 with "More
   generated frames" (one before nearly every frame, up to 8 ms more delay), High and Extreme
-  Lossless Scaling 3× and 4× (FSR 3 off with them; Lossless Scaling must be installed from
+  Lossless Scaling 4× and 8× (FSR 3 off with them; Lossless Scaling must be installed from
   Steam). FSR 3 makes one picture a frame at most. Input answers at the real rate whatever the
   level; past Medium the delay barely grows, and the screen is the limit: at about 20 real
-  frames a second High fills 60 Hz, Extreme is for 75 Hz and faster screens.
+  frames a second High fills an 80 Hz screen and Extreme a 160 Hz one; past the refresh rate nothing more is seen.
 
 # OdysseyVI 1.1.3B20 (beta)
 
