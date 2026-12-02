@@ -994,6 +994,13 @@ impl Profile {
         put("VICTORY_TITLE_PRIORITIES", "0");
         put("VICTORY_SHOW_AFTER", "1");
         put("VICTORY_AMBIENT", "0.8");
+        // OdysseyVI 1.1.3B18: the 128x128 R16G16_UINT textures shaders write are no longer copied
+        // back into title memory (the ocean's three maps still are). Copying by kind brought back
+        // one that looks to be the terrain's page table (an unordered texture of that size and
+        // format; foxhound 39e33eb): the ground's most detailed section, the one under the
+        // player, broke into a black mirror on a tester's beach, and only there. Community
+        // fixes "Test: missing ground on beaches" leaves out the 64x64 kind too.
+        put("VICTORY_TEXTURE_BACK", "256x256f41,256x256f16,64x64f16");
         put(
             "VICTORY_D3D12_DRED",
             if self.dred_light { "light" } else { "0" },
@@ -2193,6 +2200,14 @@ mod tests {
         assert_eq!(val_with_dlss(&p, "VICTORY_OUTPUT", false).as_deref(), Some("1280x720"));
         assert_eq!(val_with_dlss(&p, "VICTORY_OWN_UPSCALER", false).as_deref(), Some("fallback"));
         assert_eq!(val_with_dlss(&p, "VICTORY_TEXTURE_MAX_SIZE", false).as_deref(), Some("1024"));
+    }
+
+    #[test]
+    fn the_terrain_kind_is_not_copied_back() {
+        let mut p = Profile::default();
+        assert_eq!(val_with_dlss(&p, "VICTORY_TEXTURE_BACK", true).as_deref(), Some("256x256f41,256x256f16,64x64f16"));
+        p.community.insert("ocean_maps_only".into(), true);
+        assert_eq!(val_with_dlss(&p, "VICTORY_TEXTURE_BACK", true).as_deref(), Some("256x256f41,256x256f16"));
     }
 
     #[test]

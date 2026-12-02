@@ -1,3 +1,15 @@
+# OdysseyVI 1.1.3B18 (beta)
+
+- **The ground under you on beaches should stay put.** The section of ground you stood on (the
+  game's most detailed one) broke into a black mirror showing the sea, and only that one. The
+  graphics card's 128x128 R16G16_UINT textures were being copied back into the game's memory
+  every frame because the ocean has maps of that sort too; one of that size and format looks to
+  be the terrain's page table, the map of which ground tile goes where, and copying it back put
+  an old or scrambled one in its place. They're no longer copied back (`VICTORY_TEXTURE_BACK`
+  is now the ocean's three maps); boats float on those and are unchanged.
+- The radio is on **Q** in a vehicle already (tap: next station; hold: the radio wheel), and on
+  comma, period and the mouse wheel.
+
 # OdysseyVI 1.1.3B17 (beta)
 
 - **The mouse is taken as soon as the game is in front, no click needed.** It used to wait for a
