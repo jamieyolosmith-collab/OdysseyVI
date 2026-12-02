@@ -1,3 +1,11 @@
+# OdysseyVI 1.1.3B16 (beta)
+
+- **The mouse's log line says whether its motion reached the game.** A tester's mouse turned
+  nothing on foot or in a car while its raw reports came in (800 every 10 s). The line every
+  10 s now also counts the polls that put the stand-in pad's right stick off centre and the
+  game's reads of that pad: motion with no stick says the look lost it; stick with no reads says
+  the game is reading something else.
+
 # OdysseyVI 1.1.3B15 (beta)
 
 - **Fix black sand and roads that stay black** (Community fixes → Picture, off until turned on;

@@ -642,6 +642,8 @@ mod host {
     static WHEEL: AtomicI32 = AtomicI32::new(0);
     /// OdysseyVI 1.1.3B5: raw mouse reports read, and motion in them, since the start.
     static REPORTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// OdysseyVI 1.1.3B16: polls that put the right stick off centre by the mouse.
+    static STICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     static TRAVEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     /// No pad is connected (the pad poll says so).
     static WANTED: AtomicBool = AtomicBool::new(false);
@@ -733,9 +735,14 @@ mod host {
             }
             let frame = PAD_FRAME.load(Ordering::Relaxed);
             let dt_us = PAD_DT_US.load(Ordering::Relaxed);
+            let stick = self.look.step(now, frame, dt_us, moved);
+            // OdysseyVI 1.1.3B16: for the log's line every 10 s (what the view was turned by).
+            if stick != (0.0, 0.0) {
+                STICKS.fetch_add(1, Ordering::Relaxed);
+            }
             Mouse {
                 buttons,
-                stick: self.look.step(now, frame, dt_us, moved),
+                stick,
                 raw: moved,
                 wheel,
             }
@@ -898,6 +905,7 @@ mod host {
         let mut last: Option<Instant> = None;
         let mut heard = (Instant::now(), 0u64);
         let mut said = (Instant::now(), 0u64, 0u64);
+        let mut said_more = (0u64, 0u64);
         let mut again = 0u32;
         // OdysseyVI 1.1.3B12: the last raw report seen, and the cursor's motion taken instead.
         let mut raw_at = (Instant::now(), 0u64);
@@ -980,12 +988,20 @@ mod host {
             }
             if grab.held() && said.0.elapsed() >= SAY_EVERY {
                 let travel = TRAVEL.load(Ordering::Relaxed);
+                // OdysseyVI 1.1.3B16: and whether that reached the game: the polls that put the
+                // stand-in pad's right stick off centre, and the game's reads of that pad (none:
+                // it reads something else, and the view turns by nothing of ours).
+                let (sticks, pad_reads) = (STICKS.load(Ordering::Relaxed), PAD_FRAME.load(Ordering::Relaxed));
                 tracing::info!(
                     reports = reports - said.1,
                     travel = travel - said.2,
                     registered_again = again,
+                    stick_off_centre = sticks - said_more.0,
+                    pad_reads = pad_reads - said_more.1,
+                    precise = victory_core::pad::precise(),
                     "raw mouse reports while taken, the last 10 s (motion in counts)"
                 );
+                said_more = (sticks, pad_reads);
                 said = (Instant::now(), reports, travel);
             }
             if grab.held() != was {
