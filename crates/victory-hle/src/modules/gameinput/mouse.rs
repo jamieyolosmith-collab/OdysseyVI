@@ -458,6 +458,11 @@ pub(super) struct Capture {
     left_was_down: bool,
     /// The click that took the mouse presses nothing.
     swallow: bool,
+    /// OdysseyVI 1.1.3B17: taken without a click whenever the title's window is in front with the
+    /// cursor in it ([`Grab::taking_on_focus`]), unless a letting-go key let it go there.
+    auto: bool,
+    /// A letting-go key let the mouse go while the window stayed in front: a click takes it again.
+    let_go: bool,
 }
 
 impl Capture {
@@ -475,11 +480,21 @@ impl Capture {
         let clicked = left && !self.left_was_down;
         self.left_was_down = left;
         self.swallow &= left;
-        if !title || release {
+        if !title {
             self.taken = false;
+            self.let_go = false;
+        } else if release {
+            self.taken = false;
+            self.let_go = true;
         } else if !self.taken && clicked && inside {
             self.taken = true;
             self.swallow = true;
+            self.let_go = false;
+        } else if !self.taken && self.auto && !self.let_go && inside {
+            // OdysseyVI 1.1.3B17: a tester never clicked into the window after starting (the
+            // game in front, full screen), so the mouse was never taken and turned nothing for
+            // minutes; one click (a punch, as it happened) brought it.
+            self.taken = true;
         }
         if !self.taken {
             return None;
@@ -602,6 +617,13 @@ impl Grab {
 
     pub fn held(&self) -> bool {
         self.held
+    }
+
+    /// OdysseyVI 1.1.3B17: the mouse is taken whenever the title's window is in front with the
+    /// cursor in it, with no click needed; a letting-go key still lets it go until a click.
+    pub fn taking_on_focus(mut self) -> Self {
+        self.capture.auto = true;
+        self
     }
 
     /// OdysseyVI 1.1.3B12: the cursor's motion since the last call (screen pixels, down
@@ -901,7 +923,7 @@ mod host {
         const QUIET: Duration = Duration::from_secs(2);
         const CURSOR_AFTER: Duration = Duration::from_millis(150);
         const SAY_EVERY: Duration = Duration::from_secs(10);
-        let mut grab = Grab::default();
+        let mut grab = Grab::default().taking_on_focus();
         let mut last: Option<Instant> = None;
         let mut heard = (Instant::now(), 0u64);
         let mut said = (Instant::now(), 0u64, 0u64);
@@ -1117,6 +1139,24 @@ mod tests {
         // A long stop (a loading screen) does not stretch it for good.
         pace.look(60_000_000);
         assert!(pace.interval() <= Duration::from_millis(500));
+    }
+
+    #[test]
+    fn taking_on_focus_needs_no_click_but_a_letting_go_key_holds() {
+        let mut c = Capture { auto: true, ..Capture::default() };
+        // In front with the cursor in: taken at once, no click.
+        assert_eq!(c.step(true, true, false, vec![]), Some(vec![]));
+        // A letting-go key: let go, and not taken again while in front...
+        assert_eq!(c.step(true, true, true, vec![]), None);
+        assert_eq!(c.step(true, true, false, vec![]), None);
+        // ... until a click in the window (which presses nothing).
+        assert_eq!(c.step(true, true, false, vec![LEFT]), Some(vec![]));
+        // Away and back: taken again with no click.
+        assert_eq!(c.step(false, true, false, vec![]), None);
+        assert_eq!(c.step(true, true, false, vec![]), Some(vec![]));
+        // Not with the cursor outside the window.
+        let mut c = Capture { auto: true, ..Capture::default() };
+        assert_eq!(c.step(true, false, false, vec![]), None);
     }
 
     #[test]

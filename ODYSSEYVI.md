@@ -1,3 +1,15 @@
+# OdysseyVI 1.1.3B17 (beta)
+
+- **The mouse is taken as soon as the game is in front, no click needed.** It used to wait for a
+  left click inside the window; a tester's log had the game in front for five minutes with the
+  mouse never taken, so moving it turned nothing (one punch later, it worked: that was the
+  "works after a while" too). It's taken whenever the game's window is in front with the cursor
+  in it; Alt-Tab and the other letting-go keys still let it go, and after those a click takes it
+  back.
+- **Community fixes → Picture → "Test: missing ground on beaches"**: copies back only the
+  ocean's two maps, not the two smaller kinds that may be the ground around the player (the
+  sand under Jason vanished and showed the sea).
+
 # OdysseyVI 1.1.3B16 (beta)
 
 - **The mouse's log line says whether its motion reached the game.** A tester's mouse turned

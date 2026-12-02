@@ -1945,6 +1945,9 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("precise_sticks", "VICTORY_PRECISE_KEY", "F6"),
     // OdysseyVI 1.1.3B15: textures streamed in through a second view of their pages (black sand).
     ("alias_textures", "VICTORY_ALIAS_TEXTURES", "1"),
+    // OdysseyVI 1.1.3B17: only the ocean's two maps copied back (the ground around the player
+    // went missing on the beach: a test of the two small kinds).
+    ("ocean_maps_only", "VICTORY_TEXTURE_BACK", "256x256f41,256x256f16"),
 ];
 
 pub fn launcher_dir() -> PathBuf {
