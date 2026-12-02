@@ -1922,6 +1922,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("mouse_with_pads", "VICTORY_MOUSE_WITH_PADS", "1"),
     // OdysseyVI 1.1.3B4: every shader write copied back (and the two size limits left out, above).
     ("full_copy_back", "VICTORY_WC_NO_BACK", "0"),
+    // OdysseyVI 1.1.3B10: holding R mashes it (hotwiring).
+    ("mash_r", "VICTORY_MASH_KEYS", "R"),
 ];
 
 pub fn launcher_dir() -> PathBuf {

@@ -1,3 +1,12 @@
+# OdysseyVI 1.1.3B10 (beta)
+
+- **Hold R to mash (easier hotwiring)** (Community fixes → Smoothness, off until turned on):
+  holding R presses it again on each of Windows' key repeats, about 30 times a second, so
+  hotwiring and other tap-fast prompts don't need frantic tapping. The presses go through the
+  game's own keyboard events, like every key press (not from a thread of OdysseyVI's, which is
+  what brought "Controller disconnected" with smooth steering). `VICTORY_MASH_KEYS` takes other
+  keys too (names as in the keys file, comma separated).
+
 # OdysseyVI 1.1.3B9 (beta)
 
 - **The menu's list of pages scrolls** when it doesn't fit the window; the title and the button

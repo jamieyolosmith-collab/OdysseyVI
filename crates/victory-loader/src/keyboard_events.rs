@@ -814,7 +814,21 @@ unsafe fn translate(me: &Relay, e: &Event) {
     }
     match e.kind {
         7 => {
-            if held.iter().any(|h| h.key == key) {
+            if let Some(h) = held.iter().find(|h| h.key == key) {
+                // OdysseyVI 1.1.3B10 (`VICTORY_MASH_KEYS`, e.g. `R`): a key held down that Windows
+                // repeats (about 30 a second, after its repeat delay) presses its button again on
+                // each repeat: holding it mashes, for hotwiring and other tap-fast prompts. Sent
+                // here, on the title's thread in its own event broadcast, as every press is (the
+                // steering ramp's steps from a thread of ours brought "Controller disconnected").
+                // Only a button that this key alone holds down.
+                if !h.axis && mash_key(key) && held.iter().filter(|x| x.source == h.source).count() == 1 {
+                    let source = h.source;
+                    send(source, 11, 0.0);
+                    send(source, 7, 1.0);
+                    if MASHED.fetch_add(1, Ordering::Relaxed) == 0 {
+                        tracing::info!(target: "keyboard_events", key = format_args!("{key:#x}"), source = format_args!("{source:#x}"), "a held key mashes its button on each repeat (VICTORY_MASH_KEYS)");
+                    }
+                }
                 return;
             }
             if let Some((id, source, axis, value)) = resolve_active_source(base, &actions) {
@@ -852,6 +866,21 @@ unsafe fn translate(me: &Relay, e: &Event) {
         }
         _ => {}
     }
+}
+
+/// Presses sent by a held key's repeats ([`mash_key`]) since the start.
+static MASHED: AtomicU64 = AtomicU64::new(0);
+
+/// OdysseyVI 1.1.3B10: whether held `key` mashes its button (`VICTORY_MASH_KEYS`: key names
+/// as in the keys file, comma separated; none by default).
+fn mash_key(key: u32) -> bool {
+    static KEYS: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| {
+        std::env::var("VICTORY_MASH_KEYS")
+            .map(|v| v.split(',').filter_map(|n| key_code(n.trim())).collect())
+            .unwrap_or_default()
+    })
+    .contains(&key)
 }
 
 fn parse_binds(spec: &str) -> Vec<(u32, u32, u32)> {
