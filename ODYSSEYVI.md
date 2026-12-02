@@ -1,3 +1,11 @@
+# OdysseyVI 1.1.3B19 (beta)
+
+- **Q no longer brakes in a car.** The default keys had the bicycle's front brake on Q after the
+  radio, and where the radio action isn't live the bike brake took Q, which in a car is the
+  brake/reverse trigger. Q is now the radio (tap: next station; hold: the radio wheel) and cover
+  on foot. New installs and "Reset" get it; an existing keys file is changed in Controls (remove
+  "INPUT_VEH_PUSHBIKE_FRONT_BRAKE" from Q).
+
 # OdysseyVI 1.1.3B18 (beta)
 
 - **The ground under you on beaches should stay put.** The section of ground you stood on (the
