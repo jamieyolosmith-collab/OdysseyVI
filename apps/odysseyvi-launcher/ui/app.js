@@ -3324,7 +3324,15 @@
     if (m.textures_waiting_most) lines.push(fmt(U.textures, { n: m.textures_waiting_most.toLocaleString() }));
     if (m.ram_free_low != null) lines.push(fmt(U.ram, { free: m.ram_free_low.toFixed(1) }));
     const tips = [];
-    if ((m.over_vram_pct || 0) >= 20 || (m.textures_waiting_most || 0) >= 2000) tips.push(U.tipTextures);
+    // 1.1.3B11: a step down from the texture quality set now (it said Medium even on Low); on
+    // Low, the card memory fixes not yet on.
+    if ((m.over_vram_pct || 0) >= 20 || (m.textures_waiting_most || 0) >= 2000) {
+      const tex = (st.profile && st.profile.texture_max) || 0;
+      const lower = tex === 1024 ? 512 : tex === 512 ? 0 : 1024;
+      const fixes = ["empty_blocks", "sweep_fast", "squeeze_old"];
+      if (lower) tips.push(fmt(U.tipTextures, { level: S.easy.texOpts[lower] }));
+      else if (!fixes.every((k) => st.profile && st.profile.community && st.profile.community[k])) tips.push(U.tipVram);
+    }
     if (m.ram_free_low != null && m.ram_free_low < 2) tips.push(U.tipRam);
     choose({
       iconName: "info",

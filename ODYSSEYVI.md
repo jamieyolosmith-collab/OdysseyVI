@@ -1,3 +1,9 @@
+# OdysseyVI 1.1.3B12 (beta)
+
+- **The session summary's tip goes a step down from the texture quality you have** (it said
+  Medium even on Low). On Low it points to the three Graphics card memory fixes instead, when
+  they aren't all on.
+
 # OdysseyVI 1.1.3B11 (beta)
 
 - **F6 for lockpicking and hotwiring** (Community fixes → Smoothness, off until turned on):

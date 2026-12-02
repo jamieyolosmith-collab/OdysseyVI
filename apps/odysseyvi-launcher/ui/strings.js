@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B11",
+    version: "1.1.3B12",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -425,7 +425,8 @@ window.STR = {
     vram: "The graphics card was over its memory budget {pct}% of that time (up to {used} GB of {budget} GB).",
     textures: "Up to {n} textures waited for room on the card at once.",
     ram: "Your PC's memory went down to {free} GB free.",
-    tipTextures: "Tip: Texture quality Medium on Easy graphics gives textures more room on the card.",
+    tipTextures: "Tip: Texture quality {level} on Easy graphics gives textures more room on the card.",
+    tipVram: "Tip: textures are already on Low, so the rest of the card's memory is the squeeze. Turn on the three fixes under Community fixes → Graphics card memory; a lower Resolution on Easy graphics also frees some.",
     tipRam: "Tip: close browsers, Discord and other apps before playing to give the game more memory.",
     close: "Close",
     easy: "Easy graphics",
