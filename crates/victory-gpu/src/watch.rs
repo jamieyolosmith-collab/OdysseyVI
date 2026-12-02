@@ -3401,12 +3401,103 @@ pub fn title_memory_written(at: usize, len: usize, pages: bool) {
     crate::descriptor::host::page_written(at, len);
 }
 
+/// OdysseyVI 1.1.3B15 (from crbns/victory-tapin r35, GPL-3.0; first found by crossducking,
+/// RAZDA4A-XEN 75333d7b): whether a write through one address of physical pages the title shows
+/// at other addresses too makes the placed textures at those others due again
+/// (`VICTORY_ALIAS_TEXTURES=1`; off by default: only the address written). The title streams
+/// textures into memory through a temporary second view of the pages, and the placed texture at
+/// the lasting view was never told, so sand, asphalt and vehicle parts stayed black for
+/// 500-3,800 frames. Covers DirectStorage reads to plain addresses ([`written_at_aliases`]),
+/// views mapped over pages shown elsewhere ([`views_mapped`]) and views unmapped or remapped
+/// (`title_memory_changed`).
+pub(crate) fn alias_textures() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("VICTORY_ALIAS_TEXTURES").is_some_and(|v| v == "1");
+        if on {
+            tracing::info!("a write through one view of pages the title shows at others too makes the textures at those due again (VICTORY_ALIAS_TEXTURES=1)");
+        }
+        on
+    })
+}
+
+/// [`alias_textures`]: times other addresses of written, mapped or changed pages were told to
+/// the placed textures, and the 64 KiB pages told; since the start.
+pub(crate) static ALIAS_TEXTURES: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// Says [`ALIAS_TEXTURES`] at the 1st, 2nd, 4th, 8th ... time.
+fn said_aliases() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let times = ALIAS_TEXTURES[0].load(Relaxed);
+    if times.is_power_of_two() && times >= 1 {
+        tracing::info!(times, pages = ALIAS_TEXTURES[1].load(Relaxed), "other addresses of the same pages told to their textures, since the start (VICTORY_ALIAS_TEXTURES)");
+    }
+}
+
+/// Runs of consecutive 64 KiB pages (`pages` sorted, deduplicated), as `(start, bytes)`.
+fn page_runs(pages: &[usize]) -> Vec<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for &page in pages {
+        match runs.last_mut() {
+            Some((start, bytes)) if *start + *bytes == page => *bytes += BLOCK,
+            _ => runs.push((page, BLOCK)),
+        }
+    }
+    runs
+}
+
+/// The placed textures at the other addresses of the pages of `[at, at + len)` that the title
+/// shows elsewhere too are told those pages changed ([`alias_textures`]).
+fn tell_aliases(at: usize, len: usize) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if len == 0 || !alias_textures() {
+        return;
+    }
+    let mut pages: Vec<usize> = crate::inplace::shown_elsewhere(at & !(BLOCK - 1), at.saturating_add(len))
+        .into_iter()
+        .flat_map(|(_, others)| others)
+        .map(|page| page & !(BLOCK - 1))
+        .collect();
+    if pages.is_empty() {
+        return;
+    }
+    pages.sort_unstable();
+    pages.dedup();
+    ALIAS_TEXTURES[0].fetch_add(1, Relaxed);
+    ALIAS_TEXTURES[1].fetch_add(pages.len() as u64, Relaxed);
+    for (start, bytes) in page_runs(&pages) {
+        crate::descriptor::host::remapped(start, bytes);
+    }
+    said_aliases();
+}
+
+/// The runtime wrote title memory `[at, at + len)` through the kernel (a DirectStorage read to a
+/// plain address, the bytes there now): the placed textures at the other addresses of those pages
+/// are told too (`VICTORY_ALIAS_TEXTURES=1`; nothing otherwise). The address written itself is
+/// told by the caller.
+pub fn written_at_aliases(at: usize, len: usize) {
+    tell_aliases(at, len);
+}
+
 /// The runtime mapped a view of the physical bytes `[offset, offset + len)`
 /// of `section` (`crate::inplace::title_memory_view`): the view is
 /// writable, so the same bytes guarded at another view must be checked
 /// again - and are, the pages noted written, which also has the next check
 /// guard the new view ([`cover`]).
 pub(crate) fn views_mapped(section: usize, offset: u64, len: usize) {
+    // OdysseyVI 1.1.3B15: bytes shown at several views now: the placed textures at every one of
+    // them are told (`VICTORY_ALIAS_TEXTURES=1`), the bytes a temporary view wrote included.
+    if alias_textures() {
+        let ranges = crate::inplace::views_of_section(section, offset, len);
+        if ranges.len() >= 2 {
+            ALIAS_TEXTURES[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            for &(at, n) in &ranges {
+                ALIAS_TEXTURES[1].fetch_add(n.div_ceil(BLOCK) as u64, std::sync::atomic::Ordering::Relaxed);
+                crate::descriptor::host::remapped(at, n);
+            }
+            said_aliases();
+        }
+    }
     if !view_guard() {
         return;
     }
@@ -3776,6 +3867,10 @@ fn title_memory_changed(at: usize, len: usize) -> std::sync::RwLockWriteGuard<'s
     // A placed texture there arrives, goes or changes with no descriptor
     // written.
     crate::descriptor::host::remapped(at, len);
+    // OdysseyVI 1.1.3B15: and so may one at another view of the same pages, which keeps what a
+    // view going now wrote (`VICTORY_ALIAS_TEXTURES=1`): told before the views are forgotten,
+    // after which nothing says where else they show.
+    tell_aliases(at, len);
     // The views the runtime told us of there are no longer what it shows.
     crate::inplace::views_gone(at, len);
     // And nothing stays in place over it.

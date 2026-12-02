@@ -1941,6 +1941,9 @@ fn into_destination(
         } else {
             victory_gpu::title_memory_written(request.destination as usize, len, false);
         }
+        // OdysseyVI 1.1.3B15: and the placed textures at other addresses of the same pages
+        // (`VICTORY_ALIAS_TEXTURES=1`; crbns/victory-tapin, from crossducking/RAZDA4A-XEN 75333d7b).
+        victory_gpu::kernel_wrote_aliases(request.destination as usize, len);
         return filled;
     }
     let offset = (request.page_offset & 0xffff) as usize;

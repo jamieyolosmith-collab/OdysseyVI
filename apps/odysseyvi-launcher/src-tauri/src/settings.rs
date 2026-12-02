@@ -1943,6 +1943,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("mash_r", "VICTORY_MASH_KEYS", "R"),
     // OdysseyVI 1.1.3B11: F6 switches precise sticks (lockpicking, hotwiring).
     ("precise_sticks", "VICTORY_PRECISE_KEY", "F6"),
+    // OdysseyVI 1.1.3B15: textures streamed in through a second view of their pages (black sand).
+    ("alias_textures", "VICTORY_ALIAS_TEXTURES", "1"),
 ];
 
 pub fn launcher_dir() -> PathBuf {

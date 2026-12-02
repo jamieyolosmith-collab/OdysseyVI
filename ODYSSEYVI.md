@@ -1,3 +1,15 @@
+# OdysseyVI 1.1.3B15 (beta)
+
+- **Fix black sand and roads that stay black** (Community fixes → Picture, off until turned on;
+  from crbns/victory-tapin r35, first found by crossducking, RAZDA4A-XEN 75333d7b): the game
+  streams some textures in through a temporary second address of the same memory, and the
+  texture drawn from the lasting address was never told, so sand, asphalt and car parts stayed
+  black for 500 to 3,800 frames. With it on, a write through one address of pages the game shows
+  at others (DirectStorage reads, views mapped over them, views let go) makes the textures at the
+  others due again (`VICTORY_ALIAS_TEXTURES=1`). A tester's black beach stayed black with the gray
+  stand-in for missing textures on, which is what pointed here: the texture was there, with old
+  bytes.
+
 # OdysseyVI 1.1.3B14 (beta)
 
 - **"Copy every shader result back" now warns that it can break characters.** On a tester's PC
