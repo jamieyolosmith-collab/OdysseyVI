@@ -856,7 +856,7 @@ window.STR = {
     fgOpts: { off: "Off", low: "Low", medium: "Medium", high: "High", extreme: "Extreme" },
     fgLossless: "High and Extreme run through Lossless Scaling, started with the game. FSR 3 frame generation is off with them (the two don't go together).",
     fgNoLossless: "Lossless Scaling isn't installed, so High and Extreme can't run. Get it on Steam (app 993090), then pick again.",
-    fgNoLosslessTip: "High and Extreme need Lossless Scaling (a separate app on Steam). Low and Medium work with nothing else."
+    fgNoLosslessTip: "High and Extreme need Lossless Scaling (a separate app on Steam). Low and Medium work with nothing else.",
     cant: "Shadows, reflections, grass, fog and other effects can't be set here. On Xbox the game's own shaders decide them and there's no menu behind them, and changing those shaders would risk breaking the picture.",
   },
   graphics: {
