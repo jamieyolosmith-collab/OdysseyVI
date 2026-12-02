@@ -1,3 +1,8 @@
+# OdysseyVI 1.1.3B14 (beta)
+
+- **"Copy every shader result back" now warns that it can break characters.** On a tester's PC
+  it put black blocks on Jason's vest and spikes on his arms; turning it off fixed him.
+
 # OdysseyVI 1.1.3B13 (beta)
 
 - **Mouse look keeps working when the raw mouse reports stop.** Your last log had the mouse
