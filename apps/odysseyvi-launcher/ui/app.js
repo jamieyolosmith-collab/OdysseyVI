@@ -36,6 +36,7 @@
     play: ["M7 4.5v15l12-7.5z", true],
     stop: ["M6.5 6.5h11v11h-11z", true],
     graphics: ["M3 5h18v12H3z M8 21h8 M12 17v4"],
+    trainer: ["M12 3l7 3v6c0 4-3 7.5-7 9-4-1.5-7-5-7-9V6z M9 12l2 2 4-4"],
     easy: ["M4 7h10 M18 7h2 M16 5v4 M4 12h4 M12 12h8 M10 10v4 M4 17h12 M20 17h0 M18 15v4"],
     controls: ["M3 7h18v10H3z M7 10.5h.01 M10.5 10.5h.01 M14 10.5h.01 M17.5 10.5h.01 M7 14h10"],
     engine: ["M4 17a8 8 0 1 1 16 0 M12 17l4.5-5.5 M7 17h.01 M17 17h.01"],
@@ -4166,7 +4167,57 @@
           h("button", { class: "btn ghost", type: "button", onclick: () => invoke("open_link", { url: "https://portwatch-vi.xyz/" }).catch(() => {}) }, Hp.portwatch))));
   }
 
+  // OdysseyVI 1.1.3B23: the trainer: its engine downloaded from this build's release, switched
+  // on and off, with its keys and how to use the script hook.
+  function pageTrainer() {
+    const T = S.trainer;
+    const p = st.profile;
+    p.community = p.community || {};
+    if (!st.trainer) {
+      st.trainer = { busy: false };
+      invoke("trainer_info").then((i) => { Object.assign(st.trainer, i); render(); }).catch(() => { st.trainer.none = true; render(); });
+    }
+    const t = st.trainer;
+    const get = async () => {
+      t.busy = true; render();
+      try {
+        await invoke("trainer_download");
+        Object.assign(t, await invoke("trainer_info"));
+        p.community.trainer = true;
+        changed(true, true);
+        toast(T.got);
+      } catch (e) { toast(errText(e), true); }
+      t.busy = false; render();
+    };
+    const on = !!p.community.trainer && !!t.installed;
+    const keyRow = ([k, what]) => h("div", { class: "setting" }, h("div", null, h("div", { class: "setting-label" }, k)), h("div", { class: "setting-control faint" }, what));
+    return h("div", null,
+      head(T.title, T.lead),
+      card(T.engineCard, null,
+        t.none ? notice("warn", T.noEngine)
+          : !t.installed ? notice("info", T.notYet)
+          : !t.current ? notice("warn", fmt(T.old, { v: t.version || "?" }))
+          : notice("ok", T.ready),
+        h("div", { class: "row" },
+          h("button", { class: "btn primary", type: "button", disabled: t.busy || t.none, onclick: get }, icon("trainer"),
+            t.busy ? T.getting : t.installed ? T.getAgain : T.get)),
+        h("p", { class: "muted small" }, T.getNote),
+        boolSetting(T.use, on, (v) => {
+          if (v && !t.installed) { toast(T.getFirst, true); return; }
+          p.community.trainer = v; changed(true, true); render();
+        }, restartBadge())),
+      card(T.keysCard, null,
+        h("p", { class: "faint" }, T.keysLead),
+        ...T.keys.map(keyRow)),
+      card(T.hookCard, null,
+        ...T.hook.map((line) => h("p", { class: "faint" }, line)),
+        h("div", { class: "row" },
+          h("button", { class: "btn", type: "button", onclick: () => openPlace("trainer-folder") }, icon("folder"), T.openFolder))),
+      card(T.safeCard, null, ...T.safe.map((line) => h("p", { class: "faint" }, line))));
+  }
+
   const PAGES = {
+    trainer: pageTrainer,
     easy: pageEasy,
     graphics: pageGraphics,
     controls: pageControls,
@@ -4249,7 +4300,7 @@
     $("#settings-title").textContent = S.settings.title;
 
     const nav = $("#nav");
-    const GROUPS = [["game", ["easy", "graphics", "controls", "bench", "help", "changelog"]], ["library", ["profile", "portwatch", "market", "captures", "activity"]], ["advanced", ["community", "engine", "cache", "advanced"]]];
+    const GROUPS = [["game", ["easy", "graphics", "controls", "trainer", "bench", "help", "changelog"]], ["library", ["profile", "portwatch", "market", "captures", "activity"]], ["advanced", ["community", "engine", "cache", "advanced"]]];
     for (const [group, pages] of GROUPS) {
       nav.append(h("div", { class: "nav-group" }, S.navGroups[group]));
       for (const page of pages) {

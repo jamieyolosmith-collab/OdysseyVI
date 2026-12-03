@@ -74,7 +74,9 @@ jobs:
           tag_name: ${{ steps.version.outputs.version || github.ref_name }}
           target_commitish: ${{ github.sha }}
           name: OdysseyVI ${{ steps.version.outputs.version || github.ref_name }}
-          files: OdysseyVI-*.zip
+          files: |
+            OdysseyVI-*.zip
+            victory-trainer.exe
           body_path: ODYSSEYVI.md
           # Betas (1.0.6B1, 1.0.6B2, …) are pre-releases: only launchers on the beta channel take them.
           prerelease: ${{ contains(steps.version.outputs.version || github.ref_name, 'B') }}

@@ -1000,7 +1000,7 @@ fn lossless_start() -> R<()> {
 
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.1.3B22";
+const BUILD_NAME: &str = "OdysseyVI 1.1.3B23";
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -1302,10 +1302,39 @@ fn open_folder(path: String) -> R<()> {
     system::open(&path)
 }
 
+/// OdysseyVI 1.1.3B23: whether the trainer engine is beside the engine, and whether it's this
+/// build's (its download is per release).
+#[tauri::command]
+fn trainer_info(app: State<App>) -> R<serde_json::Value> {
+    let path = app.victory()?.with_file_name("victory-trainer.exe");
+    let version = BUILD_NAME.strip_prefix("OdysseyVI ").unwrap_or(BUILD_NAME);
+    let mine = std::fs::read_to_string(path.with_extension("version")).unwrap_or_default();
+    Ok(serde_json::json!({
+        "installed": path.is_file(),
+        "current": path.is_file() && mine.trim() == version,
+        "version": mine.trim(),
+    }))
+}
+
+/// OdysseyVI 1.1.3B23: downloads this build's trainer engine from its release, beside the engine.
+#[tauri::command]
+async fn trainer_download(app: State<'_, App>) -> R<()> {
+    let path = app.victory()?.with_file_name("victory-trainer.exe");
+    let version = BUILD_NAME.strip_prefix("OdysseyVI ").unwrap_or(BUILD_NAME).to_string();
+    tauri::async_runtime::spawn_blocking(move || market::download_trainer(&version, &path))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn open_place(app: State<App>, what: String) -> R<()> {
     let p = paths(&app);
     let target = match what.as_str() {
+        "trainer-folder" => {
+            let dir = std::env::temp_dir().join("odyssey-trainer");
+            let _ = std::fs::create_dir_all(&dir);
+            Some(dir)
+        }
         "keys-folder" => Path::new(&p.native_keys).parent().map(Path::to_path_buf),
         "log" => Some(PathBuf::from(&p.log)),
         "launcher-folder" => Some(settings::launcher_dir()),
@@ -1417,6 +1446,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            trainer_info,
+            trainer_download,
             pick_zip,
             pc_tips,
             shader_pack_info,

@@ -268,6 +268,23 @@ fn api(path: &str) -> R<Value> {
     Ok(v)
 }
 
+/// OdysseyVI 1.1.3B23: this build's trainer engine from its release (`victory-trainer.exe`),
+/// to `to`, with `<to>.version` saying which build it is. Fetched beside first, then moved in.
+pub fn download_trainer(version: &str, to: &Path) -> R<()> {
+    let url = format!("https://github.com/{UPDATES_REPO}/releases/download/{version}/victory-trainer.exe");
+    let part = to.with_extension("exe.part");
+    let _ = std::fs::remove_file(&part);
+    download(&url, &part).map_err(|_| format!("no trainer engine for {version} could be downloaded ({url})"))?;
+    let size = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    if size < 1_000_000 {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("the trainer engine downloaded was too small ({size} bytes)"));
+    }
+    std::fs::rename(&part, to).map_err(|e| format!("could not put the trainer engine in place: {e}"))?;
+    std::fs::write(to.with_extension("version"), version).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 fn download(url: &str, to: &Path) -> R<()> {
     let ok = quiet(
         Command::new("curl.exe")

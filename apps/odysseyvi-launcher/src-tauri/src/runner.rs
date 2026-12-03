@@ -177,7 +177,17 @@ fn command(
     // (victory-hud.exe beside it), which can write a timeline of frames.
     let timeline = profile.community.get("timeline").copied().unwrap_or(false);
     let hud = victory.with_file_name("victory-hud.exe");
-    let exe = if timeline && hud.is_file() { hud.as_path() } else { victory };
+    // OdysseyVI 1.1.3B23: the trainer engine (victory-trainer.exe beside it, downloaded from the
+    // Trainer page) when the trainer is on.
+    let trainer = victory.with_file_name("victory-trainer.exe");
+    let use_trainer = profile.community.get("trainer").copied().unwrap_or(false) && trainer.is_file();
+    let exe = if use_trainer {
+        trainer.as_path()
+    } else if timeline && hud.is_file() {
+        hud.as_path()
+    } else {
+        victory
+    };
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .current_dir(workdir(victory))

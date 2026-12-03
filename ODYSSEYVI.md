@@ -1,3 +1,11 @@
+# OdysseyVI 1.1.3B23 (beta)
+
+- **Trainer page in the launcher** (Game → Trainer). "Download trainer" fetches this version's
+  trainer engine (`victory-trainer.exe`, now built with every release) and puts it beside the
+  engine; "Use the trainer" starts the game with it. The page lists the keys (Ctrl+F5 health and
+  armour, F6 wanted, F7 wanted up, F8 vehicle, F9 weather, F11 script hook calls, F12 time) and
+  how to use the script hook (natives.txt, call.txt, the trainer folder button).
+
 # OdysseyVI 1.1.3B22 (beta)
 
 - **Script hook (in trainer builds: `Build-OdysseyVI.cmd trainer`).** The game's script commands
