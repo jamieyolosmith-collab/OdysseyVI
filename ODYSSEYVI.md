@@ -1,3 +1,15 @@
+# OdysseyVI 1.1.3B22 (beta)
+
+- **Script hook (in trainer builds: `Build-OdysseyVI.cmd trainer`).** The game's script commands
+  ("natives") are found by their own code: called with a negative argument count, each writes
+  its 64-bit hash where its first argument goes, so a scan finds every one (6,867 in 1.0.2.1).
+  They're listed in `%TEMP%\odyssey-trainer\natives.txt` (hash and offset), and **Ctrl+F11**
+  runs the calls in `call.txt` beside it on the game's own thread, where its cheats run: one a
+  line, `0x<hash> [args...]` (whole numbers, numbers with a point for floats, text in quotes),
+  with what each returned in the log. The names aren't known yet: the hashes are neither GTA V's
+  nor a plain hash of the names, so finding which is which is the next job.
+- `Build-OdysseyVI.cmd trainer` builds the trainer engine (it was described but not wired up).
+
 # OdysseyVI 1.1.3B21 (beta)
 
 - **Easy graphics → Frame generation: Off, Low, Medium, High, Extreme.** Low is FSR 3 (one

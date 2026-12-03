@@ -21,6 +21,16 @@
 //! - Ctrl+F12: one hour later, Ctrl+Shift+F12: stop or start the clock.
 //!
 //! What is done is written to `%TEMP%\odyssey-trainer\log.txt`.
+//!
+//! OdysseyVI 1.1.3B22, the script hook: the title's script commands ("natives") are found by their own
+//! code: each one, called with a negative argument count, writes its 64-bit hash where its first argument
+//! would be (`cmp dword [rcx+0x10], 0 ; js` ... `mov rcx, imm64 ; mov [rax], rcx`): 6,867 in the 1.0.2.1
+//! executable. All of them are written to `natives.txt` beside the log (hash and offset in the image).
+//! Ctrl+F11 runs the calls in `call.txt` there, one a line, on the title's thread like the cheats:
+//! `0x<hash> [args...]`, an argument a whole number, a number with a point (a float) or text in quotes;
+//! what each returned goes to the log as hex, whole number and float. The call context is the title's:
+//! arguments at +0, the result at +8, their count at +0x10 (a 32-bit number). Names are not known: the
+//! hashes are not GTA V's, nor a plain hash of the names.
 #![cfg(all(windows, feature = "trainer"))]
 
 use std::collections::VecDeque;
@@ -291,6 +301,8 @@ enum Request {
     Hours(i32),
     ClockPausedFlip,
     WeatherFree,
+    /// The calls in `call.txt` (the script hook).
+    Calls,
 }
 
 struct Game {
@@ -309,6 +321,74 @@ static NEVER_WANTED: AtomicBool = AtomicBool::new(false);
 static NEXT_VEHICLE: AtomicU32 = AtomicU32::new(0);
 static LAST_WANTED: AtomicI32 = AtomicI32::new(-1);
 static TICKET: AtomicU64 = AtomicU64::new(0);
+/// The script hook: each native's hash and its address in the image (as an offset).
+static NATIVES: OnceLock<std::collections::HashMap<u64, usize>> = OnceLock::new();
+
+/// The title's script command call context ([`NATIVES`]); room past the three known fields, zeroed.
+#[repr(C)]
+struct Context {
+    args: *mut u64,
+    result: *mut u64,
+    count: i32,
+    rest: [u8; 0xF4],
+}
+
+/// The natives in the executable code: hash and offset of the function (see the module's notes).
+fn find_natives(code: &[(usize, &[u8])]) -> std::collections::HashMap<u64, usize> {
+    let mut out = std::collections::HashMap::new();
+    for &(rva, bytes) in code {
+        let mut i = 0;
+        while i + 13 <= bytes.len() {
+            if bytes[i] == 0x48 && bytes[i + 1] == 0xB9 && bytes[i + 10..i + 13] == [0x48, 0x89, 0x08] {
+                let hash = u64::from_le_bytes(bytes[i + 2..i + 10].try_into().unwrap());
+                let from = i.saturating_sub(0x400);
+                if let Some(start) = bytes[from..i].windows(4).rposition(|w| w == [0x83, 0x79, 0x10, 0x00]) {
+                    out.entry(hash).or_insert(rva + from + start);
+                }
+                i += 13;
+            } else {
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// One line of `call.txt`: the hash and the arguments, as the title takes them (8 bytes each).
+fn parse_call(line: &str) -> Option<(u64, Vec<u64>)> {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with('#') {
+        return None;
+    }
+    let (head, mut rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    let hash = u64::from_str_radix(head.trim_start_matches("0x").trim_start_matches("0X"), 16).ok()?;
+    let mut args = Vec::new();
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        if let Some(text) = rest.strip_prefix('"') {
+            let end = text.find('"')?;
+            // Kept for the life of the process: the title may hold on to it.
+            let c = std::ffi::CString::new(&text[..end]).ok()?;
+            args.push(c.into_raw() as u64);
+            rest = &text[end + 1..];
+            continue;
+        }
+        let (word, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let value = if word.contains('.') {
+            u64::from(word.parse::<f32>().ok()?.to_bits())
+        } else if let Some(h) = word.strip_prefix("0x") {
+            u64::from_str_radix(h, 16).ok()?
+        } else {
+            word.parse::<i64>().ok()? as u64
+        };
+        args.push(value);
+        rest = after;
+    }
+    Some((hash, args))
+}
 
 fn out_dir() -> PathBuf {
     std::env::temp_dir().join("odyssey-trainer")
@@ -424,6 +504,38 @@ impl Game {
                 }
                 Ok(format!("clock {}", if paused { "stopped" } else { "running" }))
             }
+            Request::Calls => {
+                let natives = NATIVES.get().ok_or("no natives were found")?;
+                let text = std::fs::read_to_string(out_dir().join("call.txt")).map_err(|e| format!("call.txt: {e}"))?;
+                let mut done = 0;
+                for line in text.lines() {
+                    let Some((hash, args)) = parse_call(line) else { continue };
+                    let Some(&rva) = natives.get(&hash) else {
+                        log(&format!("{hash:#018x}: no such native"));
+                        continue;
+                    };
+                    let mut a = [0u64; 32];
+                    let n = args.len().min(32);
+                    a[..n].copy_from_slice(&args[..n]);
+                    let mut result = [0u64; 4];
+                    let mut ctx = Context { args: a.as_mut_ptr(), result: result.as_mut_ptr(), count: n as i32, rest: [0; 0xF4] };
+                    // SAFETY: a native of the title (found by its own code), on the title's thread, with its
+                    // call context; what the arguments mean is the caller's (call.txt) to get right.
+                    let native: unsafe extern "win64" fn(*mut Context) = unsafe { std::mem::transmute(self.base + rva) };
+                    unsafe { native(&mut ctx) };
+                    log(&format!(
+                        "{hash:#018x}({}) -> {:#x} / {} / {} ; then {:#x} {:#x}",
+                        args.iter().map(|v| format!("{v:#x}")).collect::<Vec<_>>().join(", "),
+                        result[0],
+                        result[0] as i32,
+                        f32::from_bits(result[0] as u32),
+                        result[1],
+                        result[2]
+                    ));
+                    done += 1;
+                }
+                Ok(format!("{done} calls from call.txt"))
+            }
             Request::WeatherFree => {
                 let clear = self.at(Site::WeatherClear).ok_or_else(missing)?;
                 // SAFETY: the address of the title's function, found by its pattern.
@@ -529,12 +641,12 @@ fn hotkeys() {
     const CTRL: u16 = 0x11;
     const SHIFT: u16 = 0x10;
     const F5: u16 = 0x74;
-    let keys = [F5, F5 + 1, F5 + 2, F5 + 3, F5 + 4, F5 + 7]; // F5..F9, F12
-    let mut was = [false; 6];
+    let keys = [F5, F5 + 1, F5 + 2, F5 + 3, F5 + 4, F5 + 7, F5 + 6]; // F5..F9, F12, F11
+    let mut was = [false; 7];
     loop {
         std::thread::sleep(std::time::Duration::from_millis(40));
         if !foreground_is_ours() || !down(CTRL) {
-            was = [false; 6];
+            was = [false; 7];
             continue;
         }
         let shift = down(SHIFT);
@@ -559,6 +671,7 @@ fn hotkeys() {
                     (4, true) => Request::WeatherFree,
                     (7, false) => Request::Hours(1),
                     (7, true) => Request::ClockPausedFlip,
+                    (6, _) => Request::Calls,
                     _ => {
                         was[i] = now;
                         continue;
@@ -601,6 +714,17 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
                 (start, unsafe { std::slice::from_raw_parts((base + start) as *const u8, len) })
             })
             .collect();
+        // The script hook's natives, written out for whoever wants to call them.
+        let natives = find_natives(&code);
+        let mut list: Vec<_> = natives.iter().map(|(h, rva)| (*rva, *h)).collect();
+        list.sort_unstable();
+        let _ = std::fs::create_dir_all(out_dir());
+        let _ = std::fs::write(
+            out_dir().join("natives.txt"),
+            list.iter().map(|(rva, h)| format!("{h:#018x} {rva:#x}\n")).collect::<String>(),
+        );
+        println!("trainer        script hook: {} natives (natives.txt; Ctrl+F11 runs call.txt)", natives.len());
+        let _ = NATIVES.set(natives);
         resolve(&code, image_size)
     };
     for line in &sites.missing {
@@ -670,6 +794,19 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn natives_are_found_by_their_own_code() {
+        // cmp dword [rcx+0x10], 0 ; ... ; mov rcx, imm64 ; mov [rax], rcx
+        let mut code = vec![0xCCu8; 16];
+        code.extend([0x83, 0x79, 0x10, 0x00, 0x90, 0x90]);
+        code.extend([0x48, 0xB9, 0xBB, 0xCE, 0x5F, 0xB8, 0xC5, 0xAF, 0xEC, 0x73, 0x48, 0x89, 0x08]);
+        let found = find_natives(&[(0x1000, &code[..])]);
+        assert_eq!(found.get(&0x73ecafc5b85fcebb), Some(&(0x1000 + 16)));
+        assert_eq!(parse_call("0x73ecafc5b85fcebb 1 2.5 \"hi\" 0x10").map(|(h, a)| (h, a.len(), a[0], a[1], a[3])),
+            Some((0x73ecafc5b85fcebb, 4, 1, u64::from(2.5f32.to_bits()), 0x10)));
+        assert_eq!(parse_call("# note"), None);
+    }
 
     #[test]
     fn patterns_read_and_find() {
