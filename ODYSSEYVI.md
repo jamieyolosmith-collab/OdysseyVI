@@ -1,3 +1,15 @@
+# OdysseyVI 1.1.3B34 (beta)
+
+- **No traffic, third try: stopping the vehicles where they're made.** B33's run showed the game asking
+  the trainer for the traffic density (and getting 0) while cars kept coming, so density isn't what
+  limits this game's traffic. Now the trainer goes to the game's vehicle makers instead: the one that
+  makes a vehicle from a description (used by population code, never by scripts) answers "none made"
+  while No traffic is on.
+- **Vehicle census.** Every way the game makes a vehicle (its vehicle settings setup, called by all 36 of
+  them) is counted by where it was called from, and the log lists them every 10 seconds while cars are
+  being made, with how many No traffic stopped. If any traffic still gets through, the log shows exactly
+  which maker it came from for the next beta.
+
 # OdysseyVI 1.1.3B33 (beta)
 
 - **No traffic and No pedestrians, for real this time.** A tester's B32 run showed the B30 hook

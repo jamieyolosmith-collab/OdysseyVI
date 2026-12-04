@@ -84,9 +84,12 @@ enum Site {
     DensityGet,
     TrafficGet,
     PeopleGet,
+    SpawnFromDescription,
+    VehicleSetup,
+    SpawnQueued,
 }
 
-const SITES: usize = Site::PeopleGet as usize + 1;
+const SITES: usize = Site::SpawnQueued as usize + 1;
 
 /// The queue the title's own cheats are deferred to.
 const CHEAT_QUEUE: u32 = 4;
@@ -190,7 +193,159 @@ const PLACES: &[Place] = &[
         pattern: "FF 50 48 89 C7 89 46 08 E8 ?? ?? ?? ?? C5 F2 2A CF",
         takes: &[(Site::PeopleGet, Take::Rel { at: 9, next: 13 })],
     },
+    Place {
+        // OdysseyVI 1.1.3B34: (description, callbacks) -> the new vehicle's id, or -1: makes a vehicle from a
+        // description (model at +0xbc, position at +0xa0, heading at +0xb0); both its callers (population
+        // code, not scripts) take -1 as "none made".
+        what: "the function that makes a vehicle from a description",
+        pattern: "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 88 0C 00 00 C5 78 29 8C 24",
+        takes: &[(Site::SpawnFromDescription, Take::At(0))],
+    },
+    Place {
+        // OdysseyVI 1.1.3B34: the setup of a vehicle's creation settings, done by every way a vehicle is made
+        // (36 callers, the cheat's spawner among them): counted, to see which ones make the traffic.
+        what: "the setup of a new vehicle's settings",
+        pattern: "56 57 53 48 83 EC 30 C5 F8 29 74 24 20 31 C0 C5 F8 57 C0 48",
+        takes: &[(Site::VehicleSetup, Take::At(0))],
+    },
+    Place {
+        // OdysseyVI 1.1.3B34: a population function that makes vehicles through the queued maker: counted.
+        what: "a population function that makes vehicles through the queue",
+        pattern: "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 28 09 00 00 F6",
+        takes: &[(Site::SpawnQueued, Take::At(0))],
+    },
 ];
+
+// ---------------------------------------------------------------------------------------------------------
+// OdysseyVI 1.1.3B34, the vehicle census: the title's ways of making vehicles, each counted by where it was
+// called from (logged every 10 s while it changes), so a run shows which one makes the traffic. The maker
+// from a description ([`Site::SpawnFromDescription`]) is also stopped (it returns -1, "none made") while
+// No traffic is on.
+
+/// What each counted function is, for the log ([`census_note`]'s `id`).
+const CENSUS_NAMES: [&str; 3] = ["vehicle from a description", "vehicle settings", "queued vehicle"];
+/// Call sites seen: `id << 48 | caller's offset in the image`, and how many calls.
+static CENSUS: [(AtomicU64, AtomicU64); 64] = [const { (AtomicU64::new(0), AtomicU64::new(0)) }; 64];
+/// Calls stopped because No traffic is on.
+static CENSUS_STOPPED: AtomicU64 = AtomicU64::new(0);
+static IMAGE_BASE: AtomicU64 = AtomicU64::new(0);
+
+/// Called by a census stub on entry to a counted function: counts the call site, and says whether to
+/// stop the call (return -1 at once).
+extern "win64" fn census_note(ret: usize, id: u32) -> bool {
+    let base = IMAGE_BASE.load(Ordering::Relaxed) as usize;
+    let key = (u64::from(id) << 48) | (ret.wrapping_sub(base) as u64 & 0xFFFF_FFFF_FFFF);
+    for (k, n) in &CENSUS {
+        let mut now = k.load(Ordering::Relaxed);
+        if now == 0 {
+            // Claim the empty place, or see who did.
+            now = match k.compare_exchange(0, key, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => key,
+                Err(v) => v,
+            };
+        }
+        if now == key {
+            n.fetch_add(1, Ordering::Relaxed);
+            break;
+        }
+    }
+    let stop = id == 0 && POP_OFF.load(Ordering::Relaxed) & POP_TRAFFIC != 0;
+    if stop {
+        CENSUS_STOPPED.fetch_add(1, Ordering::Relaxed);
+    }
+    stop
+}
+
+/// The census stub for a function whose first `prologue` bytes (whole, position-independent instructions)
+/// are given, at `stub`: saves the four argument registers, calls [`census_note`] with the return address
+/// and `id`, puts them back, then returns -1 if told to, else runs the prologue and jumps to `back`.
+fn census_stub(prologue: &[u8], id: u32, back: usize) -> Vec<u8> {
+    let mut c = vec![
+        0x51, // push rcx
+        0x52, // push rdx
+        0x41, 0x50, // push r8
+        0x41, 0x51, // push r9
+        0x48, 0x8B, 0x4C, 0x24, 0x20, // mov rcx, [rsp+0x20] (the return address)
+        0xBA, // mov edx, id
+    ];
+    c.extend(id.to_le_bytes());
+    c.extend([0x48, 0x83, 0xEC, 0x28]); // sub rsp, 0x28 (home space; the stack 16-aligned at the call)
+    c.extend([0x48, 0xB8]); // mov rax, census_note
+    c.extend((census_note as extern "win64" fn(usize, u32) -> bool as usize as u64).to_le_bytes());
+    c.extend([
+        0xFF, 0xD0, // call rax
+        0x48, 0x83, 0xC4, 0x28, // add rsp, 0x28
+        0x41, 0x59, // pop r9
+        0x41, 0x58, // pop r8
+        0x5A, // pop rdx
+        0x59, // pop rcx
+        0x84, 0xC0, // test al, al
+        0x74, 0x06, // je over the next two
+        0xB8, 0xFF, 0xFF, 0xFF, 0xFF, // mov eax, -1
+        0xC3, // ret
+    ]);
+    c.extend(prologue);
+    c.extend([0xFF, 0x25, 0, 0, 0, 0]); // jmp [rip+0]
+    c.extend((back as u64).to_le_bytes());
+    c
+}
+
+/// Routes a counted function through its census stub: its first `prologue` bytes must be `expect`.
+///
+/// # Safety
+/// The site is the start of the function, inside the image's code; nothing runs it yet.
+unsafe fn census_hook(site: Site, expect: &[u8], id: u32) -> Result<usize, String> {
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let game = GAME.get().ok_or("no game")?;
+    let at = game.at(site).ok_or("not found")?;
+    let mut code = vec![0u8; expect.len()];
+    if expect.len() < 5 || !read_bytes(at, &mut code) || code != expect {
+        return Err("its code isn't what was expected".into());
+    }
+    let stub_code = census_stub(expect, id, at + expect.len());
+    let stub = crate::code_stubs::near(at).ok_or("no memory near it")?;
+    let jump = crate::code_stubs::jump(at, stub).ok_or("out of reach")?;
+    let mut patch = vec![0x90u8; expect.len()];
+    patch[..5].copy_from_slice(&jump);
+    // SAFETY: fresh writable memory of ours; then the function's first whole instructions, made writable.
+    unsafe {
+        std::ptr::copy_nonoverlapping(stub_code.as_ptr(), stub as *mut u8, stub_code.len());
+        FlushInstructionCache(GetCurrentProcess(), stub as *const _, stub_code.len());
+        let mut old = 0;
+        if VirtualProtect(at as *const _, patch.len(), PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+            return Err("Windows wouldn't make it writable".into());
+        }
+        std::ptr::copy_nonoverlapping(patch.as_ptr(), at as *mut u8, patch.len());
+        VirtualProtect(at as *const _, patch.len(), old, &mut old);
+        FlushInstructionCache(GetCurrentProcess(), at as *const _, patch.len());
+    }
+    Ok(at)
+}
+
+/// Logs, every 10 s, the call sites whose counts changed since the last look.
+fn census_log() {
+    let mut last = [0u64; 64];
+    let mut stopped_last = 0;
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        let mut parts = Vec::new();
+        for (i, (k, n)) in CENSUS.iter().enumerate() {
+            let (key, count) = (k.load(Ordering::Relaxed), n.load(Ordering::Relaxed));
+            if key != 0 && count != last[i] {
+                let name = CENSUS_NAMES.get((key >> 48) as usize).copied().unwrap_or("?");
+                parts.push(format!("{name} from +{:#x} x{}", key & 0xFFFF_FFFF_FFFF, count - last[i]));
+                last[i] = count;
+            }
+        }
+        let stopped = CENSUS_STOPPED.load(Ordering::Relaxed);
+        if !parts.is_empty() || stopped != stopped_last {
+            log(&format!("vehicles, last 10 s: {}; stopped by No traffic: {}", parts.join(", "), stopped - stopped_last));
+            stopped_last = stopped;
+        }
+    }
+}
 
 /// OdysseyVI 1.1.3B33: [`POP_OFF`]'s bits past the seven groups: no traffic, no people. Set from the
 /// launcher only (`VICTORY_TRAINER_NO_TRAFFIC`, `VICTORY_TRAINER_NO_PEOPLE`, `VICTORY_TRAINER_EMPTY`): the
@@ -1964,6 +2119,21 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
             Err(why) => log(&format!("{what}: the density getter wasn't routed ({why}); no {what} won't work")),
         }
     }
+    // The vehicle census (and No traffic's stop of the maker from a description).
+    IMAGE_BASE.store(base as u64, Ordering::Relaxed);
+    for (site, expect, id) in [
+        (Site::SpawnFromDescription, &[0x41u8, 0x57, 0x41, 0x56, 0x41, 0x55][..], 0u32),
+        (Site::VehicleSetup, &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30][..], 1),
+        (Site::SpawnQueued, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55][..], 2),
+    ] {
+        let name = CENSUS_NAMES[id as usize];
+        // SAFETY: the start of the function, found by its own code and checked again; nothing runs it yet.
+        match unsafe { census_hook(site, expect, id) } {
+            Ok(at) => log(&format!("census: {name} (+{:#x}) counted", at - base)),
+            Err(why) => log(&format!("census: {name} not counted ({why})")),
+        }
+    }
+    let _ = std::thread::Builder::new().name("victory-trainer-census".into()).spawn(census_log);
     let flag = |name: &str| std::env::var_os(name).is_some_and(|v| v == "1");
     if flag("VICTORY_TRAINER_EMPTY") {
         POP_OFF.store(POP_ALL, Ordering::Relaxed);
@@ -2037,6 +2207,31 @@ mod tests {
         assert!(MONEY.lock().unwrap().0.is_empty());
         assert_eq!(rows(Page::MoneyFind).len(), 4);
         assert_eq!(rows(Page::Money).len(), 3);
+    }
+
+    #[test]
+    fn a_census_stub_counts_then_runs_or_stops() {
+        let stub = census_stub(&[0x41, 0x57, 0x41, 0x56, 0x41, 0x55], 2, 0x1_4000_1006);
+        // push rcx, push rdx, push r8, push r9, mov rcx,[rsp+0x20], mov edx,2
+        assert_eq!(&stub[..12], &[0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x48, 0x8B, 0x4C, 0x24, 0x20, 0xBA]);
+        assert_eq!(&stub[12..16], &2u32.to_le_bytes());
+        // The stop: test al,al ; je +6 ; mov eax,-1 ; ret ; then the prologue and the jump back.
+        let t = stub.windows(4).position(|w| w == [0x84, 0xC0, 0x74, 0x06]).unwrap();
+        assert_eq!(&stub[t + 4..t + 10], &[0xB8, 0xFF, 0xFF, 0xFF, 0xFF, 0xC3]);
+        assert_eq!(&stub[t + 10..t + 16], &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55]);
+        assert_eq!(&stub[t + 16..t + 22], &[0xFF, 0x25, 0, 0, 0, 0]);
+        assert_eq!(&stub[t + 22..], &0x1_4000_1006u64.to_le_bytes());
+        // Counting: one place per call site, and a stop only for the maker with No traffic on.
+        let before = POP_OFF.load(Ordering::Relaxed);
+        POP_OFF.store(0, Ordering::Relaxed);
+        assert!(!census_note(0x1234, 1));
+        assert!(!census_note(0x1234, 1));
+        let n = CENSUS.iter().find(|(k, _)| k.load(Ordering::Relaxed) == (1 << 48) | 0x1234).map(|(_, n)| n.load(Ordering::Relaxed));
+        assert_eq!(n, Some(2));
+        POP_OFF.store(POP_TRAFFIC, Ordering::Relaxed);
+        assert!(census_note(0x99, 0));
+        assert!(!census_note(0x99, 1));
+        POP_OFF.store(before, Ordering::Relaxed);
     }
 
     #[test]
