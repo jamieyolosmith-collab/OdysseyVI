@@ -1,3 +1,13 @@
+# OdysseyVI 1.1.3B36 (beta)
+
+- **No traffic: the second vehicle maker stopped too.** B35's log showed its block working (tens of
+  thousands of attempts a minute answered "none made") but some cars still appeared: the game has a
+  second vehicle maker. With No traffic on it now answers "none made" as well.
+- **Spawned vehicles no longer hang in the air.** The game's spawner puts them 10 m ahead and 2 m above
+  the player's middle, and they stayed there; they're now put at the player's height.
+- **Every spawn is logged with its model**, `spawned <name> = model 0x…`, so a vehicle identified in
+  the game can be named (vehicle-names.txt now, built into the next versions).
+
 # OdysseyVI 1.1.3B35 (beta)
 
 - **No traffic, at the vehicle maker every car goes through.** B34's census showed the game making its

@@ -89,9 +89,10 @@ enum Site {
     SpawnQueued,
     VehicleMaker,
     CheatSpawnReturn,
+    VehicleMaker2,
 }
 
-const SITES: usize = Site::CheatSpawnReturn as usize + 1;
+const SITES: usize = Site::VehicleMaker2 as usize + 1;
 
 /// The queue the title's own cheats are deferred to.
 const CHEAT_QUEUE: u32 = 4;
@@ -224,6 +225,14 @@ const PLACES: &[Place] = &[
         pattern: "48 89 41 18 C4 C1 7C 11 01 C5 F8 77 E8 ?? ?? ?? ?? 48 C7 86 50 03 00 00 16 00 00 00",
         takes: &[(Site::VehicleMaker, Take::Rel { at: 13, next: 17 }), (Site::CheatSpawnReturn, Take::At(17))],
     },
+    Place {
+        // OdysseyVI 1.1.3B36: the title's other vehicle maker (description, settings) -> id, or -1 ("none
+        // made", which it answers itself when its check fails): B35's run showed traffic still made
+        // through it (its settings set up in its callee) with the first maker stopped.
+        what: "the title's other vehicle maker",
+        pattern: "56 57 48 83 EC 28 48 89 CF 0F B7 09 48 89 D6 48 8B 57 08 E8 ?? ?? ?? ?? 84 C0 74 12 48 8B 4F 08 48 89 F2 48 83 C4 28 5F 5E E9 12 00 00 00",
+        takes: &[(Site::VehicleMaker2, Take::At(0))],
+    },
 ];
 
 // ---------------------------------------------------------------------------------------------------------
@@ -233,7 +242,7 @@ const PLACES: &[Place] = &[
 // No traffic is on.
 
 /// What each counted function is, for the log ([`census_note`]'s `id`).
-const CENSUS_NAMES: [&str; 4] = ["vehicle from a description", "vehicle settings", "queued vehicle", "vehicle maker"];
+const CENSUS_NAMES: [&str; 5] = ["vehicle from a description", "vehicle settings", "queued vehicle", "vehicle maker", "other vehicle maker"];
 /// OdysseyVI 1.1.3B35: where the cheat spawner's call of the maker returns (never stopped: the trainer's own).
 static CHEAT_SPAWN_RETURN: AtomicU64 = AtomicU64::new(0);
 /// Models seen made (indices in the title's model registry), each once.
@@ -278,7 +287,7 @@ extern "win64" fn census_note(ret: usize, id: u32, third: usize) -> bool {
     }
     let traffic_off = POP_OFF.load(Ordering::Relaxed) & POP_TRAFFIC != 0;
     let ours = ret as u64 == CHEAT_SPAWN_RETURN.load(Ordering::Relaxed);
-    let stop = traffic_off && (id == 0 || (id == 3 && !ours));
+    let stop = traffic_off && (id == 0 || id == 4 || (id == 3 && !ours));
     if stop {
         CENSUS_STOPPED.fetch_add(1, Ordering::Relaxed);
     }
@@ -318,6 +327,42 @@ fn census_stub(prologue: &[u8], id: u32, back: usize) -> Vec<u8> {
     c.extend([0xFF, 0x25, 0, 0, 0, 0]); // jmp [rip+0]
     c.extend((back as u64).to_le_bytes());
     c
+}
+
+/// OdysseyVI 1.1.3B36: points the spawner's `vaddss xmm1, xmm1, [rip+2.0]` (the height above the player)
+/// at a 0.0 of ours within reach. Gives the instruction's address.
+///
+/// # Safety
+/// Once, at install, before anything spawns.
+unsafe fn lower_spawns() -> Result<usize, String> {
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let game = GAME.get().ok_or("no game")?;
+    let (spawn, ..) = game.spawner().ok_or("the spawner wasn't found")?;
+    let at = spawn + 0xD0;
+    let mut code = [0u8; 8];
+    if !read_bytes(at, &mut code) || code[..4] != [0xC5, 0xF2, 0x58, 0x0D] {
+        return Err("its code isn't what was expected".into());
+    }
+    let from = (at + 8).wrapping_add_signed(i32::from_le_bytes(code[4..8].try_into().map_err(|_| "disp")?) as isize);
+    if read_u32(from) != Some(2.0f32.to_bits()) {
+        return Err("the height isn't 2 m".into());
+    }
+    let zero = crate::code_stubs::near(at).ok_or("no memory near it")?;
+    let disp = i32::try_from(zero as i64 - (at + 8) as i64).map_err(|_| "out of reach")?;
+    // SAFETY: fresh memory of ours (zeroed: the 0.0); then the instruction's 4-byte displacement.
+    unsafe {
+        (zero as *mut f32).write(0.0);
+        let mut old = 0;
+        if VirtualProtect((at + 4) as *const _, 4, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+            return Err("Windows wouldn't make it writable".into());
+        }
+        std::ptr::copy_nonoverlapping(disp.to_le_bytes().as_ptr(), (at + 4) as *mut u8, 4);
+        VirtualProtect((at + 4) as *const _, 4, old, &mut old);
+        FlushInstructionCache(GetCurrentProcess(), at as *const _, 8);
+    }
+    Ok(at)
 }
 
 /// Routes a counted function through its census stub: its first `prologue` bytes must be `expect`.
@@ -424,6 +469,9 @@ fn seen_models() -> Vec<u64> {
     models.clone()
 }
 
+/// OdysseyVI 1.1.3B36: names found for models in the game, built in (`vehicle-names.txt` wins).
+const VEHICLE_NAMES: &[(u64, &str)] = &[];
+
 /// A model's name from `vehicle-names.txt` (lines of `0x<hash> <name>`, beside the log), else
 /// "Vehicle" and the hash's last four digits.
 fn vehicle_name(model: u64) -> String {
@@ -443,7 +491,9 @@ fn vehicle_name(model: u64) -> String {
     names
         .iter()
         .find(|(h, _)| *h == model)
-        .map_or_else(|| format!("Vehicle {:04X}", model & 0xFFFF), |(_, n)| n.clone())
+        .map(|(_, n)| n.clone())
+        .or_else(|| VEHICLE_NAMES.iter().find(|(h, _)| *h == model).map(|(_, n)| n.to_string()))
+        .unwrap_or_else(|| format!("Vehicle {:04X}", model & 0xFFFF))
 }
 
 /// Logs, every 10 s, the call sites whose counts changed since the last look.
@@ -942,6 +992,9 @@ impl Game {
         // SAFETY: the title's spawner, which takes the model's hash, as its cheats call it.
         let spawn: unsafe extern "win64" fn(u64) = unsafe { std::mem::transmute(spawn) };
         unsafe { spawn(model) };
+        // Every spawn named in the log with its whole model hash, so names found in the game can be
+        // added (vehicle-names.txt now, built into later versions).
+        log(&format!("spawned {} = model {model:#018x}", vehicle_name(model)));
         Ok(())
     }
 
@@ -2311,6 +2364,12 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
             Err(why) => log(&format!("{what}: the density getter wasn't routed ({why}); no {what} won't work")),
         }
     }
+    // OdysseyVI 1.1.3B36: the spawner puts vehicles 10 m ahead and 2 m above the player's middle, where
+    // they stayed in the air: the 2 m is read from a float of ours holding 0 instead.
+    match unsafe { lower_spawns() } {
+        Ok(at) => log(&format!("spawns: put at the player's height (+{:#x})", at - base)),
+        Err(why) => log(&format!("spawns: height left as it was ({why})")),
+    }
     // The vehicle census (and No traffic's stop of the maker from a description).
     IMAGE_BASE.store(base as u64, Ordering::Relaxed);
     if let Some(at) = GAME.get().and_then(|g| g.at(Site::CheatSpawnReturn)) {
@@ -2321,6 +2380,7 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
         (Site::VehicleSetup, &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30][..], 1),
         (Site::SpawnQueued, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55][..], 2),
         (Site::VehicleMaker, &[0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00][..], 3),
+        (Site::VehicleMaker2, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28][..], 4),
     ] {
         let name = CENSUS_NAMES[id as usize];
         // SAFETY: the start of the function, found by its own code and checked again; nothing runs it yet.
@@ -2431,6 +2491,7 @@ mod tests {
         CHEAT_SPAWN_RETURN.store(0x77, Ordering::Relaxed);
         assert!(census_note(0x99, 3, 0));
         assert!(!census_note(0x77, 3, 0));
+        assert!(census_note(0x99, 4, 0));
         POP_OFF.store(before, Ordering::Relaxed);
     }
 
