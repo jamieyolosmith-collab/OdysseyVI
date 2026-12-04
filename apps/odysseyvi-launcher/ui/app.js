@@ -4206,6 +4206,8 @@
           if (v && !t.installed) { toast(T.getFirst, true); return; }
           p.community.trainer = v; changed(true, true); render();
         }, restartBadge()),
+        boolSetting(T.noTraffic, !!p.community.trainer_no_traffic, (v) => { p.community.trainer_no_traffic = v; changed(true, true); render(); }, restartBadge()),
+        boolSetting(T.noPeople, !!p.community.trainer_no_people, (v) => { p.community.trainer_no_people = v; changed(true, true); render(); }, restartBadge()),
         boolSetting(T.empty, !!p.community.trainer_empty, (v) => { p.community.trainer_empty = v; changed(true, true); render(); }, restartBadge())),
       card(T.menuCard, null,
         h("p", { class: "faint" }, T.menuLead),

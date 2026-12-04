@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B32",
+    version: "1.1.3B33",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -152,8 +152,10 @@ window.STR = {
       ["Num 5 or Num 6", "Pick"],
       ["Num 0 or Num 4", "Back (closes the menu on the first page)"],
     ],
-    menuWhat: "In it: Player (your position, god mode, heal, never wanted, wanted level), Vehicles (the motorcycle: the only one of the game's cheat vehicles in this build), World (weather, time, freeze the clock), Traffic and people (empty streets, or each of the game's seven spawn groups on its own), Money (set your cash, below), Script hook, and Experimental (three of the game's cheats nobody has named yet: save first).",
-    empty: ["Empty streets", "No traffic and no people spawning, from the moment the game starts (needs the trainer on).", "The game keeps a spawn density for seven groups of traffic and people, set back to normal every frame; with this on, the trainer holds all seven at zero every frame, so nothing new drives or walks in (what's already there stays until it's out of sight). It should help frame rate in busy places. In the game, the trainer menu's Traffic and people page turns this on and off, and each group on its own: which group is cars and which is people isn't known yet, so tell us what each one does and the next beta can have separate traffic and people switches."],
+    menuWhat: "In it: Player (your position, god mode, heal, never wanted, wanted level), Vehicles (the motorcycle: the only one of the game's cheat vehicles in this build), World (weather, time, freeze the clock), Traffic and people (no traffic, no pedestrians, empty streets, and seven more spawn groups on their own), Money (set your cash, below), Script hook, and Experimental (three of the game's cheats nobody has named yet: save first).",
+    noTraffic: ["No traffic", "No new cars driving around, from the moment the game starts (needs the trainer on).", "The game works out how many cars should be on the roads near you from a traffic density; with this on, the trainer answers 0, so no new traffic spawns (cars already there stay until they're out of sight). Parked cars and ones a mission makes may still appear. The menu's Traffic and people page turns it on and off in the game."],
+    noPeople: ["No pedestrians", "No new people walking around, from the moment the game starts (needs the trainer on).", "The same for people: the game's pedestrian density answered with 0, so no new pedestrians spawn. People a mission or a scene needs may still appear."],
+    empty: ["Empty streets (everything)", "No traffic, no pedestrians, and the game's seven other spawn groups held empty too, from the moment the game starts (needs the trainer on).", "Everything the trainer can hold empty: traffic, pedestrians, and seven more spawn groups the game keeps (what each of those is isn't known yet; the menu's Traffic and people page switches each one on its own)."],
     moneyCard: "Money",
     money: [
       "Set my cash: open the menu's Money page, pick Set my cash to… and type the amount with the number pad (Num + when done, Num - to delete, Num . to cancel). Cash now shows what the trainer reads as your cash, so you can check it matches the game first. The HUD shows the new amount once your cash next changes.",

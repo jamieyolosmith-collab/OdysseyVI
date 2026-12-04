@@ -1,3 +1,14 @@
+# OdysseyVI 1.1.3B33 (beta)
+
+- **No traffic and No pedestrians, for real this time.** A tester's B32 run showed the B30 hook
+  working, yet cars still spawned: the seven-group density it holds at 0 isn't what the traffic count
+  uses. The vehicle population works out how many cars it wants from its own traffic density (a
+  number the game sets back to 1 every frame and scripts lower), and the people population from a
+  people density; the trainer now answers both of those getters, with 0 while held empty. New
+  launcher switches No traffic and No pedestrians (Trainer page), and the same in the menu's Traffic
+  and people page; Empty streets is now everything (both, plus the seven groups). The log says when
+  the game first asks for each, so a run shows whether they're the ones it uses.
+
 # OdysseyVI 1.1.3B32 (beta)
 
 - **B31's trainer engine, built.** B31's release had no trainer engine (one missing line in the new

@@ -82,9 +82,11 @@ enum Site {
     WeatherClear,
     Density,
     DensityGet,
+    TrafficGet,
+    PeopleGet,
 }
 
-const SITES: usize = Site::DensityGet as usize + 1;
+const SITES: usize = Site::PeopleGet as usize + 1;
 
 /// The queue the title's own cheats are deferred to.
 const CHEAT_QUEUE: u32 = 4;
@@ -175,7 +177,56 @@ const PLACES: &[Place] = &[
         pattern: "83 F9 06 7F 10 89 C8 48 8D 15 ?? ?? ?? ?? C5 FA 10 44 82 08 C3",
         takes: &[(Site::DensityGet, Take::At(0))],
     },
+    Place {
+        // OdysseyVI 1.1.3B33: the vehicle population's wanted count: the count from the zone, times the
+        // traffic density (a call to a jump to `density * zone's density`), at most the most there may be.
+        what: "the traffic density the vehicle count is worked out from",
+        pattern: "41 29 D0 C4 C1 62 2A F0 E8 ?? ?? ?? ?? C4 E2 79 18 15",
+        takes: &[(Site::TrafficGet, Take::Rel { at: 9, next: 13 })],
+    },
+    Place {
+        // OdysseyVI 1.1.3B33: the same for people: a count from the population, times the people density.
+        what: "the people density the people count is worked out from",
+        pattern: "FF 50 48 89 C7 89 46 08 E8 ?? ?? ?? ?? C5 F2 2A CF",
+        takes: &[(Site::PeopleGet, Take::Rel { at: 9, next: 13 })],
+    },
 ];
+
+/// OdysseyVI 1.1.3B33: [`POP_OFF`]'s bits past the seven groups: no traffic, no people.
+const POP_TRAFFIC: u32 = 1 << POP_GROUPS;
+const POP_PEOPLE: u32 = 1 << (POP_GROUPS + 1);
+/// Everything held empty.
+const POP_ALL: u32 = (1 << (POP_GROUPS + 2)) - 1;
+
+/// OdysseyVI 1.1.3B33: the two floats each of the title's traffic and people density getters multiplies
+/// (this frame's density, set back to 1 every frame and lowered by scripts, and the zone's), found in
+/// their own code; and whether each has been called yet (logged once).
+static TRAFFIC_READS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static PEOPLE_READS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+static GETTERS_SEEN: AtomicU32 = AtomicU32::new(0);
+
+/// The getters' answer: 0 while held empty, else the product the title's getter worked out.
+fn density_product(reads: &[AtomicU64; 2], off: u32, seen: u32, what: &str) -> f32 {
+    let (a, b) = (reads[0].load(Ordering::Relaxed) as usize, reads[1].load(Ordering::Relaxed) as usize);
+    // SAFETY: two floats in the image's data, found in the title's own getter, read as it did.
+    let title = if a == 0 || b == 0 {
+        1.0
+    } else {
+        unsafe { (a as *const f32).read_volatile() * (b as *const f32).read_volatile() }
+    };
+    if GETTERS_SEEN.fetch_or(seen, Ordering::Relaxed) & seen == 0 {
+        log(&format!("{what} density first asked for: the title has {title}"));
+    }
+    if POP_OFF.load(Ordering::Relaxed) & off != 0 { 0.0 } else { title }
+}
+
+extern "win64" fn traffic_density() -> f32 {
+    density_product(&TRAFFIC_READS, POP_TRAFFIC, 1, "traffic")
+}
+
+extern "win64" fn people_density() -> f32 {
+    density_product(&PEOPLE_READS, POP_PEOPLE, 2, "people")
+}
 
 /// OdysseyVI 1.1.3B30: the density array the title's getter reads (its first float at +8).
 static DENSITY_ARRAY: AtomicU64 = AtomicU64::new(0);
@@ -200,7 +251,7 @@ extern "win64" fn density_get(group: i32) -> f32 {
 }
 
 /// OdysseyVI 1.1.3B28: the spawn groups (0..=6) held at no density every frame, a bit each
-/// (`VICTORY_TRAINER_EMPTY=1` at the start: all of them).
+/// (`VICTORY_TRAINER_EMPTY=1` at the start: all of them). 1.1.3B33: and [`POP_TRAFFIC`], [`POP_PEOPLE`].
 static POP_OFF: AtomicU32 = AtomicU32::new(0);
 const POP_GROUPS: u32 = 7;
 
@@ -972,10 +1023,11 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
         }
         Page::Population => {
             let off = POP_OFF.load(Ordering::Relaxed);
-            let all = (1u32 << POP_GROUPS) - 1;
-            add("Empty streets (every group off)", (on(off == all), Pick::Population(all)));
+            add("Empty streets (everything below)", (on(off == POP_ALL), Pick::Population(POP_ALL)));
+            add("No traffic", (on(off & POP_TRAFFIC != 0), Pick::Population(POP_TRAFFIC)));
+            add("No pedestrians", (on(off & POP_PEOPLE != 0), Pick::Population(POP_PEOPLE)));
             for g in 0..POP_GROUPS {
-                // Which group is traffic and which is people isn't known yet: "On" is spawning as usual.
+                // What each group is isn't known yet: "On" is spawning as usual.
                 add(&format!("Spawn group {}", g + 1), (on(off & (1 << g) == 0), Pick::Population(1 << g)));
             }
         }
@@ -1077,13 +1129,22 @@ impl Menu {
                 set_status("Money finder cleared: start at step 1");
             }
             Pick::Population(mask) => {
-                let all = (1u32 << POP_GROUPS) - 1;
                 let now = POP_OFF.load(Ordering::Relaxed);
-                // "Every group": all off, or all back on if they all were; one group: flipped.
-                let next = if mask == all { if now == all { 0 } else { all } } else { now ^ mask };
+                // "Everything": all held empty, or all back if they all were; one: flipped.
+                let next = if mask == POP_ALL { if now == POP_ALL { 0 } else { POP_ALL } } else { now ^ mask };
                 POP_OFF.store(next, Ordering::Relaxed);
-                log(&format!("spawn groups held empty: {next:07b} (group 1 is the last digit)"));
-                set_status(&if next == 0 { "Traffic and people as usual".to_string() } else { format!("{} of 7 spawn groups held empty", next.count_ones()) });
+                log(&format!("held empty: {next:09b} (traffic, people, then groups 7 to 1)"));
+                let yes = |bit: u32| if next & bit != 0 { "off" } else { "on" };
+                set_status(&if next == 0 {
+                    "Traffic and people as usual".to_string()
+                } else {
+                    format!(
+                        "Traffic {}, pedestrians {}, {} of 7 spawn groups held empty",
+                        yes(POP_TRAFFIC),
+                        yes(POP_PEOPLE),
+                        (next & ((1 << POP_GROUPS) - 1)).count_ones()
+                    )
+                });
             }
             Pick::NeverWanted => {
                 let on = !NEVER_WANTED.fetch_xor(true, Ordering::Relaxed);
@@ -1727,6 +1788,61 @@ fn cash_learn(image: (usize, usize), places: &[usize]) -> Vec<CashPath> {
 // ---------------------------------------------------------------------------------------------------------
 // Installing.
 
+/// OdysseyVI 1.1.3B33: puts a `jmp` to `to` (through a stub within reach) at the start of a density getter
+/// of the form `vmovss xmm0, [rip+a] ; vmulss xmm0, xmm0, [rip+b] ; ret`, reached from `site` (a call
+/// target, perhaps a `jmp` to it), after keeping `a` and `b` in `reads`. Gives the getter's address.
+///
+/// # Safety
+/// `base` is the mapped image, and nothing runs the getter yet.
+unsafe fn route_getter(base: usize, site: Site, to: usize, reads: &[AtomicU64; 2]) -> Result<usize, String> {
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let game = GAME.get().ok_or("no game")?;
+    let mut at = game.at(site).ok_or("not found")?;
+    let image = base..base + game.size;
+    let mut code = [0u8; 17];
+    if !read_bytes(at, &mut code[..5]) {
+        return Err("unreadable".into());
+    }
+    if code[0] == 0xE9 {
+        let rel = i32::from_le_bytes(code[1..5].try_into().map_err(|_| "rel")?);
+        at = (at + 5).wrapping_add_signed(rel as isize);
+    }
+    if !image.contains(&at)
+        || !read_bytes(at, &mut code)
+        || code[..4] != [0xC5, 0xFA, 0x10, 0x05]
+        || code[8..12] != [0xC5, 0xFA, 0x59, 0x05]
+        || code[16] != 0xC3
+    {
+        return Err("its code isn't what was expected".into());
+    }
+    let a = (at + 8).wrapping_add_signed(i32::from_le_bytes(code[4..8].try_into().map_err(|_| "a")?) as isize);
+    let b = (at + 16).wrapping_add_signed(i32::from_le_bytes(code[12..16].try_into().map_err(|_| "b")?) as isize);
+    if !image.contains(&a) || !image.contains(&b) {
+        return Err("what it reads isn't in the image".into());
+    }
+    reads[0].store(a as u64, Ordering::Relaxed);
+    reads[1].store(b as u64, Ordering::Relaxed);
+    let stub = crate::code_stubs::near(at).ok_or("no memory near it")?;
+    let jump = crate::code_stubs::jump(at, stub).ok_or("out of reach")?;
+    let mut far = [0xFFu8, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    far[6..].copy_from_slice(&(to as u64).to_le_bytes());
+    // SAFETY: fresh writable memory of ours; then the getter's first 5 bytes (inside its first
+    // instruction, never run again: the jump goes on to ours, which returns to the caller).
+    unsafe {
+        std::ptr::copy_nonoverlapping(far.as_ptr(), stub as *mut u8, far.len());
+        let mut old = 0;
+        if VirtualProtect(at as *const _, 5, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+            return Err("Windows wouldn't make it writable".into());
+        }
+        std::ptr::copy_nonoverlapping(jump.as_ptr(), at as *mut u8, 5);
+        VirtualProtect(at as *const _, 5, old, &mut old);
+        FlushInstructionCache(GetCurrentProcess(), at as *const _, 5);
+    }
+    Ok(at)
+}
+
 /// Puts a `jmp` to [`density_get`] (through a stub within reach) at the start of the title's density
 /// getter, after reading its array's address from the getter's `lea rdx, [rip+disp]`.
 ///
@@ -1868,9 +1984,29 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
         Ok(()) => log("spawn groups: the title's density getter goes through the trainer"),
         Err(why) => log(&format!("spawn groups: the getter wasn't routed ({why}); empty streets won't work")),
     }
-    if std::env::var_os("VICTORY_TRAINER_EMPTY").is_some_and(|v| v == "1") {
-        POP_OFF.store((1 << POP_GROUPS) - 1, Ordering::Relaxed);
+    // The traffic and people density getters routed through ours (0 while held empty).
+    for (site, to, reads, what) in [
+        (Site::TrafficGet, traffic_density as extern "win64" fn() -> f32 as usize, &TRAFFIC_READS, "traffic"),
+        (Site::PeopleGet, people_density as extern "win64" fn() -> f32 as usize, &PEOPLE_READS, "people"),
+    ] {
+        // SAFETY: inside the image's code, found and checked; nothing runs it yet.
+        match unsafe { route_getter(base, site, to, reads) } {
+            Ok(at) => log(&format!("{what}: the title's density getter (+{:#x}) goes through the trainer", at - base)),
+            Err(why) => log(&format!("{what}: the density getter wasn't routed ({why}); no {what} won't work")),
+        }
+    }
+    let flag = |name: &str| std::env::var_os(name).is_some_and(|v| v == "1");
+    if flag("VICTORY_TRAINER_EMPTY") {
+        POP_OFF.store(POP_ALL, Ordering::Relaxed);
         log("empty streets from the start (VICTORY_TRAINER_EMPTY=1)");
+    }
+    if flag("VICTORY_TRAINER_NO_TRAFFIC") {
+        POP_OFF.fetch_or(POP_TRAFFIC, Ordering::Relaxed);
+        log("no traffic from the start (VICTORY_TRAINER_NO_TRAFFIC=1)");
+    }
+    if flag("VICTORY_TRAINER_NO_PEOPLE") {
+        POP_OFF.fetch_or(POP_PEOPLE, Ordering::Relaxed);
+        log("no pedestrians from the start (VICTORY_TRAINER_NO_PEOPLE=1)");
     }
     let _ = std::thread::Builder::new().name("victory-trainer-keys".into()).spawn(hotkeys);
     println!(
@@ -1910,7 +2046,7 @@ mod tests {
         for p in [Page::Main, Page::Player, Page::Vehicles, Page::World, Page::Population, Page::Money, Page::MoneyFind, Page::Hook, Page::Experimental] {
             assert!(!rows(p).is_empty(), "{p:?}");
         }
-        assert_eq!(rows(Page::Population).len(), POP_GROUPS as usize + 1);
+        assert_eq!(rows(Page::Population).len(), POP_GROUPS as usize + 3);
     }
 
     #[test]
