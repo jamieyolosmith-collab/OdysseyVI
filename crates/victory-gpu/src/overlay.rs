@@ -790,52 +790,101 @@ pub(crate) fn render(stats: &Stats, frame_h: usize) -> Option<Bitmap> {
 /// OdysseyVI 1.1.3B25: an in-game menu ([`victory_core::menu`]) as a card: its title, its rows (the
 /// selected one lit), what the last action did, and the keys.
 pub(crate) fn render_menu(view: &victory_core::menu::View, frame_h: usize) -> Option<Bitmap> {
+    // OdysseyVI 1.1.3B35: Txcizware's look. A gradient banner with the name, a bar with the page and
+    // where the selection is, rows (at most MENU_ROWS at a time, scrolled with the selection and a thin
+    // scrollbar beside them) with the selected one lit and marked at its left, On/Off as switches,
+    // pages as chevrons, then the status and the keys.
+    const MENU_ROWS: usize = 10;
     let s = scale(frame_h);
     let px = |v: f32| (v * s).round() as i32;
     let g = Gdi::new(s)?;
-    let (pad, gap) = (px(16.0), px(12.0));
-    let row_h = g.measure(ROW, "Ag").1 + px(10.0);
-    let title_h = g.measure(VALUE, "Ag").1;
+    let (pad, gap) = (px(16.0), px(10.0));
+    let row_h = g.measure(ROW, "Ag").1 + px(12.0);
+    let value_h = g.measure(VALUE, "Ag").1;
     let small_h = g.measure(SMALL, "Ag").1;
-    let rows_w = view.rows.iter().map(|r| g.measure(ROW, &r.label).0 + gap * 2 + g.measure(ROW, &r.value).0).max().unwrap_or(0);
+    let (switch_w, switch_h) = (px(34.0), px(18.0));
+    let is_switch = |v: &str| v == "On" || v == "Off";
+    let value_w = |v: &str| if is_switch(v) { switch_w } else { g.measure(ROW, v).0 };
+    let brand = "TXCIZWARE";
+    let page = if view.title.eq_ignore_ascii_case(brand) { "Main menu" } else { view.title.as_str() };
+    let count = if view.rows.is_empty() { String::new() } else { format!("{} / {}", view.selected + 1, view.rows.len()) };
+    let rows_w = view.rows.iter().map(|r| g.measure(ROW, &r.label).0 + gap * 3 + value_w(&r.value)).max().unwrap_or(0);
     let inner = rows_w
-        .max(g.measure(VALUE, &view.title).0)
-        .max(g.measure(SMALL, &view.status).0)
+        .max(g.measure(BIG, brand).0)
+        .max(g.measure(VALUE, page).0 + gap * 2 + g.measure(SMALL, &count).0)
+        .max(g.measure(SMALL, &view.status).0 + px(14.0))
         .max(g.measure(SMALL, &view.hint).0)
-        .max(px(300.0));
+        .max(px(320.0));
     let w = inner + 2 * pad;
-    let status_lines = i32::from(!view.status.is_empty());
-    let h = px(3.0) + pad + title_h + gap + view.rows.len() as i32 * row_h + gap + (status_lines + 1) * small_h + px(4.0) + pad;
+    let banner_h = g.measure(BIG, brand).1 + px(18.0);
+    let bar_h = value_h + px(12.0);
+    let shown = view.rows.len().min(MENU_ROWS);
+    let first = if view.selected >= MENU_ROWS { view.selected + 1 - MENU_ROWS } else { 0 }.min(view.rows.len().saturating_sub(shown));
+    let list_h = shown as i32 * row_h;
+    let status_h = if view.status.is_empty() { 0 } else { small_h + px(6.0) };
+    let h = banner_h + bar_h + px(8.0) + list_h + px(8.0) + px(1.0) + gap + status_h + small_h + pad;
     let mut bm = Bitmap::new(w as usize, h as usize);
-    let radius = 12.0 * s;
-    bm.fill_round((0, 0, w as usize, h as usize), radius, CARD, 236);
-    outline(&mut bm, (w, h), radius, [255, 255, 255], 30);
-    fill_grad(&mut bm, (px(10.0), 0, w - px(20.0), px(3.0)), 1.5 * s, (ACCENT[0], ACCENT[1]), 255);
-    let mut y = px(3.0) + pad;
-    g.draw(&mut bm, VALUE, &view.title, pad, y, WHITE);
-    y += title_h + gap;
-    for (i, row) in view.rows.iter().enumerate() {
+    let radius = 14.0 * s;
+    bm.fill_round((0, 0, w as usize, h as usize), radius, CARD, 242);
+    // The banner: the accent gradient over the card's top, its lower corners hidden under the bar.
+    fill_grad(&mut bm, (0, 0, w, banner_h + px(14.0)), radius, (ACCENT[0], ACCENT[1]), 255);
+    let brand_size = g.measure(BIG, brand);
+    g.draw(&mut bm, BIG, brand, (w - brand_size.0) / 2, (banner_h - brand_size.1) / 2, [255, 255, 255]);
+    // The bar: the page and the selection's place.
+    let mut y = banner_h;
+    bm.fill_round((0, y as usize, w as usize, bar_h as usize), 0.0, [24, 25, 33], 255);
+    g.draw(&mut bm, VALUE, page, pad, y + (bar_h - value_h) / 2, WHITE);
+    let cw = g.measure(SMALL, &count).0;
+    g.draw(&mut bm, SMALL, &count, w - pad - cw, y + (bar_h - small_h) / 2, DIM);
+    y += bar_h + px(8.0);
+    // The rows.
+    let list_top = y;
+    for (i, row) in view.rows.iter().enumerate().skip(first).take(shown) {
         let lit = i == view.selected;
         if lit {
-            fill_grad(&mut bm, (pad - px(8.0), y, inner + px(16.0), row_h), 7.0 * s, (ACCENT[0], ACCENT[1]), 70);
+            fill_grad(&mut bm, (pad - px(8.0), y + px(1.0), inner + px(16.0), row_h - px(2.0)), 8.0 * s, (ACCENT[0], ACCENT[1]), 64);
+            fill_grad(&mut bm, (pad - px(8.0), y + px(5.0), px(3.0), row_h - px(10.0)), 1.5 * s, (ACCENT[0], ACCENT[0]), 255);
         }
         let ty = y + (row_h - g.measure(ROW, "Ag").1) / 2;
-        g.draw(&mut bm, ROW, &row.label, pad, ty, if lit { WHITE } else { DIM });
-        let vw = g.measure(ROW, &row.value).0;
-        let colour = match row.value.as_str() {
-            "On" => [96, 220, 130],
-            "Off" => DIMMER,
-            _ => if lit { WHITE } else { DIM },
-        };
-        g.draw(&mut bm, ROW, &row.value, w - pad - vw, ty, colour);
+        g.draw(&mut bm, ROW, &row.label, pad + px(4.0), ty, if lit { WHITE } else { DIM });
+        if is_switch(&row.value) {
+            let on = row.value == "On";
+            let (sx, sy) = (w - pad - switch_w, y + (row_h - switch_h) / 2);
+            let r = switch_h as f32 / 2.0;
+            if on {
+                fill_grad(&mut bm, (sx, sy, switch_w, switch_h), r, (ACCENT[0], ACCENT[1]), 255);
+            } else {
+                fill_grad(&mut bm, (sx, sy, switch_w, switch_h), r, ([255, 255, 255], [255, 255, 255]), 40);
+            }
+            let knob = switch_h - px(4.0);
+            let kx = if on { sx + switch_w - px(2.0) - knob } else { sx + px(2.0) };
+            let kc = if on { [255, 255, 255] } else { [170, 175, 186] };
+            fill_grad(&mut bm, (kx, sy + px(2.0), knob, knob), knob as f32 / 2.0, (kc, kc), 255);
+        } else {
+            let vw = g.measure(ROW, &row.value).0;
+            let colour = if row.value == "›" { if lit { WHITE } else { DIMMER } } else if lit { WHITE } else { DIM };
+            g.draw(&mut bm, ROW, &row.value, w - pad - vw, ty, colour);
+        }
         y += row_h;
     }
-    y += gap;
-    if !view.status.is_empty() {
-        g.draw(&mut bm, SMALL, &view.status, pad, y, [250, 204, 70]);
-        y += small_h;
+    // A thin scrollbar when not every row fits.
+    if view.rows.len() > shown && shown > 0 {
+        let track = (w - px(6.0), list_top, px(3.0), list_h);
+        fill_grad(&mut bm, track, 1.5 * s, ([255, 255, 255], [255, 255, 255]), 22);
+        let thumb_h = (list_h * shown as i32 / view.rows.len() as i32).max(px(12.0));
+        let span = (list_h - thumb_h).max(0);
+        let thumb_y = list_top + span * first as i32 / (view.rows.len() - shown).max(1) as i32;
+        fill_grad(&mut bm, (track.0, thumb_y, track.2, thumb_h), 1.5 * s, (ACCENT[0], ACCENT[1]), 200);
     }
-    y += px(4.0);
+    y += px(8.0);
+    bm.fill_round((pad as usize, y as usize, inner as usize, px(1.0).max(1) as usize), 0.0, [255, 255, 255], 26);
+    y += px(1.0) + gap;
+    if !view.status.is_empty() {
+        let dot = px(6.0);
+        fill_grad(&mut bm, (pad, y + (small_h - dot) / 2, dot, dot), dot as f32 / 2.0, ([250, 204, 70], [250, 204, 70]), 255);
+        g.draw(&mut bm, SMALL, &view.status, pad + px(14.0), y, [250, 204, 70]);
+        y += small_h + px(6.0);
+    }
     g.draw(&mut bm, SMALL, &view.hint, pad, y, DIMMER);
     Some(bm)
 }
@@ -1099,6 +1148,15 @@ mod tests {
         };
         let Some(bm) = render_menu(&view, 1080) else { return };
         assert!(bm.w > 0 && bm.h > 5 * 20, "{}x{}", bm.w, bm.h);
+        // A long page scrolls: no taller than ten rows, whichever is selected.
+        let long = victory_core::menu::View {
+            rows: vec![victory_core::menu::Row { label: "Vehicle".into(), value: "Spawn".into() }; 40],
+            selected: 33,
+            ..view.clone()
+        };
+        let ten = victory_core::menu::View { rows: long.rows[..10].to_vec(), selected: 0, ..view.clone() };
+        let (Some(a), Some(b)) = (render_menu(&long, 1080), render_menu(&ten, 1080)) else { return };
+        assert_eq!(a.h, b.h);
     }
 
     #[test]

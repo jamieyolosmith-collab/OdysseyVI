@@ -1,3 +1,23 @@
+# OdysseyVI 1.1.3B35 (beta)
+
+- **No traffic, at the vehicle maker every car goes through.** B34's census showed the game making its
+  traffic through its general vehicle maker (the one the vehicle cheats use too), not the two B34 stopped.
+  With No traffic on, that maker now answers "none made" to everything but the trainer's own spawns;
+  every caller takes that as no vehicle. The log counts calls by where they came from and how many were
+  stopped. Missions that need a car may not get one while it's on.
+- **More vehicles to spawn.** Every model the trainer sees the game make (with No traffic off: traffic,
+  parked cars, mission cars) is added to the menu's Vehicles page and kept in seen-vehicles.txt, so the
+  list grows as you play. Names come from vehicle-names.txt beside the log (`0x<hash> <name>` a line):
+  the game's own names aren't readable from its data yet.
+- **Txcizware looks better**: a gradient banner with the name, a bar with the page and the selected
+  row's place, switches for On/Off, chevrons for pages, a scrolling list (ten rows at a time, with a
+  scrollbar), and the status marked.
+- **PortWatch estimate by the PC, not just the settings.** "OdysseyVI on this PC" now counts the
+  processor as well as the graphics card next to the Lab's PC (RTX 4070, Ryzen 7 7700X), the PC's real
+  video memory and RAM, and the picture size far less steeply (this layer's work is mostly the
+  processor's, which doesn't shrink with the picture).
+- No pedestrians: still not working (its switch says so).
+
 # OdysseyVI 1.1.3B34 (beta)
 
 - **No traffic, third try: stopping the vehicles where they're made.** B33's run showed the game asking

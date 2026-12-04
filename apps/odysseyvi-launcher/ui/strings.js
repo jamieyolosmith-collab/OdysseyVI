@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B34",
+    version: "1.1.3B35",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -153,8 +153,8 @@ window.STR = {
       ["Num 0 or Num 4", "Back (closes the menu on the first page)"],
     ],
     menuWhat: "In it: Player (your position, god mode, heal, never wanted, wanted level), Vehicles (the motorcycle: the only one of the game's cheat vehicles in this build), World (weather, time, freeze the clock), Money (set your cash, below), Script hook, and Experimental (three of the game's cheats nobody has named yet: save first).",
-    noTraffic: ["No traffic", "No new cars driving around, from the moment the game starts (needs the trainer on).", "The game works out how many cars should be on the roads near you from a traffic density; with this on, the trainer answers 0, so no new traffic spawns (cars already there stay until they're out of sight). Parked cars and ones a mission makes may still appear. Takes effect the next time the game starts."],
-    noPeople: ["No pedestrians", "No new people walking around, from the moment the game starts (needs the trainer on).", "The same for people: the game's pedestrian density answered with 0, so no new pedestrians spawn. People a mission or a scene needs may still appear. Takes effect the next time the game starts."],
+    noTraffic: ["No traffic", "No new cars driving around, from the moment the game starts (needs the trainer on).", "The trainer stops the game's vehicle maker for everything but its own spawns, so no new traffic or parked cars appear (cars already there stay until they're out of sight). A mission that needs a car may not get one while this is on: turn it off for missions. Takes effect the next time the game starts."],
+    noPeople: ["No pedestrians", "Not working yet: the game's pedestrian maker hasn't been found (the next betas are on it).", "The game doesn't use the people density this switch answers, so pedestrians still spawn. Takes effect the next time the game starts."],
     empty: ["Empty streets (everything)", "No traffic, no pedestrians, and the game's seven other spawn groups held empty too, from the moment the game starts (needs the trainer on).", "Everything the trainer can hold empty: traffic, pedestrians, and seven more spawn groups the game keeps (what each of those is isn't known yet). Takes effect the next time the game starts."],
     moneyCard: "Money",
     money: [
@@ -444,12 +444,16 @@ window.STR = {
     labWaitingTip: "A build gets a score and a rank once {n} testers have reported it in one ray-tracing mode.",
     labUpdated: "PortWatch Lab updated {when}. Checked every 10 minutes.",
     labUsBasis: "An estimate by the Lab's rules: playable; your {fps} fps is about {lab} fps at the Lab's 1440p-to-4K test; fidelity and memory estimated. Only testers' reports get a real rank: use Test a build.",
-    labUsBasis2: "An estimate by the Lab's rules: {fps} fps {where}, {card}, × {px} for the Lab's 1440p-to-4K picture (you draw fewer pixels) = about {lab} fps at the Lab's test. Fidelity and memory are estimated. Only testers' reports get a real rank: use Test a build.",
+    labUsBasis2: "An estimate by the Lab's rules: {fps} fps {where}, {card}, × {px} for the Lab's 1440p-to-4K picture (by the pixels you draw) = about {lab} fps at the Lab's test. Fidelity and memory are estimated. Only testers' reports get a real rank: use Test a build.",
     labWhereBench: "in your benchmarks",
     labWhereWorld: "in the world in your last sessions (menus and loading left out)",
     labWhereAll: "over your last sessions (menus and loading included until a session's summary has been made)",
     labCard: "× {x} for the Lab's RTX 4070 next to your card (roughly)",
-    labCardUnknown: "your card's speed next to the Lab's RTX 4070 unknown, so taken as the same",
+    labCardUnknown: "your graphics card's and processor's speed next to the Lab's RTX 4070 and Ryzen 7 7700X unknown, so taken as the same",
+    labSpecs: "× {x} for the Lab's PC (RTX 4070, Ryzen 7 7700X) next to your {what} (roughly)",
+    labSpecsBoth: "graphics card and processor",
+    labSpecsCard: "graphics card (your processor isn't in the list)",
+    labSpecsCpu: "processor (your graphics card isn't in the list)",
     labUsBasisNone: "An estimate by the Lab's rules: playable, a typical frame rate until you've played or run a benchmark; fidelity and memory estimated. Only testers' reports get a real rank: use Test a build.",
     testers: "{n} testers",
     crashes: "{n} crashes/h",

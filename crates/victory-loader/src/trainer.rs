@@ -87,9 +87,11 @@ enum Site {
     SpawnFromDescription,
     VehicleSetup,
     SpawnQueued,
+    VehicleMaker,
+    CheatSpawnReturn,
 }
 
-const SITES: usize = Site::SpawnQueued as usize + 1;
+const SITES: usize = Site::CheatSpawnReturn as usize + 1;
 
 /// The queue the title's own cheats are deferred to.
 const CHEAT_QUEUE: u32 = 4;
@@ -214,6 +216,14 @@ const PLACES: &[Place] = &[
         pattern: "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 28 09 00 00 F6",
         takes: &[(Site::SpawnQueued, Take::At(0))],
     },
+    Place {
+        // OdysseyVI 1.1.3B35: the vehicle cheat spawner's call of the title's vehicle maker (closures, closures,
+        // settings, closures) -> the new vehicle's id, or -1; every caller takes -1 as "none made". B34's census
+        // showed traffic made through it (its settings are set up inside it). Also where the cheat's call returns.
+        what: "the title's vehicle maker, from the cheat spawner's call",
+        pattern: "48 89 41 18 C4 C1 7C 11 01 C5 F8 77 E8 ?? ?? ?? ?? 48 C7 86 50 03 00 00 16 00 00 00",
+        takes: &[(Site::VehicleMaker, Take::Rel { at: 13, next: 17 }), (Site::CheatSpawnReturn, Take::At(17))],
+    },
 ];
 
 // ---------------------------------------------------------------------------------------------------------
@@ -223,7 +233,11 @@ const PLACES: &[Place] = &[
 // No traffic is on.
 
 /// What each counted function is, for the log ([`census_note`]'s `id`).
-const CENSUS_NAMES: [&str; 3] = ["vehicle from a description", "vehicle settings", "queued vehicle"];
+const CENSUS_NAMES: [&str; 4] = ["vehicle from a description", "vehicle settings", "queued vehicle", "vehicle maker"];
+/// OdysseyVI 1.1.3B35: where the cheat spawner's call of the maker returns (never stopped: the trainer's own).
+static CHEAT_SPAWN_RETURN: AtomicU64 = AtomicU64::new(0);
+/// Models seen made (indices in the title's model registry), each once.
+static SEEN_INDICES: [AtomicU32; 64] = [const { AtomicU32::new(0) }; 64];
 /// Call sites seen: `id << 48 | caller's offset in the image`, and how many calls.
 static CENSUS: [(AtomicU64, AtomicU64); 64] = [const { (AtomicU64::new(0), AtomicU64::new(0)) }; 64];
 /// Calls stopped because No traffic is on.
@@ -232,7 +246,7 @@ static IMAGE_BASE: AtomicU64 = AtomicU64::new(0);
 
 /// Called by a census stub on entry to a counted function: counts the call site, and says whether to
 /// stop the call (return -1 at once).
-extern "win64" fn census_note(ret: usize, id: u32) -> bool {
+extern "win64" fn census_note(ret: usize, id: u32, third: usize) -> bool {
     let base = IMAGE_BASE.load(Ordering::Relaxed) as usize;
     let key = (u64::from(id) << 48) | (ret.wrapping_sub(base) as u64 & 0xFFFF_FFFF_FFFF);
     for (k, n) in &CENSUS {
@@ -249,7 +263,22 @@ extern "win64" fn census_note(ret: usize, id: u32) -> bool {
             break;
         }
     }
-    let stop = id == 0 && POP_OFF.load(Ordering::Relaxed) & POP_TRAFFIC != 0;
+    // The maker's settings (its third argument) hold the model's index at +0x630: noted once each.
+    if id == 3 && third != 0 && let Some(index) = read_u32(third + 0x630) {
+        let index = index & 0x3F_FFFF;
+        if index != 0 && index != 0x3F_FFFF {
+            for slot in &SEEN_INDICES {
+                match slot.compare_exchange(0, index, Ordering::Relaxed, Ordering::Relaxed) {
+                    Ok(_) => break,
+                    Err(v) if v == index => break,
+                    Err(_) => {}
+                }
+            }
+        }
+    }
+    let traffic_off = POP_OFF.load(Ordering::Relaxed) & POP_TRAFFIC != 0;
+    let ours = ret as u64 == CHEAT_SPAWN_RETURN.load(Ordering::Relaxed);
+    let stop = traffic_off && (id == 0 || (id == 3 && !ours));
     if stop {
         CENSUS_STOPPED.fetch_add(1, Ordering::Relaxed);
     }
@@ -266,12 +295,13 @@ fn census_stub(prologue: &[u8], id: u32, back: usize) -> Vec<u8> {
         0x41, 0x50, // push r8
         0x41, 0x51, // push r9
         0x48, 0x8B, 0x4C, 0x24, 0x20, // mov rcx, [rsp+0x20] (the return address)
+        0x4C, 0x8B, 0x44, 0x24, 0x08, // mov r8, [rsp+8] (the third argument, as saved)
         0xBA, // mov edx, id
     ];
     c.extend(id.to_le_bytes());
     c.extend([0x48, 0x83, 0xEC, 0x28]); // sub rsp, 0x28 (home space; the stack 16-aligned at the call)
     c.extend([0x48, 0xB8]); // mov rax, census_note
-    c.extend((census_note as extern "win64" fn(usize, u32) -> bool as usize as u64).to_le_bytes());
+    c.extend((census_note as extern "win64" fn(usize, u32, usize) -> bool as usize as u64).to_le_bytes());
     c.extend([
         0xFF, 0xD0, // call rax
         0x48, 0x83, 0xC4, 0x28, // add rsp, 0x28
@@ -322,6 +352,98 @@ unsafe fn census_hook(site: Site, expect: &[u8], id: u32) -> Result<usize, Strin
         FlushInstructionCache(GetCurrentProcess(), at as *const _, patch.len());
     }
     Ok(at)
+}
+
+/// OdysseyVI 1.1.3B35: the model registry's hash for `index` (the title's model-to-index lookup read
+/// backwards: buckets of 64-bit hashes and their indices), found from the lookup's own code.
+fn model_hash(index: u32) -> Option<u64> {
+    let game = GAME.get()?;
+    let (_, index_of, ..) = game.spawner()?;
+    let mut code = [0u8; 0x28];
+    // mov r10d, [rip+count] at +9 ; lea r10, [rip+table] at +0x20
+    if !read_bytes(index_of, &mut code) || code[9..12] != [0x44, 0x8B, 0x15] || code[0x20..0x23] != [0x4C, 0x8D, 0x15] {
+        return None;
+    }
+    let rel = |at: usize| i32::from_le_bytes(code[at + 3..at + 7].try_into().unwrap_or_default()) as isize;
+    let count_at = (index_of + 9 + 7).wrapping_add_signed(rel(9));
+    let table = (index_of + 0x20 + 7).wrapping_add_signed(rel(0x20));
+    let buckets = read_u32(count_at)? as usize;
+    for b in 0..buckets.min(1 << 16) {
+        let bucket = table + 8 + b * 0x58;
+        let n = read_u32(bucket + 4)? as usize;
+        if n == 0 || n > 1 << 16 {
+            continue;
+        }
+        let (keys, values) = (read_u64(bucket + 8)? as usize, read_u64(bucket + 0x18)? as usize);
+        let mut vals = vec![0u8; n * 4];
+        if !read_bytes(values, &mut vals) {
+            continue;
+        }
+        if let Some(k) = vals.chunks_exact(4).position(|v| u32::from_le_bytes(v.try_into().unwrap_or_default()) & 0x3F_FFFF == index) {
+            return read_u64(keys + k * 8);
+        }
+    }
+    None
+}
+
+/// Models seen made, as hashes: those noted this run (looked up once each) and those kept from earlier
+/// runs in `seen-vehicles.txt`; the motorcycle cheat's own left out.
+fn seen_models() -> Vec<u64> {
+    static KNOWN: Mutex<Option<(Vec<u64>, Vec<u32>)>> = Mutex::new(None);
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let (models, looked) = known.get_or_insert_with(|| {
+        let kept = std::fs::read_to_string(out_dir().join("seen-vehicles.txt"))
+            .map(|t| t.lines().filter_map(|l| u64::from_str_radix(l.trim().trim_start_matches("0x"), 16).ok()).collect())
+            .unwrap_or_default();
+        (kept, Vec::new())
+    });
+    let motorcycle = GAME.get().and_then(|g| g.vehicle_code(CHEAT_VEHICLES + VEHICLE_CHEATS - 1)).map(|c| c.0);
+    let mut added = false;
+    for slot in &SEEN_INDICES {
+        let index = slot.load(Ordering::Relaxed);
+        if index == 0 {
+            break;
+        }
+        if looked.contains(&index) {
+            continue;
+        }
+        looked.push(index);
+        if let Some(hash) = model_hash(index)
+            && !models.contains(&hash)
+            && Some(hash) != motorcycle
+        {
+            models.push(hash);
+            added = true;
+        }
+    }
+    if added {
+        let text: String = models.iter().map(|m| format!("{m:#018x}\n")).collect();
+        let _ = std::fs::create_dir_all(out_dir());
+        let _ = std::fs::write(out_dir().join("seen-vehicles.txt"), text);
+    }
+    models.clone()
+}
+
+/// A model's name from `vehicle-names.txt` (lines of `0x<hash> <name>`, beside the log), else
+/// "Vehicle" and the hash's last four digits.
+fn vehicle_name(model: u64) -> String {
+    static NAMES: OnceLock<Vec<(u64, String)>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        std::fs::read_to_string(out_dir().join("vehicle-names.txt"))
+            .map(|t| {
+                t.lines()
+                    .filter_map(|l| {
+                        let (h, name) = l.trim().split_once(char::is_whitespace)?;
+                        Some((u64::from_str_radix(h.trim_start_matches("0x"), 16).ok()?, name.trim().to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    names
+        .iter()
+        .find(|(h, _)| *h == model)
+        .map_or_else(|| format!("Vehicle {:04X}", model & 0xFFFF), |(_, n)| n.clone())
 }
 
 /// Logs, every 10 s, the call sites whose counts changed since the last look.
@@ -573,6 +695,8 @@ enum Request {
     Calls,
     /// A vehicle cheat (7..=15), once its model has loaded.
     Vehicle(u32),
+    /// OdysseyVI 1.1.3B35: a vehicle by its model (the title's 64-bit model name hash), once loaded.
+    Model(u64),
 }
 
 
@@ -595,11 +719,11 @@ static TICKET: AtomicU64 = AtomicU64::new(0);
 /// God mode: the health cheat again every [`GOD_EVERY`] frames.
 static GOD: AtomicBool = AtomicBool::new(false);
 const GOD_EVERY: u64 = 20;
-/// The vehicle waiting for its model: its cheat and the frames it may still wait.
-static VEHICLE_WAIT: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+/// The vehicle waiting for its model: what was asked for (a cheat or a model) and the frames it may still wait.
+static VEHICLE_WAIT: Mutex<Option<(Request, u32)>> = Mutex::new(None);
 const VEHICLE_FRAMES: u32 = 600;
-/// Each vehicle cheat's streaming request for its model, made once and kept (so the model stays wanted).
-static VEHICLE_REQUESTS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+/// Each model's streaming request, made once and kept (so the model stays wanted).
+static VEHICLE_REQUESTS: Mutex<Vec<(u64, usize)>> = Mutex::new(Vec::new());
 /// What the last action did, for the menu.
 static STATUS: Mutex<String> = Mutex::new(String::new());
 /// The clock as the trainer left it (for the menu's On/Off).
@@ -755,14 +879,38 @@ impl Game {
         Some((model, self.call_target(spawn + 0x22)?, self.call_target(spawn + 0x81)?, self.call_target(spawn + 0x89)?))
     }
 
+    /// The title's vehicle spawner and its helpers (model to index, streaming request, loaded?), from the
+    /// motorcycle cheat's code (every vehicle cheat calls the same spawner).
+    fn spawner(&self) -> Option<(usize, usize, usize, usize)> {
+        let table = self.at(Site::CheatTable)?;
+        let handler = read_u64(table + (CHEAT_VEHICLES + VEHICLE_CHEATS - 1) as usize * 8)? as usize;
+        let mut code = [0u8; 0x40];
+        if !read_bytes(handler, &mut code) {
+            return None;
+        }
+        let i = code.windows(2).position(|w| w == [0x48, 0xB9])?;
+        let spawn = self.call_target(handler + i + 10)?;
+        Some((spawn, self.call_target(spawn + 0x22)?, self.call_target(spawn + 0x81)?, self.call_target(spawn + 0x89)?))
+    }
+
     /// Whether vehicle cheat `number`'s model is in memory, asking for it (once, kept) if not.
     ///
     /// # Safety
     /// On the title's thread, from the deferred call.
     unsafe fn vehicle_ready(&self, number: u32) -> Result<bool, String> {
-        let (model, index_of, request, loaded) = self.vehicle_code(number).ok_or("the vehicle cheat's code isn't what was expected")?;
+        let (model, ..) = self.vehicle_code(number).ok_or("the vehicle cheat's code isn't what was expected")?;
+        // SAFETY: forwarded.
+        unsafe { self.model_ready(model) }
+    }
+
+    /// Whether `model` is in memory, asking for it (once, kept) if not.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn model_ready(&self, model: u64) -> Result<bool, String> {
+        let (_, index_of, request, loaded) = self.spawner().ok_or("the title's vehicle spawner wasn't found")?;
         let mut requests = VEHICLE_REQUESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let held = match requests.iter().find(|(n, _)| *n == number) {
+        let held = match requests.iter().find(|(m, _)| *m == model) {
             Some(&(_, at)) => at,
             None => {
                 // SAFETY: the title's functions, found in its cheat's code, called as its spawner calls them.
@@ -776,13 +924,25 @@ impl Game {
                 let at = Box::leak(Box::new([0u64; 8])).as_mut_ptr() as usize;
                 let request: unsafe extern "win64" fn(usize, u32) -> usize = unsafe { std::mem::transmute(request) };
                 unsafe { request(at, index) };
-                requests.push((number, at));
+                requests.push((model, at));
                 at
             }
         };
         let loaded: unsafe extern "win64" fn(usize) -> bool = unsafe { std::mem::transmute(loaded) };
         // SAFETY: as above, with the request the title's function made.
         Ok(unsafe { loaded(held) })
+    }
+
+    /// Spawns `model` in front of the player through the title's own spawner (the vehicle cheats' one).
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call, the model loaded.
+    unsafe fn spawn_model(&self, model: u64) -> Result<(), String> {
+        let (spawn, ..) = self.spawner().ok_or("the title's vehicle spawner wasn't found")?;
+        // SAFETY: the title's spawner, which takes the model's hash, as its cheats call it.
+        let spawn: unsafe extern "win64" fn(u64) = unsafe { std::mem::transmute(spawn) };
+        unsafe { spawn(model) };
+        Ok(())
     }
 
     /// # Safety
@@ -899,8 +1059,20 @@ impl Game {
                     *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     return Ok(format!("vehicle {} spawned", number - CHEAT_VEHICLES + 1));
                 }
-                *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, VEHICLE_FRAMES));
+                *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = Some((request, VEHICLE_FRAMES));
                 Ok(format!("vehicle {}: loading its model…", number - CHEAT_VEHICLES + 1))
+            }
+            Request::Model(model) => {
+                self.ped().ok_or("no player in the world yet")?;
+                // SAFETY: forwarded from this function's contract.
+                if unsafe { self.model_ready(model) }? {
+                    // SAFETY: forwarded; the model is in.
+                    unsafe { self.spawn_model(model) }?;
+                    *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    return Ok(format!("{} spawned", vehicle_name(model)));
+                }
+                *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = Some((request, VEHICLE_FRAMES));
+                Ok(format!("{}: loading its model…", vehicle_name(model)))
             }
             Request::WeatherFree => {
                 let clear = self.at(Site::WeatherClear).ok_or_else(missing)?;
@@ -933,29 +1105,44 @@ impl Game {
         }
         // A vehicle waiting for its model: spawned once it's in.
         let waiting = *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((number, left)) = waiting {
+        if let Some((asked, left)) = waiting {
+            let name = match asked {
+                Request::Vehicle(number) => format!("vehicle {}", number.saturating_sub(CHEAT_VEHICLES) + 1),
+                Request::Model(model) => vehicle_name(model),
+                _ => "vehicle".to_string(),
+            };
             // SAFETY: forwarded from this function's contract.
-            match unsafe { self.vehicle_ready(number) } {
+            let ready = match asked {
+                Request::Vehicle(number) => unsafe { self.vehicle_ready(number) },
+                Request::Model(model) => unsafe { self.model_ready(model) },
+                _ => Err("not a vehicle".to_string()),
+            };
+            match ready {
                 Ok(true) => {
                     *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                    // SAFETY: forwarded.
-                    let line = match unsafe { self.perform(Request::Cheat(number)) } {
-                        Ok(_) => format!("vehicle {} spawned", number - CHEAT_VEHICLES + 1),
-                        Err(why) => format!("vehicle {} not spawned: {why}", number - CHEAT_VEHICLES + 1),
+                    // SAFETY: forwarded; the model is in.
+                    let done = match asked {
+                        Request::Vehicle(number) => unsafe { self.perform(Request::Cheat(number)) }.map(|_| ()),
+                        Request::Model(model) => unsafe { self.spawn_model(model) },
+                        _ => Err("not a vehicle".to_string()),
+                    };
+                    let line = match done {
+                        Ok(()) => format!("{name} spawned"),
+                        Err(why) => format!("{name} not spawned: {why}"),
                     };
                     log(&format!("frame {frame}: {line} (after {} frames)", VEHICLE_FRAMES - left));
                     set_status(&line);
                 }
-                Ok(false) if left > 1 => *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, left - 1)),
+                Ok(false) if left > 1 => *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = Some((asked, left - 1)),
                 Ok(false) => {
                     *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                    let line = format!("vehicle {}: its model didn't load", number - CHEAT_VEHICLES + 1);
+                    let line = format!("{name}: its model didn't load");
                     log(&format!("frame {frame}: {line}"));
                     set_status(&line);
                 }
                 Err(why) => {
                     *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                    log(&format!("frame {frame}: vehicle {number}: {why}"));
+                    log(&format!("frame {frame}: {name}: {why}"));
                     set_status(&format!("Not done: {why}"));
                 }
             }
@@ -1161,6 +1348,11 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             // Of the title's nine vehicle cheats only the last one's model is in this build (the other eight's
             // aren't registered, so the title's own cheat can't make them either).
             add("Motorcycle", ("Spawn".to_string(), Pick::Ask(Request::Vehicle(CHEAT_VEHICLES + VEHICLE_CHEATS - 1))));
+            // OdysseyVI 1.1.3B35: every model the trainer has seen the game make (traffic, parked cars,
+            // missions), named from vehicle-names.txt where it has a name, kept in seen-vehicles.txt.
+            for model in seen_models() {
+                add(&vehicle_name(model), ("Spawn".to_string(), Pick::Ask(Request::Model(model))));
+            }
         }
         Page::Money => {
             add("Cash now", (cash_shown(), Pick::Nothing));
@@ -2121,10 +2313,14 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
     }
     // The vehicle census (and No traffic's stop of the maker from a description).
     IMAGE_BASE.store(base as u64, Ordering::Relaxed);
+    if let Some(at) = GAME.get().and_then(|g| g.at(Site::CheatSpawnReturn)) {
+        CHEAT_SPAWN_RETURN.store(at as u64, Ordering::Relaxed);
+    }
     for (site, expect, id) in [
         (Site::SpawnFromDescription, &[0x41u8, 0x57, 0x41, 0x56, 0x41, 0x55][..], 0u32),
         (Site::VehicleSetup, &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30][..], 1),
         (Site::SpawnQueued, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55][..], 2),
+        (Site::VehicleMaker, &[0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00][..], 3),
     ] {
         let name = CENSUS_NAMES[id as usize];
         // SAFETY: the start of the function, found by its own code and checked again; nothing runs it yet.
@@ -2213,8 +2409,8 @@ mod tests {
     fn a_census_stub_counts_then_runs_or_stops() {
         let stub = census_stub(&[0x41, 0x57, 0x41, 0x56, 0x41, 0x55], 2, 0x1_4000_1006);
         // push rcx, push rdx, push r8, push r9, mov rcx,[rsp+0x20], mov edx,2
-        assert_eq!(&stub[..12], &[0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x48, 0x8B, 0x4C, 0x24, 0x20, 0xBA]);
-        assert_eq!(&stub[12..16], &2u32.to_le_bytes());
+        assert_eq!(&stub[..17], &[0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x48, 0x8B, 0x4C, 0x24, 0x20, 0x4C, 0x8B, 0x44, 0x24, 0x08, 0xBA]);
+        assert_eq!(&stub[17..21], &2u32.to_le_bytes());
         // The stop: test al,al ; je +6 ; mov eax,-1 ; ret ; then the prologue and the jump back.
         let t = stub.windows(4).position(|w| w == [0x84, 0xC0, 0x74, 0x06]).unwrap();
         assert_eq!(&stub[t + 4..t + 10], &[0xB8, 0xFF, 0xFF, 0xFF, 0xFF, 0xC3]);
@@ -2224,13 +2420,17 @@ mod tests {
         // Counting: one place per call site, and a stop only for the maker with No traffic on.
         let before = POP_OFF.load(Ordering::Relaxed);
         POP_OFF.store(0, Ordering::Relaxed);
-        assert!(!census_note(0x1234, 1));
-        assert!(!census_note(0x1234, 1));
+        assert!(!census_note(0x1234, 1, 0));
+        assert!(!census_note(0x1234, 1, 0));
         let n = CENSUS.iter().find(|(k, _)| k.load(Ordering::Relaxed) == (1 << 48) | 0x1234).map(|(_, n)| n.load(Ordering::Relaxed));
         assert_eq!(n, Some(2));
         POP_OFF.store(POP_TRAFFIC, Ordering::Relaxed);
-        assert!(census_note(0x99, 0));
-        assert!(!census_note(0x99, 1));
+        assert!(census_note(0x99, 0, 0));
+        assert!(!census_note(0x99, 1, 0));
+        // The maker: stopped, except for the cheat spawner's own call.
+        CHEAT_SPAWN_RETURN.store(0x77, Ordering::Relaxed);
+        assert!(census_note(0x99, 3, 0));
+        assert!(!census_note(0x77, 3, 0));
         POP_OFF.store(before, Ordering::Relaxed);
     }
 

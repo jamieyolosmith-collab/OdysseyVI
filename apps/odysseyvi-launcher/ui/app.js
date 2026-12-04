@@ -2994,6 +2994,23 @@
     ["6950 xt", 1.2], ["6900 xt", 1.12], ["6800 xt", 1.08], ["6800", 0.95], ["6750 xt", 0.82], ["6700 xt", 0.78], ["6650 xt", 0.65], ["6600", 0.58],
     ["b580", 0.7], ["a770", 0.6], ["a750", 0.55],
   ];
+  // OdysseyVI 1.1.3B35: processors' game speed next to the Lab's Ryzen 7 7700X (1.0), roughly, from
+  // published gaming averages (this compatibility layer leans on the processor as much as the card).
+  const CPU_SPEED = [
+    ["9800x3d", 1.25], ["9950x3d", 1.22], ["9900x3d", 1.18], ["7800x3d", 1.15], ["7950x3d", 1.15], ["7900x3d", 1.1],
+    ["9950x", 1.12], ["9900x", 1.1], ["9700x", 1.08], ["9600x", 1.05], ["7950x", 1.03], ["7900x", 1.01], ["7700x", 1.0], ["7600x", 0.97],
+    ["7900", 0.98], ["7700", 0.97], ["7600", 0.94], ["5800x3d", 0.92], ["5700x3d", 0.88], ["5950x", 0.82], ["5900x", 0.82], ["5800x", 0.8],
+    ["5700x", 0.77], ["5600x", 0.76], ["5800", 0.78], ["5700", 0.74], ["5600", 0.74], ["5500", 0.68], ["3900x", 0.64], ["3700x", 0.62], ["3600", 0.58],
+    ["285k", 1.05], ["265k", 1.0], ["245k", 0.93], ["14900k", 1.08], ["14700k", 1.04], ["14600k", 0.98], ["14400", 0.86],
+    ["13900k", 1.06], ["13700k", 1.0], ["13600k", 0.95], ["13400", 0.83], ["12900k", 0.93], ["12700k", 0.9], ["12600k", 0.86], ["12400", 0.78],
+    ["11900k", 0.78], ["11700k", 0.75], ["11400", 0.68], ["10900k", 0.72], ["10700k", 0.7], ["10600k", 0.67], ["10400", 0.6], ["9900k", 0.66], ["9700k", 0.63],
+  ];
+  function cpuSpeed() {
+    const name = ((st.system && st.system.cpu_name) || "").toLowerCase().replace(/\s+/g, "");
+    const hit = CPU_SPEED.find(([k]) => name.includes(k));
+    return hit ? hit[1] : null;
+  }
+
   function cardSpeed() {
     const name = ((st.system && st.system.gpu && st.system.gpu.name) || "").toLowerCase();
     const hit = CARD_SPEED.find(([k]) => name.includes(k));
@@ -3013,15 +3030,24 @@
     const [w, hgt] = String(p.output_resolution || "1920x1080").split("x").map(Number);
     const scale = p.dlss && p.dlss !== "off" ? (p.dlss === "dlaa" ? 1 : p.dlss === "quality" ? 0.667 : 0.58) : 1;
     const pixels = (w || 1920) * (hgt || 1080) * scale * scale;
-    const factor = Math.min(1, Math.pow(pixels / (2560 * 1440), 0.7));
-    // On the Lab's RTX 4070 this PC's frame rate would be about fps / speed.
-    const onCard = speed ? 1 / speed : 1;
+    // OdysseyVI 1.1.3B35: the frame rate follows the pixels drawn much less than a native game's does
+    // (the processor's work, translating the console's, doesn't shrink with the picture), so fewer pixels
+    // than the Lab's 1440p count for less (and more count for more), within 0.4 to 1.5.
+    const factor = Math.min(1.5, Math.max(0.4, Math.pow(pixels / (2560 * 1440), 0.35)));
+    // On the Lab's PC (RTX 4070, Ryzen 7 7700X) this PC's frame rate would be about fps / speed: the card
+    // and the processor counted half each when both are known, else the one that is.
+    const cpu = cpuSpeed();
+    const onCard = speed && cpu ? 1 / Math.sqrt(speed * cpu) : speed ? 1 / speed : cpu ? 1 / cpu : 1;
     const labFps = (fps == null ? 18 : fps) * onCard * factor;
-    const score = LAB.score({ fps: labFps, render: 0.55, vramGb: 12, ramGb: 24 });
+    // Memory: what this PC has is at most what it needs (it runs here).
+    const sys = st.system || {};
+    const vram = sys.gpu && sys.gpu.vram_mb ? sys.gpu.vram_mb / 1024 : null;
+    const ram = sys.ram_mb ? sys.ram_mb / 1024 : null;
+    const score = LAB.score({ fps: labFps, render: 0.55, vramGb: vram ? Math.min(12, vram) : 12, ramGb: ram ? Math.min(24, ram) : 24 });
     const basis = fps == null ? P.labUsBasisNone : fmt(P.labUsBasis2, {
       fps: fps.toFixed(1),
       where: bench.length ? P.labWhereBench : world.length ? P.labWhereWorld : P.labWhereAll,
-      card: speed ? fmt(P.labCard, { x: onCard.toFixed(2) }) : P.labCardUnknown,
+      card: speed || cpu ? fmt(P.labSpecs, { x: onCard.toFixed(2), what: speed && cpu ? P.labSpecsBoth : speed ? P.labSpecsCard : P.labSpecsCpu }) : P.labCardUnknown,
       px: factor.toFixed(2),
       lab: labFps.toFixed(1),
     });
