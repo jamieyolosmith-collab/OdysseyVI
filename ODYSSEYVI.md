@@ -1,3 +1,8 @@
+# OdysseyVI 1.1.3B26 (beta)
+
+- **The trainer engine builds again**, so the trainer menu, god mode and the vehicle fix from
+  1.1.3B25 are in its download (1.1.3B25's trainer engine didn't compile, so that release had none).
+
 # OdysseyVI 1.1.3B25 (beta)
 
 - **Trainer menu in the game: Ctrl+F2**, worked with the number pad (Num Lock on): Num 8/2 up and

@@ -1001,7 +1001,8 @@ impl Menu {
             front && down(NUM[4]),
             front && down(NUM[5]),
         ];
-        let pressed = |i: usize| now[i] && !self.was[i];
+        let was = self.was;
+        let pressed = |i: usize| now[i] && !was[i];
         if pressed(0) {
             if self.open {
                 self.close();
