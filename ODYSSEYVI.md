@@ -1,3 +1,14 @@
+# OdysseyVI 1.1.3B29 (beta)
+
+- **The trainer menu is Txcizware, and opens with Num \*** (the number pad's star key; it was
+  Ctrl+F2). Num \* never reaches the game; the whole number pad doesn't while the menu is up.
+- **Money finder** (menu → Money): the game's cash command isn't identified yet, so the trainer
+  finds where your cash is kept, as Cheat Engine does: type your cash with the number pad (Num +
+  done, Num - delete, Num . cancel) and it searches the game's writable memory for it; spend or
+  earn some, type the new amount, and the places narrow; with 64 or fewer left, type the amount
+  you want and it's written to all of them. Each place is logged (in the executable, in your
+  character, or elsewhere) so a later version can go straight to it. Save first.
+
 # OdysseyVI 1.1.3B28 (beta)
 
 - **Empty streets.** The game keeps a spawn density for seven groups of traffic and people, put

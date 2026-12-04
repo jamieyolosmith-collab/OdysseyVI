@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B28",
+    version: "1.1.3B29",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -145,15 +145,23 @@ window.STR = {
     getNote: "About 12 MB, from this version's release on GitHub, put beside OdysseyVI's engine (victory-trainer.exe). It's the same engine with the trainer built in. After an update, download it again.",
     use: ["Use the trainer", "Starts the game with the trainer engine.", "With this on, the game runs on the trainer engine, which has the hotkeys and the script hook below. Off, the normal engine runs and nothing of the trainer is there. Takes effect on the next start."],
     menuCard: "In-game menu",
-    menuLead: "Press Ctrl + F2 in the game to open the trainer menu. It's worked with the number pad, with Num Lock on; while it's open, the number pad only works the menu.",
+    menuLead: "Press Num * (the number pad's star key) in the game to open the trainer menu. It's worked with the number pad, with Num Lock on; while it's open, the number pad only works the menu.",
     menuKeys: [
-      ["Ctrl + F2", "Open or close the menu"],
+      ["Num *", "Open or close the menu"],
       ["Num 8 / Num 2", "Move up and down (hold to keep moving)"],
       ["Num 5 or Num 6", "Pick"],
       ["Num 0 or Num 4", "Back (closes the menu on the first page)"],
     ],
-    menuWhat: "In it: Player (your position, god mode, heal, never wanted, wanted level), Vehicles (the motorcycle: the only one of the game's cheat vehicles in this build), World (weather, time, freeze the clock), Traffic and people (empty streets, or each of the game's seven spawn groups on its own), Script hook, and Experimental (three of the game's cheats nobody has named yet: save first).",
+    menuWhat: "In it: Player (your position, god mode, heal, never wanted, wanted level), Vehicles (the motorcycle: the only one of the game's cheat vehicles in this build), World (weather, time, freeze the clock), Traffic and people (empty streets, or each of the game's seven spawn groups on its own), Money (the money finder, below), Script hook, and Experimental (three of the game's cheats nobody has named yet: save first).",
     empty: ["Empty streets", "No traffic and no people spawning, from the moment the game starts (needs the trainer on).", "The game keeps a spawn density for seven groups of traffic and people, set back to normal every frame; with this on, the trainer holds all seven at zero every frame, so nothing new drives or walks in (what's already there stays until it's out of sight). It should help frame rate in busy places. In the game, the trainer menu's Traffic and people page turns this on and off, and each group on its own: which group is cars and which is people isn't known yet, so tell us what each one does and the next beta can have separate traffic and people switches."],
+    moneyCard: "Money finder",
+    money: [
+      "The game's cash command isn't identified yet, so the trainer finds where your cash is kept instead, the way Cheat Engine does, and then sets it.",
+      "1. In the menu's Money page, pick step 1 and type your cash as shown in the game with the number pad (Num + when done, Num - to delete, Num . to cancel). The search takes a few seconds.",
+      "2. Spend or earn some money in the game, then pick step 2 and type the new amount. Repeat until it says few places are left.",
+      "3. Pick step 3 and type the cash you want. It's written to every place left, and where each one is goes to log.txt, so a later version can set money straight away.",
+      "Save first: if the game keeps a copy we can't see, the amount might go back.",
+    ],
     keysCard: "Keys",
     keysLead: "Hold Ctrl with the game in front. They work without the menu too, through the game's own cheat code on its own thread.",
     keys: [
