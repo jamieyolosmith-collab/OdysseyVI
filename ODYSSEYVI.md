@@ -1,3 +1,13 @@
+# OdysseyVI 1.1.3B38 (beta)
+
+- **B37's far-away car hook is gone** (it was in the way of every stand-in, every frame, and cost frame
+  rate), and with it the Experimental page's "Remove far-away cars".
+- **Far-away cars stopped where they're made.** The low-detail cars in the distance are stand-ins made
+  from the world's placements of moving vehicles, by one function, before any real car. With No traffic
+  on it now makes none, so none appear, near or far.
+- **Lighter census.** The vehicle settings setup isn't counted any more (it ran tens of thousands of
+  times a minute), and the model of a vehicle being made is only read while No traffic is off.
+
 # OdysseyVI 1.1.3B37 (beta)
 
 - **Far-away cars (experimental).** The low-detail cars in the distance aren't made by either vehicle

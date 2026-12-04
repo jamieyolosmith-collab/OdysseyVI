@@ -90,10 +90,10 @@ enum Site {
     VehicleMaker,
     CheatSpawnReturn,
     VehicleMaker2,
-    StandIn,
+    FarCar,
 }
 
-const SITES: usize = Site::StandIn as usize + 1;
+const SITES: usize = Site::FarCar as usize + 1;
 
 /// The queue the title's own cheats are deferred to.
 const CHEAT_QUEUE: u32 = 4;
@@ -235,13 +235,13 @@ const PLACES: &[Place] = &[
         takes: &[(Site::VehicleMaker2, Take::At(0))],
     },
     Place {
-        // OdysseyVI 1.1.3B37: (stand-in, ...) -> whether it went on: each frame, for each far-away stand-in
-        // car near enough (a light entity drawn at low detail, in a pool of its own), the checks before
-        // turning it into a real car ([`Site::StandIn`] + 0x92 calls the turner). With the makers
-        // stopped, a stand-in vanishes once it's turned: the trainer can turn them all, near or not.
-        what: "the stand-in cars' turning into real ones",
-        pattern: "56 48 83 EC 30 48 89 CE 84 D2 74 21 8B 4E 08 E8 ?? ?? ?? ?? 48 85 C0 0F 84 9E 00 00 00",
-        takes: &[(Site::StandIn, Take::At(0))],
+        // OdysseyVI 1.1.3B38: (placement, ...) -> nothing: makes a far-away car (a light stand-in entity,
+        // drawn at low detail, in a pool of its own, moving along the roads; it's turned into a real car as
+        // you near it) from the world's placement of a moving vehicle. It already returns without making
+        // one when its checks say so; with No traffic on it returns at once, so none are made at all.
+        what: "the maker of far-away (stand-in) cars",
+        pattern: "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC E8 01 00 00 C5 F8 29 B4 24 D0 01 00 00 48 89 D3 48 8D 54 24 50 48 89 CE E8 ?? ?? ?? ?? 48 8D 7C 24 40 48 89 F1 48 89 FA E8",
+        takes: &[(Site::FarCar, Take::At(0))],
     },
 ];
 
@@ -252,12 +252,7 @@ const PLACES: &[Place] = &[
 // No traffic is on.
 
 /// What each counted function is, for the log ([`census_note`]'s `id`).
-const CENSUS_NAMES: [&str; 6] = ["vehicle from a description", "vehicle settings", "queued vehicle", "vehicle maker", "other vehicle maker", "stand-in car"];
-/// OdysseyVI 1.1.3B37: the title's turner of a stand-in car into a real one (found from [`Site::StandIn`]).
-static STANDIN_TURN: AtomicU64 = AtomicU64::new(0);
-/// Experimental: with No traffic on, every stand-in the title looks at is turned at once (it vanishes,
-/// the makers saying none made), however far away.
-static STANDINS_GONE: AtomicBool = AtomicBool::new(false);
+const CENSUS_NAMES: [&str; 6] = ["vehicle from a description", "vehicle settings", "queued vehicle", "vehicle maker", "other vehicle maker", "far-away car"];
 /// OdysseyVI 1.1.3B35: where the cheat spawner's call of the maker returns (never stopped: the trainer's own).
 static CHEAT_SPAWN_RETURN: AtomicU64 = AtomicU64::new(0);
 /// Models seen made (indices in the title's model registry), each once.
@@ -287,8 +282,10 @@ extern "win64" fn census_note(ret: usize, id: u32, third: usize, first: usize) -
             break;
         }
     }
-    // The maker's settings (its third argument) hold the model's index at +0x630: noted once each.
-    if id == 3 && third != 0 && let Some(index) = read_u32(third + 0x630) {
+    // The maker's settings (its third argument) hold the model's index at +0x630: noted once each (not
+    // while No traffic stops it: then it's called over and over, and nothing is made).
+    let traffic_off = POP_OFF.load(Ordering::Relaxed) & POP_TRAFFIC != 0;
+    if id == 3 && !traffic_off && third != 0 && let Some(index) = read_u32(third + 0x630) {
         let index = index & 0x3F_FFFF;
         if index != 0 && index != 0x3F_FFFF {
             for slot in &SEEN_INDICES {
@@ -300,15 +297,8 @@ extern "win64" fn census_note(ret: usize, id: u32, third: usize, first: usize) -
             }
         }
     }
-    let traffic_off = POP_OFF.load(Ordering::Relaxed) & POP_TRAFFIC != 0;
-    let turn = STANDIN_TURN.load(Ordering::Relaxed) as usize;
-    if id == 5 && traffic_off && first != 0 && turn != 0 && STANDINS_GONE.load(Ordering::Relaxed) {
-        // SAFETY: the title's own turner, called on the stand-in it was about to check, on its thread.
-        let turn: unsafe extern "win64" fn(usize) = unsafe { std::mem::transmute(turn) };
-        unsafe { turn(first) };
-    }
     let ours = ret as u64 == CHEAT_SPAWN_RETURN.load(Ordering::Relaxed);
-    let stop = traffic_off && (id == 0 || id == 4 || (id == 3 && !ours));
+    let stop = traffic_off && (id == 0 || id == 4 || id == 5 || (id == 3 && !ours));
     if stop {
         CENSUS_STOPPED.fetch_add(1, Ordering::Relaxed);
     }
@@ -1393,8 +1383,6 @@ enum Pick {
     MoneyReset,
     /// A row that only shows something.
     Nothing,
-    /// OdysseyVI 1.1.3B37: far-away stand-in cars turned at once (experimental).
-    StandIns,
 }
 
 /// A page's rows: label, value at the right, and what picking it does.
@@ -1455,7 +1443,6 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
         }
         Page::Experimental => {
             // (0 and 1 are the same code.)
-            add("Remove far-away cars (No traffic on, test)", (on(STANDINS_GONE.load(Ordering::Relaxed)), Pick::StandIns));
             for n in [0, 3, 4] {
                 add(&format!("Game cheat {n} (unknown: save first)"), ("Run".to_string(), Pick::Ask(Request::Cheat(n))));
             }
@@ -1539,17 +1526,6 @@ impl Menu {
             Pick::MoneyReset => {
                 money_reset();
                 set_status("Money finder cleared: start at step 1");
-            }
-            Pick::StandIns => {
-                let on = !STANDINS_GONE.fetch_xor(true, Ordering::Relaxed);
-                log(&format!("far-away stand-in cars turned at once: {}", if on { "on" } else { "off" }));
-                set_status(&if !on {
-                    "Far-away cars left as the game has them".to_string()
-                } else if POP_OFF.load(Ordering::Relaxed) & POP_TRAFFIC == 0 {
-                    "On, but it only works with No traffic on (launcher)".to_string()
-                } else {
-                    "Far-away cars removed as the game looks at them".to_string()
-                });
             }
             Pick::NeverWanted => {
                 let on = !NEVER_WANTED.fetch_xor(true, Ordering::Relaxed);
@@ -2411,24 +2387,13 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
     if let Some(at) = GAME.get().and_then(|g| g.at(Site::CheatSpawnReturn)) {
         CHEAT_SPAWN_RETURN.store(at as u64, Ordering::Relaxed);
     }
-    // The stand-in turner: the call at +0x92 of the stand-in checks (before they're hooked).
-    if let Some(at) = GAME.get().and_then(|g| g.at(Site::StandIn)) {
-        let mut call = [0u8; 5];
-        if read_bytes(at + 0x92, &mut call) && call[0] == 0xE8 {
-            let rel = i32::from_le_bytes([call[1], call[2], call[3], call[4]]);
-            let turn = (at + 0x97).wrapping_add_signed(rel as isize);
-            STANDIN_TURN.store(turn as u64, Ordering::Relaxed);
-            log(&format!("stand-ins: the turner is at +{:#x}", turn - base));
-        }
-    }
 
     for (site, expect, id) in [
         (Site::SpawnFromDescription, &[0x41u8, 0x57, 0x41, 0x56, 0x41, 0x55][..], 0u32),
-        (Site::VehicleSetup, &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30][..], 1),
         (Site::SpawnQueued, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55][..], 2),
         (Site::VehicleMaker, &[0x48, 0x81, 0xEC, 0x88, 0x00, 0x00, 0x00][..], 3),
         (Site::VehicleMaker2, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28][..], 4),
-        (Site::StandIn, &[0x56, 0x48, 0x83, 0xEC, 0x30][..], 5),
+        (Site::FarCar, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55][..], 5),
     ] {
         let name = CENSUS_NAMES[id as usize];
         // SAFETY: the start of the function, found by its own code and checked again; nothing runs it yet.
@@ -2543,6 +2508,7 @@ mod tests {
         assert!(census_note(0x99, 3, 0, 0));
         assert!(!census_note(0x77, 3, 0, 0));
         assert!(census_note(0x99, 4, 0, 0));
+        assert!(census_note(0x99, 5, 0, 0));
         POP_OFF.store(before, Ordering::Relaxed);
     }
 
