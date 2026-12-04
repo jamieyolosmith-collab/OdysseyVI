@@ -1277,7 +1277,7 @@ fn money_typed(what: Typing, value: i32) {
         }
     }
     match what {
-        Typing::Set => money_write(value),
+        Typing::Set | Typing::Quick => money_write(value),
         Typing::First | Typing::Next => {
             MONEY.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
             set_status(&format!("Searching for ${value}…"));
