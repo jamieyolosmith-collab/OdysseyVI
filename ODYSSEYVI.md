@@ -1,3 +1,11 @@
+# OdysseyVI 1.1.3B24 (beta)
+
+- **Water works again (you fell through it).** 1.1.3B18 stopped copying one kind of the graphics
+  card's small maps back to the game (128x128 R16G16_UINT) to try to fix the beach ground, and
+  1.1.3B17's "Test: missing ground on beaches" stopped another; one of those is the water the
+  game's own code stands you on. All four kinds are copied back again, as before 1.1.3B17, and
+  the test toggle is gone (it did nothing for the beach). Everything else since stays.
+
 # OdysseyVI 1.1.3B23 (beta)
 
 - **Trainer page in the launcher** (Game → Trainer). "Download trainer" fetches this version's

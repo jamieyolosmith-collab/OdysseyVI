@@ -994,13 +994,9 @@ impl Profile {
         put("VICTORY_TITLE_PRIORITIES", "0");
         put("VICTORY_SHOW_AFTER", "1");
         put("VICTORY_AMBIENT", "0.8");
-        // OdysseyVI 1.1.3B18: the 128x128 R16G16_UINT textures shaders write are no longer copied
-        // back into title memory (the ocean's three maps still are). Copying by kind brought back
-        // one that looks to be the terrain's page table (an unordered texture of that size and
-        // format; foxhound 39e33eb): the ground's most detailed section, the one under the
-        // player, broke into a black mirror on a tester's beach, and only there. Community
-        // fixes "Test: missing ground on beaches" leaves out the 64x64 kind too.
-        put("VICTORY_TEXTURE_BACK", "256x256f41,256x256f16,64x64f16");
+        // (1.1.3B18 left the 128x128 R16G16_UINT kind out of the copies back here, for the beach
+        // ground; it was the water's: the player fell through it. Gone in 1.1.3B24, and the
+        // "Test: missing ground on beaches" toggle with it: all four kinds are copied back again.)
         put(
             "VICTORY_D3D12_DRED",
             if self.dred_light { "light" } else { "0" },
@@ -1952,9 +1948,6 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("precise_sticks", "VICTORY_PRECISE_KEY", "F6"),
     // OdysseyVI 1.1.3B15: textures streamed in through a second view of their pages (black sand).
     ("alias_textures", "VICTORY_ALIAS_TEXTURES", "1"),
-    // OdysseyVI 1.1.3B17: only the ocean's two maps copied back (the ground around the player
-    // went missing on the beach: a test of the two small kinds).
-    ("ocean_maps_only", "VICTORY_TEXTURE_BACK", "256x256f41,256x256f16"),
     // OdysseyVI 1.1.3B20: frame generation waits a little for the frame's depth and motion.
     ("fg_wait", "VICTORY_FSR_FG_WAIT_MS", "8"),
 ];
@@ -2205,11 +2198,10 @@ mod tests {
     }
 
     #[test]
-    fn the_terrain_kind_is_not_copied_back() {
+    fn every_texture_kind_is_copied_back_again() {
         let mut p = Profile::default();
-        assert_eq!(val_with_dlss(&p, "VICTORY_TEXTURE_BACK", true).as_deref(), Some("256x256f41,256x256f16,64x64f16"));
         p.community.insert("ocean_maps_only".into(), true);
-        assert_eq!(val_with_dlss(&p, "VICTORY_TEXTURE_BACK", true).as_deref(), Some("256x256f41,256x256f16"));
+        assert_eq!(val_with_dlss(&p, "VICTORY_TEXTURE_BACK", true), None);
     }
 
     #[test]
