@@ -192,7 +192,9 @@ const PLACES: &[Place] = &[
     },
 ];
 
-/// OdysseyVI 1.1.3B33: [`POP_OFF`]'s bits past the seven groups: no traffic, no people.
+/// OdysseyVI 1.1.3B33: [`POP_OFF`]'s bits past the seven groups: no traffic, no people. Set from the
+/// launcher only (`VICTORY_TRAINER_NO_TRAFFIC`, `VICTORY_TRAINER_NO_PEOPLE`, `VICTORY_TRAINER_EMPTY`): the
+/// in-game menu's page for them is gone.
 const POP_TRAFFIC: u32 = 1 << POP_GROUPS;
 const POP_PEOPLE: u32 = 1 << (POP_GROUPS + 1);
 /// Everything held empty.
@@ -955,7 +957,6 @@ enum Page {
     Player,
     Vehicles,
     World,
-    Population,
     Money,
     MoneyFind,
     Hook,
@@ -969,8 +970,6 @@ enum Pick {
     Ask(Request),
     God,
     NeverWanted,
-    /// Spawn groups on and off: a mask of them.
-    Population(u32),
     /// Start typing a number for the money finder.
     Type(Typing),
     /// The money finder from the start again.
@@ -990,7 +989,6 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Player", go(Page::Player));
             add("Vehicles", go(Page::Vehicles));
             add("World", go(Page::World));
-            add("Traffic and people", go(Page::Population));
             add("Money", go(Page::Money));
             add("Script hook", go(Page::Hook));
             add("Experimental", go(Page::Experimental));
@@ -1021,16 +1019,6 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("3. Set my cash to…", (if busy { "…".to_string() } else { String::new() }, Pick::Type(Typing::Set)));
             add("Start over", (String::new(), Pick::MoneyReset));
         }
-        Page::Population => {
-            let off = POP_OFF.load(Ordering::Relaxed);
-            add("Empty streets (everything below)", (on(off == POP_ALL), Pick::Population(POP_ALL)));
-            add("No traffic", (on(off & POP_TRAFFIC != 0), Pick::Population(POP_TRAFFIC)));
-            add("No pedestrians", (on(off & POP_PEOPLE != 0), Pick::Population(POP_PEOPLE)));
-            for g in 0..POP_GROUPS {
-                // What each group is isn't known yet: "On" is spawning as usual.
-                add(&format!("Spawn group {}", g + 1), (on(off & (1 << g) == 0), Pick::Population(1 << g)));
-            }
-        }
         Page::World => {
             add("Next weather", (String::new(), Pick::Ask(Request::Cheat(CHEAT_WEATHER))));
             add("Weather back to normal", (String::new(), Pick::Ask(Request::WeatherFree)));
@@ -1057,7 +1045,6 @@ fn title(page: Page) -> &'static str {
         Page::Player => "Player",
         Page::Vehicles => "Vehicles",
         Page::World => "World",
-        Page::Population => "Traffic and people",
         Page::Money => "Money",
         Page::MoneyFind => "Find my cash",
         Page::Hook => "Script hook",
@@ -1127,24 +1114,6 @@ impl Menu {
             Pick::MoneyReset => {
                 money_reset();
                 set_status("Money finder cleared: start at step 1");
-            }
-            Pick::Population(mask) => {
-                let now = POP_OFF.load(Ordering::Relaxed);
-                // "Everything": all held empty, or all back if they all were; one: flipped.
-                let next = if mask == POP_ALL { if now == POP_ALL { 0 } else { POP_ALL } } else { now ^ mask };
-                POP_OFF.store(next, Ordering::Relaxed);
-                log(&format!("held empty: {next:09b} (traffic, people, then groups 7 to 1)"));
-                let yes = |bit: u32| if next & bit != 0 { "off" } else { "on" };
-                set_status(&if next == 0 {
-                    "Traffic and people as usual".to_string()
-                } else {
-                    format!(
-                        "Traffic {}, pedestrians {}, {} of 7 spawn groups held empty",
-                        yes(POP_TRAFFIC),
-                        yes(POP_PEOPLE),
-                        (next & ((1 << POP_GROUPS) - 1)).count_ones()
-                    )
-                });
             }
             Pick::NeverWanted => {
                 let on = !NEVER_WANTED.fetch_xor(true, Ordering::Relaxed);
@@ -2043,10 +2012,9 @@ mod tests {
         m.back();
         assert!(!m.open);
         // Every page has rows, and the vehicles page one per vehicle cheat.
-        for p in [Page::Main, Page::Player, Page::Vehicles, Page::World, Page::Population, Page::Money, Page::MoneyFind, Page::Hook, Page::Experimental] {
+        for p in [Page::Main, Page::Player, Page::Vehicles, Page::World, Page::Money, Page::MoneyFind, Page::Hook, Page::Experimental] {
             assert!(!rows(p).is_empty(), "{p:?}");
         }
-        assert_eq!(rows(Page::Population).len(), POP_GROUPS as usize + 3);
     }
 
     #[test]
