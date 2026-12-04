@@ -1,0 +1,16 @@
+name: Trainer check
+on:
+  push:
+    branches: ["trainer-*"]
+jobs:
+  trainer:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and test the trainer
+        run: |
+          cargo build --locked -p victory --features trainer
+          cargo test --locked -p victory-loader --features trainer trainer -- --test-threads=1
