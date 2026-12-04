@@ -75,9 +75,10 @@ enum Site {
     ClockTime,
     ClockPaused,
     WeatherClear,
+    Density,
 }
 
-const SITES: usize = Site::WeatherClear as usize + 1;
+const SITES: usize = Site::Density as usize + 1;
 
 /// The queue the title's own cheats are deferred to.
 const CHEAT_QUEUE: u32 = 4;
@@ -154,7 +155,19 @@ const PLACES: &[Place] = &[
         pattern: "48 83 EC 28 C5 F0 57 C9 B9 FF FF FF FF 41 B0 01 C7 05 ?? ?? ?? ?? FF FF FF FF E8",
         takes: &[(Site::WeatherClear, Take::At(0))],
     },
+    Place {
+        // OdysseyVI 1.1.3B28: (group, value) -> the group's spawn density for this frame, 0 to 1, in an
+        // array the title puts back to 1 every frame; its population scripts' density commands call it.
+        what: "the function that sets a spawn group's density for this frame",
+        pattern: "C5 FA 10 05 ?? ?? ?? ?? C5 E8 57 D2 89 C8 48 8D 0D ?? ?? ?? ?? C5 FA 5D C1 C5 F2 C2 CA 01 C5 F0 55 C0 C5 FA 11 44 81 08 C3",
+        takes: &[(Site::Density, Take::At(0))],
+    },
 ];
+
+/// OdysseyVI 1.1.3B28: the spawn groups (0..=6) held at no density every frame, a bit each
+/// (`VICTORY_TRAINER_EMPTY=1` at the start: all of them).
+static POP_OFF: AtomicU32 = AtomicU32::new(0);
+const POP_GROUPS: u32 = 7;
 
 /// A byte pattern: `Some(b)` must match, `None` is any byte.
 fn parse(pattern: &str) -> Option<Vec<Option<u8>>> {
@@ -795,6 +808,16 @@ impl Game {
                 }
             }
         }
+        // Spawn groups held empty: their density to 0 for this frame, every frame.
+        let off = POP_OFF.load(Ordering::Relaxed);
+        if off != 0 && let Some(set) = self.at(Site::Density) {
+            // SAFETY: the title's own setter (found by its pattern): a group in its array's range and a
+            // value it clamps itself.
+            let set: unsafe extern "win64" fn(u32, f32) = unsafe { std::mem::transmute(set) };
+            for group in (0..POP_GROUPS).filter(|g| off & (1 << g) != 0) {
+                unsafe { set(group, 0.0) };
+            }
+        }
         // God mode: health again, once a second or so.
         if GOD.load(Ordering::Relaxed) && frame % GOD_EVERY == 0 && self.ped().is_some() {
             // SAFETY: forwarded from this function's contract.
@@ -821,6 +844,7 @@ fn work_waits(frame: u64) -> bool {
         || (frame % 30 == 0 && NEVER_WANTED.load(Ordering::Relaxed))
         || (frame % GOD_EVERY == 0 && GOD.load(Ordering::Relaxed))
         || VEHICLE_WAIT.try_lock().is_ok_and(|w| w.is_some())
+        || POP_OFF.load(Ordering::Relaxed) != 0
 }
 
 fn set_status(line: &str) {
@@ -947,6 +971,7 @@ enum Page {
     Player,
     Vehicles,
     World,
+    Population,
     Hook,
     Experimental,
 }
@@ -958,6 +983,8 @@ enum Pick {
     Ask(Request),
     God,
     NeverWanted,
+    /// Spawn groups on and off: a mask of them.
+    Population(u32),
     /// A row that only shows something.
     Nothing,
 }
@@ -973,6 +1000,7 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Player", go(Page::Player));
             add("Vehicles", go(Page::Vehicles));
             add("World", go(Page::World));
+            add("Traffic and people", go(Page::Population));
             add("Script hook", go(Page::Hook));
             add("Experimental", go(Page::Experimental));
         }
@@ -986,8 +1014,17 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Wanted level +1", (String::new(), Pick::Ask(Request::WantedUp)));
         }
         Page::Vehicles => {
-            for n in 0..VEHICLE_CHEATS {
-                add(&format!("Vehicle {}", n + 1), ("Spawn".to_string(), Pick::Ask(Request::Vehicle(CHEAT_VEHICLES + n))));
+            // Of the title's nine vehicle cheats only the last one's model is in this build (the other eight's
+            // aren't registered, so the title's own cheat can't make them either).
+            add("Motorcycle", ("Spawn".to_string(), Pick::Ask(Request::Vehicle(CHEAT_VEHICLES + VEHICLE_CHEATS - 1))));
+        }
+        Page::Population => {
+            let off = POP_OFF.load(Ordering::Relaxed);
+            let all = (1u32 << POP_GROUPS) - 1;
+            add("Empty streets (every group off)", (on(off == all), Pick::Population(all)));
+            for g in 0..POP_GROUPS {
+                // Which group is traffic and which is people isn't known yet: "On" is spawning as usual.
+                add(&format!("Spawn group {}", g + 1), (on(off & (1 << g) == 0), Pick::Population(1 << g)));
             }
         }
         Page::World => {
@@ -1017,6 +1054,7 @@ fn title(page: Page) -> &'static str {
         Page::Player => "Player",
         Page::Vehicles => "Vehicles",
         Page::World => "World",
+        Page::Population => "Traffic and people",
         Page::Hook => "Script hook",
         Page::Experimental => "Experimental",
     }
@@ -1069,6 +1107,15 @@ impl Menu {
                 set_status(&format!("God mode {}", if on { "on" } else { "off" }));
             }
             Pick::Nothing => {}
+            Pick::Population(mask) => {
+                let all = (1u32 << POP_GROUPS) - 1;
+                let now = POP_OFF.load(Ordering::Relaxed);
+                // "Every group": all off, or all back on if they all were; one group: flipped.
+                let next = if mask == all { if now == all { 0 } else { all } } else { now ^ mask };
+                POP_OFF.store(next, Ordering::Relaxed);
+                log(&format!("spawn groups held empty: {next:07b} (group 1 is the last digit)"));
+                set_status(&if next == 0 { "Traffic and people as usual".to_string() } else { format!("{} of 7 spawn groups held empty", next.count_ones()) });
+            }
             Pick::NeverWanted => {
                 let on = !NEVER_WANTED.fetch_xor(true, Ordering::Relaxed);
                 log(&format!("never wanted {}", if on { "on" } else { "off" }));
@@ -1247,6 +1294,10 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
         VirtualProtect(at as *const _, 5, old, &mut old);
         FlushInstructionCache(GetCurrentProcess(), at as *const _, 5);
     }
+    if std::env::var_os("VICTORY_TRAINER_EMPTY").is_some_and(|v| v == "1") {
+        POP_OFF.store((1 << POP_GROUPS) - 1, Ordering::Relaxed);
+        log("empty streets from the start (VICTORY_TRAINER_EMPTY=1)");
+    }
     let _ = std::thread::Builder::new().name("victory-trainer-keys".into()).spawn(hotkeys);
     println!(
         "trainer        on ({ENV}=1): {found} of {SITES} things found; Ctrl+F5 heal, Ctrl+F6 clear wanted, Ctrl+F8 vehicle; log in {}",
@@ -1282,10 +1333,10 @@ mod tests {
         m.back();
         assert!(!m.open);
         // Every page has rows, and the vehicles page one per vehicle cheat.
-        for p in [Page::Main, Page::Player, Page::Vehicles, Page::World, Page::Hook, Page::Experimental] {
+        for p in [Page::Main, Page::Player, Page::Vehicles, Page::World, Page::Population, Page::Hook, Page::Experimental] {
             assert!(!rows(p).is_empty(), "{p:?}");
         }
-        assert_eq!(rows(Page::Vehicles).len(), VEHICLE_CHEATS as usize);
+        assert_eq!(rows(Page::Population).len(), POP_GROUPS as usize + 1);
     }
 
     #[test]

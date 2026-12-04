@@ -4205,7 +4205,8 @@
         boolSetting(T.use, on, (v) => {
           if (v && !t.installed) { toast(T.getFirst, true); return; }
           p.community.trainer = v; changed(true, true); render();
-        }, restartBadge())),
+        }, restartBadge()),
+        boolSetting(T.empty, !!p.community.trainer_empty, (v) => { p.community.trainer_empty = v; changed(true, true); render(); }, restartBadge())),
       card(T.menuCard, null,
         h("p", { class: "faint" }, T.menuLead),
         ...T.menuKeys.map(keyRow),

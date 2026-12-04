@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B27",
+    version: "1.1.3B28",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -152,7 +152,8 @@ window.STR = {
       ["Num 5 or Num 6", "Pick"],
       ["Num 0 or Num 4", "Back (closes the menu on the first page)"],
     ],
-    menuWhat: "In it: Player (god mode, heal, never wanted, wanted level), Vehicles (nine vehicles, spawned once their model has loaded, which can take a few seconds), World (weather, time, freeze the clock), Script hook, and Experimental (three of the game's cheats nobody has named yet: save first).",
+    menuWhat: "In it: Player (your position, god mode, heal, never wanted, wanted level), Vehicles (the motorcycle: the only one of the game's cheat vehicles in this build), World (weather, time, freeze the clock), Traffic and people (empty streets, or each of the game's seven spawn groups on its own), Script hook, and Experimental (three of the game's cheats nobody has named yet: save first).",
+    empty: ["Empty streets", "No traffic and no people spawning, from the moment the game starts (needs the trainer on).", "The game keeps a spawn density for seven groups of traffic and people, set back to normal every frame; with this on, the trainer holds all seven at zero every frame, so nothing new drives or walks in (what's already there stays until it's out of sight). It should help frame rate in busy places. In the game, the trainer menu's Traffic and people page turns this on and off, and each group on its own: which group is cars and which is people isn't known yet, so tell us what each one does and the next beta can have separate traffic and people switches."],
     keysCard: "Keys",
     keysLead: "Hold Ctrl with the game in front. They work without the menu too, through the game's own cheat code on its own thread.",
     keys: [

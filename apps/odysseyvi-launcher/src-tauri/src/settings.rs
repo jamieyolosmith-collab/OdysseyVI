@@ -1950,6 +1950,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("alias_textures", "VICTORY_ALIAS_TEXTURES", "1"),
     // OdysseyVI 1.1.3B20: frame generation waits a little for the frame's depth and motion.
     ("fg_wait", "VICTORY_FSR_FG_WAIT_MS", "8"),
+    // OdysseyVI 1.1.3B28: the trainer holds every spawn group empty from the start (Trainer page).
+    ("trainer_empty", "VICTORY_TRAINER_EMPTY", "1"),
 ];
 
 pub fn launcher_dir() -> PathBuf {
