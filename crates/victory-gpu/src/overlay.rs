@@ -787,6 +787,59 @@ pub(crate) fn render(stats: &Stats, frame_h: usize) -> Option<Bitmap> {
     Some(bm)
 }
 
+/// OdysseyVI 1.1.3B25: an in-game menu ([`victory_core::menu`]) as a card: its title, its rows (the
+/// selected one lit), what the last action did, and the keys.
+pub(crate) fn render_menu(view: &victory_core::menu::View, frame_h: usize) -> Option<Bitmap> {
+    let s = scale(frame_h);
+    let px = |v: f32| (v * s).round() as i32;
+    let g = Gdi::new(s)?;
+    let (pad, gap) = (px(16.0), px(12.0));
+    let row_h = g.measure(ROW, "Ag").1 + px(10.0);
+    let title_h = g.measure(VALUE, "Ag").1;
+    let small_h = g.measure(SMALL, "Ag").1;
+    let rows_w = view.rows.iter().map(|r| g.measure(ROW, &r.label).0 + gap * 2 + g.measure(ROW, &r.value).0).max().unwrap_or(0);
+    let inner = rows_w
+        .max(g.measure(VALUE, &view.title).0)
+        .max(g.measure(SMALL, &view.status).0)
+        .max(g.measure(SMALL, &view.hint).0)
+        .max(px(300.0));
+    let w = inner + 2 * pad;
+    let status_lines = i32::from(!view.status.is_empty());
+    let h = px(3.0) + pad + title_h + gap + view.rows.len() as i32 * row_h + gap + (status_lines + 1) * small_h + px(4.0) + pad;
+    let mut bm = Bitmap::new(w as usize, h as usize);
+    let radius = 12.0 * s;
+    bm.fill_round((0, 0, w as usize, h as usize), radius, CARD, 236);
+    outline(&mut bm, (w, h), radius, [255, 255, 255], 30);
+    fill_grad(&mut bm, (px(10.0), 0, w - px(20.0), px(3.0)), 1.5 * s, (ACCENT[0], ACCENT[1]), 255);
+    let mut y = px(3.0) + pad;
+    g.draw(&mut bm, VALUE, &view.title, pad, y, WHITE);
+    y += title_h + gap;
+    for (i, row) in view.rows.iter().enumerate() {
+        let lit = i == view.selected;
+        if lit {
+            fill_grad(&mut bm, (pad - px(8.0), y, inner + px(16.0), row_h), 7.0 * s, (ACCENT[0], ACCENT[1]), 70);
+        }
+        let ty = y + (row_h - g.measure(ROW, "Ag").1) / 2;
+        g.draw(&mut bm, ROW, &row.label, pad, ty, if lit { WHITE } else { DIM });
+        let vw = g.measure(ROW, &row.value).0;
+        let colour = match row.value.as_str() {
+            "On" => [96, 220, 130],
+            "Off" => DIMMER,
+            _ => if lit { WHITE } else { DIM },
+        };
+        g.draw(&mut bm, ROW, &row.value, w - pad - vw, ty, colour);
+        y += row_h;
+    }
+    y += gap;
+    if !view.status.is_empty() {
+        g.draw(&mut bm, SMALL, &view.status, pad, y, [250, 204, 70]);
+        y += small_h;
+    }
+    y += px(4.0);
+    g.draw(&mut bm, SMALL, &view.hint, pad, y, DIMMER);
+    Some(bm)
+}
+
 /// Draws one rounded pill per core in a `(width, height)` box at `(x, y)`: a faint track and the
 /// load filled from the bottom in its colour. Pills are as wide as fit (at least `min_w`), `gap` apart.
 fn draw_cores(bm: &mut Bitmap, cores: &[f32], (x, y): (i32, i32), (w, h): (i32, i32), (min_w, gap): (i32, i32)) {
@@ -908,6 +961,52 @@ fn run(game: HWND, adapter: Option<IDXGIAdapter3>) {
             return;
         }
         tracing::info!(gpu = %gpu_name, "overlay on (VICTORY_OVERLAY=0 turns it off)");
+        // OdysseyVI 1.1.3B25: the in-game menu's window, beside the panel's.
+        let menu_class = wide("OdysseyMenu");
+        let menu_wc = WNDCLASSW { lpszClassName: menu_class.as_ptr(), ..wc };
+        RegisterClassW(&menu_wc);
+        let menu_window = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            menu_class.as_ptr(),
+            menu_class.as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            10,
+            10,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            instance,
+            std::ptr::null(),
+        );
+        let mut menu_seen = (u64::MAX, false);
+        let menu_refresh = |seen: &mut (u64, bool)| {
+            if menu_window.is_null() {
+                return;
+            }
+            let (changes, view) = victory_core::menu::current();
+            let mut client = std::mem::zeroed::<RECT>();
+            let mut origin = POINT { x: 0, y: 0 };
+            let up = view.is_some()
+                && IsWindow(game) != 0
+                && IsIconic(game) == 0
+                && ours_in_front()
+                && GetClientRect(game, &mut client) != 0
+                && ClientToScreen(game, &mut origin) != 0;
+            if (changes, up) == *seen {
+                return;
+            }
+            *seen = (changes, up);
+            let Some(bm) = view.filter(|_| up).and_then(|v| render_menu(&v, client.bottom.max(1) as usize)) else {
+                ShowWindow(menu_window, SW_HIDE);
+                return;
+            };
+            // At the right of the game's picture, a little down from the top.
+            let m = margin(client.bottom.max(1) as usize) as i32;
+            let at = POINT { x: origin.x + client.right - bm.w as i32 - m, y: origin.y + m * 3 };
+            present(menu_window, &bm, at);
+            SetWindowPos(menu_window, HWND_TOPMOST, at.x, at.y, bm.w as i32, bm.h as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        };
         let mut cpu = Cpu(0, 0);
         cpu.percent();
         let mut gpu = Gpu3d::new();
@@ -962,6 +1061,7 @@ fn run(game: HWND, adapter: Option<IDXGIAdapter3>) {
                     }
                     refresh(&mut cpu, &mut cores, &mut gpu);
                 } else {
+                    menu_refresh(&mut menu_seen);
                     // Edge-triggered: acts on the press, not the hold.
                     let down = |vk| GetAsyncKeyState(vk) < 0;
                     let (d10, d12) = (down(VK_F10), down(VK_F12));
@@ -987,6 +1087,19 @@ fn run(game: HWND, adapter: Option<IDXGIAdapter3>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_card_has_room_for_every_row() {
+        let view = victory_core::menu::View {
+            title: "Trainer".into(),
+            rows: vec![victory_core::menu::Row { label: "God mode".into(), value: "On".into() }; 5],
+            selected: 1,
+            status: "done".into(),
+            hint: "keys".into(),
+        };
+        let Some(bm) = render_menu(&view, 1080) else { return };
+        assert!(bm.w > 0 && bm.h > 5 * 20, "{}x{}", bm.w, bm.h);
+    }
 
     #[test]
     fn bar_height_is_proportional_with_a_one_pixel_floor() {

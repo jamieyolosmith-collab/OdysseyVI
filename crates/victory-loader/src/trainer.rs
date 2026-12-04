@@ -18,7 +18,8 @@
 //!   Ctrl+Shift+F6: never wanted on/off, Ctrl+F7: raise the wanted level by one,
 //! - Ctrl+F8: spawn a vehicle (the title's nine vehicle cheats in turn; which vehicle each is, is not known),
 //! - Ctrl+F9: next weather, Ctrl+Shift+F9: let the weather run again,
-//! - Ctrl+F12: one hour later, Ctrl+Shift+F12: stop or start the clock.
+//! - Ctrl+F12: one hour later, Ctrl+Shift+F12: stop or start the clock,
+//! - Ctrl+F2: the in-game menu (see below).
 //!
 //! What is done is written to `%TEMP%\odyssey-trainer\log.txt`.
 //!
@@ -31,6 +32,14 @@
 //! what each returned goes to the log as hex, whole number and float. The call context is the title's:
 //! arguments at +0, the result at +8, their count at +0x10 (a 32-bit number). Names are not known: the
 //! hashes are not GTA V's, nor a plain hash of the names.
+//!
+//! OdysseyVI 1.1.3B25, the in-game menu: Ctrl+F2 opens it ([`victory_core::menu`], drawn by the overlay's
+//! window), the numpad works it (8 and 2 up and down, 5 or 6 to pick, 4 or 0 back; Num Lock on), and the
+//! numpad reaches only the menu while it is up. God mode is the health cheat again every second. A vehicle
+//! is spawned once its model has loaded: the title's vehicle cheat makes nothing while the model isn't in
+//! memory, which it never was for one pressed once (a tester's nine presses, nine "run", no vehicle). Its
+//! model, streaming request and "loaded?" come from the cheat's own code: `mov rcx, <model> ; call spawn`,
+//! and in the spawner the calls at +0x22 (model to index), +0x81 (request) and +0x89 (loaded?).
 #![cfg(all(windows, feature = "trainer"))]
 
 use std::collections::VecDeque;
@@ -293,7 +302,7 @@ struct Closure {
     drop: unsafe extern "win64" fn(*mut u32),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Request {
     Cheat(u32),
     Wanted(i32),
@@ -303,6 +312,8 @@ enum Request {
     WeatherFree,
     /// The calls in `call.txt` (the script hook).
     Calls,
+    /// A vehicle cheat (7..=15), once its model has loaded.
+    Vehicle(u32),
 }
 
 struct Game {
@@ -321,6 +332,18 @@ static NEVER_WANTED: AtomicBool = AtomicBool::new(false);
 static NEXT_VEHICLE: AtomicU32 = AtomicU32::new(0);
 static LAST_WANTED: AtomicI32 = AtomicI32::new(-1);
 static TICKET: AtomicU64 = AtomicU64::new(0);
+/// God mode: the health cheat again every [`GOD_EVERY`] frames.
+static GOD: AtomicBool = AtomicBool::new(false);
+const GOD_EVERY: u64 = 20;
+/// The vehicle waiting for its model: its cheat and the frames it may still wait.
+static VEHICLE_WAIT: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+const VEHICLE_FRAMES: u32 = 600;
+/// Each vehicle cheat's streaming request for its model, made once and kept (so the model stays wanted).
+static VEHICLE_REQUESTS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+/// What the last action did, for the menu.
+static STATUS: Mutex<String> = Mutex::new(String::new());
+/// The clock as the trainer left it (for the menu's On/Off).
+static CLOCK_STOPPED: AtomicBool = AtomicBool::new(false);
 /// The script hook: each native's hash and its address in the image (as an offset).
 static NATIVES: OnceLock<std::collections::HashMap<u64, usize>> = OnceLock::new();
 
@@ -435,6 +458,61 @@ impl Game {
         read_u32(state + self.sites.get(Site::WantedLevelAt)?).map(|l| l as i32)
     }
 
+    /// A function called at `at` (an `E8` there), if it's in the image.
+    fn call_target(&self, at: usize) -> Option<usize> {
+        let mut b = [0u8; 5];
+        if !read_bytes(at, &mut b) || b[0] != 0xE8 {
+            return None;
+        }
+        let target = (at + 5).wrapping_add_signed(i32::from_le_bytes(b[1..].try_into().ok()?) as isize);
+        (self.base..self.base + self.size).contains(&target).then_some(target)
+    }
+
+    /// Vehicle cheat `number`'s model and its spawner's three helpers (model to index, request, loaded?),
+    /// from the cheat's own code.
+    fn vehicle_code(&self, number: u32) -> Option<(u64, usize, usize, usize)> {
+        let table = self.at(Site::CheatTable)?;
+        let handler = read_u64(table + number as usize * 8)? as usize;
+        let mut code = [0u8; 0x40];
+        if !read_bytes(handler, &mut code) {
+            return None;
+        }
+        let i = code.windows(2).position(|w| w == [0x48, 0xB9])?;
+        let model = u64::from_le_bytes(code.get(i + 2..i + 10)?.try_into().ok()?);
+        let spawn = self.call_target(handler + i + 10)?;
+        Some((model, self.call_target(spawn + 0x22)?, self.call_target(spawn + 0x81)?, self.call_target(spawn + 0x89)?))
+    }
+
+    /// Whether vehicle cheat `number`'s model is in memory, asking for it (once, kept) if not.
+    ///
+    /// # Safety
+    /// On the title's thread, from the deferred call.
+    unsafe fn vehicle_ready(&self, number: u32) -> Result<bool, String> {
+        let (model, index_of, request, loaded) = self.vehicle_code(number).ok_or("the vehicle cheat's code isn't what was expected")?;
+        let mut requests = VEHICLE_REQUESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let held = match requests.iter().find(|(n, _)| *n == number) {
+            Some(&(_, at)) => at,
+            None => {
+                // SAFETY: the title's functions, found in its cheat's code, called as its spawner calls them.
+                let index_of: unsafe extern "win64" fn(u64, *mut u32, u32) = unsafe { std::mem::transmute(index_of) };
+                let mut index = 0x3f_ffffu32;
+                unsafe { index_of(model, &mut index, 0) };
+                if index & 0x3f_ffff == 0x3f_ffff {
+                    return Err(format!("the model {model:#x} isn't known to the game"));
+                }
+                // Room for the request (the title's takes 2 bytes), kept for good.
+                let at = Box::leak(Box::new([0u64; 8])).as_mut_ptr() as usize;
+                let request: unsafe extern "win64" fn(usize, u32) -> usize = unsafe { std::mem::transmute(request) };
+                unsafe { request(at, index) };
+                requests.push((number, at));
+                at
+            }
+        };
+        let loaded: unsafe extern "win64" fn(usize) -> bool = unsafe { std::mem::transmute(loaded) };
+        // SAFETY: as above, with the request the title's function made.
+        Ok(unsafe { loaded(held) })
+    }
+
     /// # Safety
     /// On the title's thread, from the deferred call.
     unsafe fn perform(&self, request: Request) -> Result<String, String> {
@@ -502,6 +580,7 @@ impl Game {
                 if !write_bytes(at, &[u8::from(paused)]) {
                     return Err("the clock's switch could not be written".into());
                 }
+                CLOCK_STOPPED.store(paused, Ordering::Relaxed);
                 Ok(format!("clock {}", if paused { "stopped" } else { "running" }))
             }
             Request::Calls => {
@@ -536,6 +615,21 @@ impl Game {
                 }
                 Ok(format!("{done} calls from call.txt"))
             }
+            Request::Vehicle(number) => {
+                if !(CHEAT_VEHICLES..CHEAT_VEHICLES + VEHICLE_CHEATS).contains(&number) {
+                    return Err(format!("cheat {number} isn't a vehicle"));
+                }
+                self.ped().ok_or("no player in the world yet")?;
+                // SAFETY: forwarded from this function's contract.
+                if unsafe { self.vehicle_ready(number) }? {
+                    // SAFETY: forwarded.
+                    unsafe { self.perform(Request::Cheat(number)) }?;
+                    *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    return Ok(format!("vehicle {} spawned", number - CHEAT_VEHICLES + 1));
+                }
+                *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, VEHICLE_FRAMES));
+                Ok(format!("vehicle {}: loading its model…", number - CHEAT_VEHICLES + 1))
+            }
             Request::WeatherFree => {
                 let clear = self.at(Site::WeatherClear).ok_or_else(missing)?;
                 // SAFETY: the address of the title's function, found by its pattern.
@@ -555,8 +649,50 @@ impl Game {
         for request in asked {
             // SAFETY: forwarded from this function's contract.
             match unsafe { self.perform(request) } {
-                Ok(line) => log(&format!("frame {frame}: {line}")),
-                Err(why) => log(&format!("frame {frame}: {request:?} not done: {why}")),
+                Ok(line) => {
+                    log(&format!("frame {frame}: {line}"));
+                    set_status(&line);
+                }
+                Err(why) => {
+                    log(&format!("frame {frame}: {request:?} not done: {why}"));
+                    set_status(&format!("Not done: {why}"));
+                }
+            }
+        }
+        // A vehicle waiting for its model: spawned once it's in.
+        let waiting = *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((number, left)) = waiting {
+            // SAFETY: forwarded from this function's contract.
+            match unsafe { self.vehicle_ready(number) } {
+                Ok(true) => {
+                    *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    // SAFETY: forwarded.
+                    let line = match unsafe { self.perform(Request::Cheat(number)) } {
+                        Ok(_) => format!("vehicle {} spawned", number - CHEAT_VEHICLES + 1),
+                        Err(why) => format!("vehicle {} not spawned: {why}", number - CHEAT_VEHICLES + 1),
+                    };
+                    log(&format!("frame {frame}: {line} (after {} frames)", VEHICLE_FRAMES - left));
+                    set_status(&line);
+                }
+                Ok(false) if left > 1 => *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, left - 1)),
+                Ok(false) => {
+                    *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    let line = format!("vehicle {}: its model didn't load", number - CHEAT_VEHICLES + 1);
+                    log(&format!("frame {frame}: {line}"));
+                    set_status(&line);
+                }
+                Err(why) => {
+                    *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    log(&format!("frame {frame}: vehicle {number}: {why}"));
+                    set_status(&format!("Not done: {why}"));
+                }
+            }
+        }
+        // God mode: health again, once a second or so.
+        if GOD.load(Ordering::Relaxed) && frame % GOD_EVERY == 0 && self.ped().is_some() {
+            // SAFETY: forwarded from this function's contract.
+            if let Err(why) = unsafe { self.perform(Request::Cheat(CHEAT_HEALTH)) } {
+                log(&format!("frame {frame}: god mode: {why}"));
             }
         }
         if NEVER_WANTED.load(Ordering::Relaxed)
@@ -574,7 +710,14 @@ impl Game {
 }
 
 fn work_waits(frame: u64) -> bool {
-    QUEUE.try_lock().is_ok_and(|q| !q.is_empty()) || (frame % 30 == 0 && NEVER_WANTED.load(Ordering::Relaxed))
+    QUEUE.try_lock().is_ok_and(|q| !q.is_empty())
+        || (frame % 30 == 0 && NEVER_WANTED.load(Ordering::Relaxed))
+        || (frame % GOD_EVERY == 0 && GOD.load(Ordering::Relaxed))
+        || VEHICLE_WAIT.try_lock().is_ok_and(|w| w.is_some())
+}
+
+fn set_status(line: &str) {
+    *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = line.to_string();
 }
 
 /// The title's update step calls this in place of its cheat input function.
@@ -643,8 +786,10 @@ fn hotkeys() {
     const F5: u16 = 0x74;
     let keys = [F5, F5 + 1, F5 + 2, F5 + 3, F5 + 4, F5 + 7, F5 + 6]; // F5..F9, F12, F11
     let mut was = [false; 7];
+    let mut menu = Menu::default();
     loop {
         std::thread::sleep(std::time::Duration::from_millis(40));
+        menu.tick(foreground_is_ours());
         if !foreground_is_ours() || !down(CTRL) {
             was = [false; 7];
             continue;
@@ -665,7 +810,7 @@ fn hotkeys() {
                     (2, _) => Request::WantedUp,
                     (3, _) => {
                         let n = NEXT_VEHICLE.fetch_add(1, Ordering::Relaxed) % VEHICLE_CHEATS;
-                        Request::Cheat(CHEAT_VEHICLES + n)
+                        Request::Vehicle(CHEAT_VEHICLES + n)
                     }
                     (4, false) => Request::Cheat(CHEAT_WEATHER),
                     (4, true) => Request::WeatherFree,
@@ -682,6 +827,211 @@ fn hotkeys() {
             }
             was[i] = now;
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The in-game menu (Ctrl+F2, the numpad).
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum Page {
+    #[default]
+    Main,
+    Player,
+    Vehicles,
+    World,
+    Hook,
+    Experimental,
+}
+
+/// What a menu row does when picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pick {
+    Open(Page),
+    Ask(Request),
+    God,
+    NeverWanted,
+}
+
+/// A page's rows: label, value at the right, and what picking it does.
+fn rows(page: Page) -> Vec<(String, String, Pick)> {
+    let on = |b: bool| if b { "On" } else { "Off" }.to_string();
+    let go = |p: Page| ("›".to_string(), Pick::Open(p));
+    let mut out: Vec<(String, String, Pick)> = Vec::new();
+    let mut add = |label: &str, (value, pick): (String, Pick)| out.push((label.to_string(), value, pick));
+    match page {
+        Page::Main => {
+            add("Player", go(Page::Player));
+            add("Vehicles", go(Page::Vehicles));
+            add("World", go(Page::World));
+            add("Script hook", go(Page::Hook));
+            add("Experimental", go(Page::Experimental));
+        }
+        Page::Player => {
+            add("God mode", (on(GOD.load(Ordering::Relaxed)), Pick::God));
+            add("Heal now (health and stamina)", (String::new(), Pick::Ask(Request::Cheat(CHEAT_HEALTH))));
+            add("Never wanted", (on(NEVER_WANTED.load(Ordering::Relaxed)), Pick::NeverWanted));
+            add("Clear wanted level", (String::new(), Pick::Ask(Request::Wanted(0))));
+            add("Wanted level +1", (String::new(), Pick::Ask(Request::WantedUp)));
+        }
+        Page::Vehicles => {
+            for n in 0..VEHICLE_CHEATS {
+                add(&format!("Vehicle {}", n + 1), ("Spawn".to_string(), Pick::Ask(Request::Vehicle(CHEAT_VEHICLES + n))));
+            }
+        }
+        Page::World => {
+            add("Next weather", (String::new(), Pick::Ask(Request::Cheat(CHEAT_WEATHER))));
+            add("Weather back to normal", (String::new(), Pick::Ask(Request::WeatherFree)));
+            add("Time +1 hour", (String::new(), Pick::Ask(Request::Hours(1))));
+            add("Freeze the clock", (on(CLOCK_STOPPED.load(Ordering::Relaxed)), Pick::Ask(Request::ClockPausedFlip)));
+        }
+        Page::Hook => {
+            let n = NATIVES.get().map_or(0, |m| m.len());
+            add("Run call.txt", (format!("{n} commands found"), Pick::Ask(Request::Calls)));
+        }
+        Page::Experimental => {
+            // (0 and 1 are the same code.)
+            for n in [0, 3, 4] {
+                add(&format!("Game cheat {n} (unknown: save first)"), ("Run".to_string(), Pick::Ask(Request::Cheat(n))));
+            }
+        }
+    }
+    out
+}
+
+fn title(page: Page) -> &'static str {
+    match page {
+        Page::Main => "OdysseyVI trainer",
+        Page::Player => "Player",
+        Page::Vehicles => "Vehicles",
+        Page::World => "World",
+        Page::Hook => "Script hook",
+        Page::Experimental => "Experimental",
+    }
+}
+
+const MENU_HINT: &str = "Num 8/2 move  ·  Num 5 pick  ·  Num 0 back  ·  Ctrl+F2 close";
+
+/// The menu's state, kept on the hotkey thread.
+#[derive(Default)]
+struct Menu {
+    open: bool,
+    /// Pages back to the main one, each with its selected row; the last is shown.
+    stack: Vec<(Page, usize)>,
+    /// Keys down at the last look: Ctrl+F2, 8, 2, 5, 6, 4, 0.
+    was: [bool; 7],
+    /// When the held up/down key last moved the selection, in looks (40 ms each).
+    held_for: u32,
+}
+
+impl Menu {
+    fn page(&self) -> (Page, usize) {
+        self.stack.last().copied().unwrap_or((Page::Main, 0))
+    }
+
+    fn view(&self) -> victory_core::menu::View {
+        let (page, selected) = self.page();
+        let rows = rows(page);
+        victory_core::menu::View {
+            title: title(page).to_string(),
+            rows: rows.into_iter().map(|(label, value, _)| victory_core::menu::Row { label, value }).collect(),
+            selected,
+            status: STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            hint: MENU_HINT.to_string(),
+        }
+    }
+
+    fn pick(&mut self) {
+        let (page, selected) = self.page();
+        let Some((label, _, pick)) = rows(page).into_iter().nth(selected) else { return };
+        match pick {
+            Pick::Open(to) => self.stack.push((to, 0)),
+            Pick::Ask(request) => {
+                log(&format!("menu: {label}: {request:?}"));
+                set_status(&format!("{label}…"));
+                ask(request);
+            }
+            Pick::God => {
+                let on = !GOD.fetch_xor(true, Ordering::Relaxed);
+                log(&format!("god mode {}", if on { "on" } else { "off" }));
+                set_status(&format!("God mode {}", if on { "on" } else { "off" }));
+            }
+            Pick::NeverWanted => {
+                let on = !NEVER_WANTED.fetch_xor(true, Ordering::Relaxed);
+                log(&format!("never wanted {}", if on { "on" } else { "off" }));
+                set_status(&format!("Never wanted {}", if on { "on" } else { "off" }));
+            }
+        }
+    }
+
+    fn back(&mut self) {
+        if self.stack.len() > 1 {
+            self.stack.pop();
+        } else {
+            self.close();
+        }
+    }
+
+    fn close(&mut self) {
+        self.open = false;
+        self.stack.clear();
+        victory_core::menu::hide();
+    }
+
+    fn step(&mut self, by: isize) {
+        let (page, selected) = self.page();
+        let n = rows(page).len().max(1) as isize;
+        let to = (selected as isize + by).rem_euclid(n) as usize;
+        if let Some(top) = self.stack.last_mut() {
+            top.1 = to;
+        }
+    }
+
+    /// One look at the keys (every 40 ms); `front`: the game is in front.
+    fn tick(&mut self, front: bool) {
+        const CTRL: u16 = 0x11;
+        const F2: u16 = 0x71;
+        const NUM: [u16; 6] = [0x68, 0x62, 0x65, 0x66, 0x64, 0x60]; // 8, 2, 5, 6, 4, 0
+        let now = [
+            front && down(CTRL) && down(F2),
+            front && down(NUM[0]),
+            front && down(NUM[1]),
+            front && down(NUM[2]),
+            front && down(NUM[3]),
+            front && down(NUM[4]),
+            front && down(NUM[5]),
+        ];
+        let pressed = |i: usize| now[i] && !self.was[i];
+        if pressed(0) {
+            if self.open {
+                self.close();
+            } else {
+                self.open = true;
+                self.stack = vec![(Page::Main, 0)];
+            }
+        }
+        if self.open {
+            if pressed(1) || pressed(2) {
+                self.held_for = 0;
+                self.step(if pressed(1) { -1 } else { 1 });
+            } else if now[1] || now[2] {
+                // Held: moves again after about 0.4 s, then every 0.12 s.
+                self.held_for += 1;
+                if self.held_for >= 10 && self.held_for % 3 == 1 {
+                    self.step(if now[1] { -1 } else { 1 });
+                }
+            }
+            if pressed(3) || pressed(4) {
+                self.pick();
+            }
+            if pressed(5) || pressed(6) {
+                self.back();
+            }
+            if self.open {
+                victory_core::menu::show(self.view());
+            }
+        }
+        self.was = now;
     }
 }
 
@@ -794,6 +1144,32 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_opens_moves_picks_and_closes() {
+        let mut m = Menu { open: true, stack: vec![(Page::Main, 0)], ..Menu::default() };
+        m.step(-1);
+        assert_eq!(m.page(), (Page::Main, rows(Page::Main).len() - 1));
+        m.step(1);
+        assert_eq!(m.page(), (Page::Main, 0));
+        m.pick();
+        assert_eq!(m.page().0, Page::Player);
+        // God mode on and off, by picking it.
+        let before = GOD.load(Ordering::Relaxed);
+        m.pick();
+        assert_ne!(GOD.load(Ordering::Relaxed), before);
+        m.pick();
+        assert_eq!(GOD.load(Ordering::Relaxed), before);
+        m.back();
+        assert_eq!(m.page().0, Page::Main);
+        m.back();
+        assert!(!m.open);
+        // Every page has rows, and the vehicles page one per vehicle cheat.
+        for p in [Page::Main, Page::Player, Page::Vehicles, Page::World, Page::Hook, Page::Experimental] {
+            assert!(!rows(p).is_empty(), "{p:?}");
+        }
+        assert_eq!(rows(Page::Vehicles).len(), VEHICLE_CHEATS as usize);
+    }
 
     #[test]
     fn natives_are_found_by_their_own_code() {

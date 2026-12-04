@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B24",
+    version: "1.1.3B25",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -144,14 +144,23 @@ window.STR = {
     getFirst: "Download the trainer first.",
     getNote: "About 12 MB, from this version's release on GitHub, put beside OdysseyVI's engine (victory-trainer.exe). It's the same engine with the trainer built in. After an update, download it again.",
     use: ["Use the trainer", "Starts the game with the trainer engine.", "With this on, the game runs on the trainer engine, which has the hotkeys and the script hook below. Off, the normal engine runs and nothing of the trainer is there. Takes effect on the next start."],
+    menuCard: "In-game menu",
+    menuLead: "Press Ctrl + F2 in the game to open the trainer menu. It's worked with the number pad, with Num Lock on; while it's open, the number pad only works the menu.",
+    menuKeys: [
+      ["Ctrl + F2", "Open or close the menu"],
+      ["Num 8 / Num 2", "Move up and down (hold to keep moving)"],
+      ["Num 5 or Num 6", "Pick"],
+      ["Num 0 or Num 4", "Back (closes the menu on the first page)"],
+    ],
+    menuWhat: "In it: Player (god mode, heal, never wanted, wanted level), Vehicles (nine vehicles, spawned once their model has loaded, which can take a few seconds), World (weather, time, freeze the clock), Script hook, and Experimental (three of the game's cheats nobody has named yet: save first).",
     keysCard: "Keys",
-    keysLead: "Hold Ctrl with the game in front. Each works through the game's own cheat code, on its own thread. They've been built and unit-tested but not tried in the game yet: tell us what works.",
+    keysLead: "Hold Ctrl with the game in front. They work without the menu too, through the game's own cheat code on its own thread.",
     keys: [
       ["Ctrl + F5", "Health and armour"],
       ["Ctrl + F6", "Clear the wanted level"],
       ["Ctrl + Shift + F6", "Never wanted on/off"],
       ["Ctrl + F7", "Wanted level up one star"],
-      ["Ctrl + F8", "Spawn a vehicle (the game's nine vehicle cheats in turn)"],
+      ["Ctrl + F8", "Spawn a vehicle (the nine in turn, once each has loaded)"],
       ["Ctrl + F9", "Next weather"],
       ["Ctrl + Shift + F9", "Let the weather change by itself again"],
       ["Ctrl + F11", "Run the script hook's calls (call.txt)"],

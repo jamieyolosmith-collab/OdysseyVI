@@ -747,6 +747,11 @@ unsafe fn translate(me: &Relay, e: &Event) {
         }
         return;
     }
+    // OdysseyVI 1.1.3B25: while the trainer's menu is up, the numpad (its keys) reaches only the menu.
+    // Releases still go through, for keys pressed before it came up.
+    if e.kind == 7 && (0x60..=0x69).contains(&key) && victory_core::menu::open() {
+        return;
+    }
     let (play, menu, signs) = {
         let mut map = KEY_MAP.lock().unwrap_or_else(|p| p.into_inner());
         if e.kind == 7 {

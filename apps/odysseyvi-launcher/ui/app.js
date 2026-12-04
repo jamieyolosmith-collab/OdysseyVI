@@ -4206,6 +4206,10 @@
           if (v && !t.installed) { toast(T.getFirst, true); return; }
           p.community.trainer = v; changed(true, true); render();
         }, restartBadge())),
+      card(T.menuCard, null,
+        h("p", { class: "faint" }, T.menuLead),
+        ...T.menuKeys.map(keyRow),
+        h("p", { class: "faint" }, T.menuWhat)),
       card(T.keysCard, null,
         h("p", { class: "faint" }, T.keysLead),
         ...T.keys.map(keyRow)),

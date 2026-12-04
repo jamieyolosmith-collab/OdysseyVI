@@ -1,3 +1,18 @@
+# OdysseyVI 1.1.3B25 (beta)
+
+- **Trainer menu in the game: Ctrl+F2**, worked with the number pad (Num Lock on): Num 8/2 up and
+  down (hold to keep moving), Num 5 or 6 to pick, Num 0 or 4 back. While it's up the number pad
+  reaches only the menu. Pages: Player (god mode, heal, never wanted, clear wanted, wanted +1),
+  Vehicles (nine), World (next weather, weather back to normal, +1 hour, freeze the clock), Script
+  hook (run call.txt) and Experimental (the game's cheats 0, 3 and 4, not yet named). The last
+  thing done shows under the rows. Drawn by the overlay's window, at the right of the picture.
+- **God mode**: the health cheat again about every second while it's on.
+- **Vehicles spawn now.** The game's vehicle cheat makes nothing while the vehicle's model isn't in
+  memory, and one pressed once never had it (a tester's nine presses ran nine cheats and made no
+  vehicle). The trainer now asks for the model (and keeps asking), waits until it's in, then runs
+  the cheat; up to 600 frames. All of it comes from the cheat's own code.
+- The trainer engine is per version: on the Trainer page, download it again after updating.
+
 # OdysseyVI 1.1.3B24 (beta)
 
 - **Water works again (you fell through it).** 1.1.3B18 stopped copying one kind of the graphics
