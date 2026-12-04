@@ -4211,6 +4211,7 @@
         h("p", { class: "faint" }, T.menuLead),
         ...T.menuKeys.map(keyRow),
         h("p", { class: "faint" }, T.menuWhat)),
+      card(T.moneyCard, null, ...T.money.map((line) => h("p", { class: "faint" }, line))),
       card(T.keysCard, null,
         h("p", { class: "faint" }, T.keysLead),
         ...T.keys.map(keyRow)),

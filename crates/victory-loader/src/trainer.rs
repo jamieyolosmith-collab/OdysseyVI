@@ -19,7 +19,7 @@
 //! - Ctrl+F8: spawn a vehicle (the title's nine vehicle cheats in turn; which vehicle each is, is not known),
 //! - Ctrl+F9: next weather, Ctrl+Shift+F9: let the weather run again,
 //! - Ctrl+F12: one hour later, Ctrl+Shift+F12: stop or start the clock,
-//! - Ctrl+F2: the in-game menu (see below).
+//! - Num *: the in-game menu (see below).
 //!
 //! What is done is written to `%TEMP%\odyssey-trainer\log.txt`.
 //!
@@ -32,6 +32,8 @@
 //! what each returned goes to the log as hex, whole number and float. The call context is the title's:
 //! arguments at +0, the result at +8, their count at +0x10 (a 32-bit number). Names are not known: the
 //! hashes are not GTA V's, nor a plain hash of the names.
+//!
+//! OdysseyVI 1.1.3B29: the menu opens with Num * (it was Ctrl+F2), and has a money finder (see its section).
 //!
 //! OdysseyVI 1.1.3B25, the in-game menu: Ctrl+F2 opens it ([`victory_core::menu`], drawn by the overlay's
 //! window), the numpad works it (8 and 2 up and down, 5 or 6 to pick, 4 or 0 back; Num Lock on), and the
@@ -962,7 +964,7 @@ fn hotkeys() {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// The in-game menu (Ctrl+F2, the numpad).
+// The in-game menu (Num *, the numpad).
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum Page {
@@ -972,6 +974,7 @@ enum Page {
     Vehicles,
     World,
     Population,
+    Money,
     Hook,
     Experimental,
 }
@@ -985,6 +988,10 @@ enum Pick {
     NeverWanted,
     /// Spawn groups on and off: a mask of them.
     Population(u32),
+    /// Start typing a number for the money finder.
+    Type(Typing),
+    /// The money finder from the start again.
+    MoneyReset,
     /// A row that only shows something.
     Nothing,
 }
@@ -1001,6 +1008,7 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Vehicles", go(Page::Vehicles));
             add("World", go(Page::World));
             add("Traffic and people", go(Page::Population));
+            add("Money", go(Page::Money));
             add("Script hook", go(Page::Hook));
             add("Experimental", go(Page::Experimental));
         }
@@ -1017,6 +1025,13 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             // Of the title's nine vehicle cheats only the last one's model is in this build (the other eight's
             // aren't registered, so the title's own cheat can't make them either).
             add("Motorcycle", ("Spawn".to_string(), Pick::Ask(Request::Vehicle(CHEAT_VEHICLES + VEHICLE_CHEATS - 1))));
+        }
+        Page::Money => {
+            let (places, busy) = money_state();
+            add("1. Type your cash now, and search", (String::new(), Pick::Type(Typing::First)));
+            add("2. Spend or earn some, type the new amount", (places.clone(), Pick::Type(Typing::Next)));
+            add("3. Set my cash to…", (if busy { "…".to_string() } else { String::new() }, Pick::Type(Typing::Set)));
+            add("Start over", (String::new(), Pick::MoneyReset));
         }
         Page::Population => {
             let off = POP_OFF.load(Ordering::Relaxed);
@@ -1055,12 +1070,14 @@ fn title(page: Page) -> &'static str {
         Page::Vehicles => "Vehicles",
         Page::World => "World",
         Page::Population => "Traffic and people",
+        Page::Money => "Money",
         Page::Hook => "Script hook",
         Page::Experimental => "Experimental",
     }
 }
 
-const MENU_HINT: &str = "Num 8/2 move  ·  Num 5 pick  ·  Num 0 back  ·  Ctrl+F2 close";
+const MENU_HINT: &str = "Num 8/2 move  ·  Num 5 pick  ·  Num 0 back  ·  Num * close";
+const TYPING_HINT: &str = "Type with Num 0-9  ·  Num + done  ·  Num - delete  ·  Num . cancel";
 
 /// The menu's state, kept on the hotkey thread.
 #[derive(Default)]
@@ -1068,10 +1085,14 @@ struct Menu {
     open: bool,
     /// Pages back to the main one, each with its selected row; the last is shown.
     stack: Vec<(Page, usize)>,
-    /// Keys down at the last look: Ctrl+F2, 8, 2, 5, 6, 4, 0.
+    /// Keys down at the last look: Num *, 8, 2, 5, 6, 4, 0.
     was: [bool; 7],
     /// When the held up/down key last moved the selection, in looks (40 ms each).
     held_for: u32,
+    /// A number being typed for the money finder, and what it's for.
+    typing: Option<(Typing, String)>,
+    /// Typing keys down at the last look: Num 0-9, +, -, . .
+    typing_was: [bool; 13],
 }
 
 impl Menu {
@@ -1082,12 +1103,16 @@ impl Menu {
     fn view(&self) -> victory_core::menu::View {
         let (page, selected) = self.page();
         let rows = rows(page);
+        let (status, hint) = match &self.typing {
+            Some((what, digits)) => (format!("{}: {digits}_", what.prompt()), TYPING_HINT.to_string()),
+            None => (STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone(), MENU_HINT.to_string()),
+        };
         victory_core::menu::View {
             title: title(page).to_string(),
             rows: rows.into_iter().map(|(label, value, _)| victory_core::menu::Row { label, value }).collect(),
             selected,
-            status: STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-            hint: MENU_HINT.to_string(),
+            status,
+            hint,
         }
     }
 
@@ -1107,6 +1132,13 @@ impl Menu {
                 set_status(&format!("God mode {}", if on { "on" } else { "off" }));
             }
             Pick::Nothing => {}
+            Pick::Type(what) => {
+                self.typing = Some((what, String::new()));
+            }
+            Pick::MoneyReset => {
+                money_reset();
+                set_status("Money finder cleared: start at step 1");
+            }
             Pick::Population(mask) => {
                 let all = (1u32 << POP_GROUPS) - 1;
                 let now = POP_OFF.load(Ordering::Relaxed);
@@ -1134,6 +1166,7 @@ impl Menu {
 
     fn close(&mut self) {
         self.open = false;
+        self.typing = None;
         self.stack.clear();
         victory_core::menu::hide();
     }
@@ -1149,11 +1182,10 @@ impl Menu {
 
     /// One look at the keys (every 40 ms); `front`: the game is in front.
     fn tick(&mut self, front: bool) {
-        const CTRL: u16 = 0x11;
-        const F2: u16 = 0x71;
+        const STAR: u16 = 0x6A;
         const NUM: [u16; 6] = [0x68, 0x62, 0x65, 0x66, 0x64, 0x60]; // 8, 2, 5, 6, 4, 0
         let now = [
-            front && down(CTRL) && down(F2),
+            front && down(STAR),
             front && down(NUM[0]),
             front && down(NUM[1]),
             front && down(NUM[2]),
@@ -1171,6 +1203,49 @@ impl Menu {
                 self.stack = vec![(Page::Main, 0)];
             }
         }
+        if self.open && self.typing.is_some() {
+            // Typing: Num 0-9 digits, + done, - delete, . cancel.
+            let keys: [u16; 13] = [0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6B, 0x6D, 0x6E];
+            let t_now: [bool; 13] = std::array::from_fn(|i| front && down(keys[i]));
+            let t_was = self.typing_was;
+            let hit = |i: usize| t_now[i] && !t_was[i];
+            let mut done: Option<Result<(Typing, String), ()>> = None;
+            if let Some((what, digits)) = self.typing.as_mut() {
+                for d in 0..10 {
+                    if hit(d) && digits.len() < 10 {
+                        digits.push(char::from(b'0' + d as u8));
+                    }
+                }
+                if hit(11) {
+                    digits.pop();
+                }
+                if hit(12) {
+                    done = Some(Err(()));
+                } else if hit(10) {
+                    done = Some(Ok((*what, digits.clone())));
+                }
+            }
+            match done {
+                Some(Err(())) => {
+                    self.typing = None;
+                    set_status("Typing cancelled");
+                }
+                Some(Ok((what, digits))) => {
+                    self.typing = None;
+                    match digits.parse::<i64>() {
+                        Ok(v) if v <= i64::from(i32::MAX) => money_typed(what, v as i32),
+                        _ => set_status("Type a whole number of dollars first"),
+                    }
+                }
+                None => {}
+            }
+            self.typing_was = t_now;
+            // While typing the numpad is the number only.
+            self.was = now;
+            victory_core::menu::show(self.view());
+            return;
+        }
+        self.typing_was = [false; 13];
         if self.open {
             if pressed(1) || pressed(2) {
                 self.held_for = 0;
@@ -1194,6 +1269,161 @@ impl Menu {
         }
         self.was = now;
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The money finder: the in-game form of a memory search. The cash the player types is looked for as a
+// 32-bit number in the title's writable memory, the places narrowed by the next amount typed, and once few
+// are left the amount wanted is written to them all. What was found is logged (each place, and whether it
+// is in the executable's data, in the player's character or elsewhere) so a later version can go straight
+// there.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Typing {
+    First,
+    Next,
+    Set,
+}
+
+impl Typing {
+    fn prompt(self) -> &'static str {
+        match self {
+            Typing::First => "Your cash now",
+            Typing::Next => "Your cash now (after spending or earning)",
+            Typing::Set => "Set cash to",
+        }
+    }
+}
+
+/// Places still matching, and whether a search is running.
+static MONEY: Mutex<(Vec<usize>, bool)> = Mutex::new((Vec::new(), false));
+/// The most places a search keeps (a common number can be in millions of places).
+const MONEY_MOST: usize = 20_000_000;
+/// The most places the amount is written to.
+const MONEY_WRITE_MOST: usize = 64;
+
+fn money_state() -> (String, bool) {
+    let m = MONEY.lock().unwrap_or_else(|e| e.into_inner());
+    let places = if m.0.is_empty() { String::new() } else { format!("{} places", m.0.len()) };
+    (places, m.1)
+}
+
+fn money_reset() {
+    let mut m = MONEY.lock().unwrap_or_else(|e| e.into_inner());
+    if !m.1 {
+        m.0 = Vec::new();
+    }
+}
+
+fn money_typed(what: Typing, value: i32) {
+    {
+        let m = MONEY.lock().unwrap_or_else(|e| e.into_inner());
+        if m.1 {
+            set_status("A search is still running");
+            return;
+        }
+        if what != Typing::First && m.0.is_empty() {
+            set_status("Do step 1 first");
+            return;
+        }
+        if what == Typing::Set && m.0.len() > MONEY_WRITE_MOST {
+            set_status(&format!("Still {} places: spend or earn some more and do step 2 again", m.0.len()));
+            return;
+        }
+    }
+    match what {
+        Typing::Set => money_write(value),
+        Typing::First | Typing::Next => {
+            MONEY.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
+            set_status(&format!("Searching for ${value}…"));
+            let first = what == Typing::First;
+            let _ = std::thread::Builder::new().name("victory-trainer-money".into()).spawn(move || {
+                let found = if first { money_search(value) } else { money_narrow(value) };
+                let n = found.len();
+                log(&format!("money finder: ${value}: {n} places"));
+                {
+                    let mut m = MONEY.lock().unwrap_or_else(|e| e.into_inner());
+                    *m = (found, false);
+                }
+                set_status(&match n {
+                    0 => "No place holds that amount: check it and start over".to_string(),
+                    1..=MONEY_WRITE_MOST => format!("{n} places left: step 3 can set your cash"),
+                    _ => format!("{n} places: spend or earn some, then step 2"),
+                });
+            });
+        }
+    }
+}
+
+/// Every place in the process's writable memory holding `value` (4-byte aligned).
+fn money_search(value: i32) -> Vec<usize> {
+    use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+    const MEM_COMMIT: u32 = 0x1000;
+    const WRITABLE: u32 = 0x04 | 0x08 | 0x40 | 0x80; // read-write, write-copy, and their executable kinds
+    // Guard pages, no access, and uncached or write-combined memory (the graphics card's upload memory: very
+    // slow to read, and never where the title keeps its numbers).
+    const GUARD_OR_NOACCESS: u32 = 0x100 | 0x01 | 0x200 | 0x400;
+    let want = value.to_le_bytes();
+    let mut out = Vec::new();
+    let mut at = 0x10000usize;
+    let mut buf = vec![0u8; 4 << 20];
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    loop {
+        // SAFETY: a query of our own address space into a struct of the right size.
+        let got = unsafe { VirtualQuery(at as *const _, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) };
+        if got == 0 {
+            break;
+        }
+        let (base, size) = (info.BaseAddress as usize, info.RegionSize);
+        if info.State == MEM_COMMIT && info.Protect & WRITABLE != 0 && info.Protect & GUARD_OR_NOACCESS == 0 {
+            let mut off = 0;
+            while off < size {
+                let n = (size - off).min(buf.len());
+                if read_bytes(base + off, &mut buf[..n]) {
+                    for (i, w) in buf[..n].chunks_exact(4).enumerate() {
+                        if w == want {
+                            out.push(base + off + i * 4);
+                        }
+                    }
+                }
+                off += n;
+                if out.len() >= MONEY_MOST {
+                    return out;
+                }
+            }
+        }
+        match base.checked_add(size) {
+            Some(next) if next > at => at = next,
+            _ => break,
+        }
+    }
+    out
+}
+
+/// The places found so far that hold `value` now.
+fn money_narrow(value: i32) -> Vec<usize> {
+    let places = std::mem::take(&mut MONEY.lock().unwrap_or_else(|e| e.into_inner()).0);
+    places.into_iter().filter(|&p| read_u32(p) == Some(value as u32)).collect()
+}
+
+/// Writes `value` to the places left, and logs where they are for the future.
+fn money_write(value: i32) {
+    let places = MONEY.lock().unwrap_or_else(|e| e.into_inner()).0.clone();
+    let game = GAME.get();
+    let ped = game.and_then(Game::ped);
+    let mut written = 0;
+    for &p in &places {
+        let old = read_u32(p).map_or(-1, |v| v as i32);
+        let ok = write_bytes(p, &value.to_le_bytes());
+        written += usize::from(ok);
+        let at = match (game, ped) {
+            (Some(g), _) if (g.base..g.base + g.size).contains(&p) => format!("in the executable at +{:#x}", p - g.base),
+            (_, Some(ped)) if (ped..ped + 0x4000).contains(&p) => format!("in the player's character at +{:#x}", p - ped),
+            _ => "elsewhere (allocated memory)".to_string(),
+        };
+        log(&format!("money finder: {p:#x} ({at}): {old} -> {value}{}", if ok { "" } else { " (not written)" }));
+    }
+    set_status(&format!("Cash set to ${value} in {written} of {} places: check the HUD (see log.txt)", places.len()));
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1337,6 +1567,26 @@ mod tests {
             assert!(!rows(p).is_empty(), "{p:?}");
         }
         assert_eq!(rows(Page::Population).len(), POP_GROUPS as usize + 1);
+    }
+
+    #[test]
+    fn the_money_finder_finds_narrows_and_writes() {
+        let value = 0x2B5A_3C9Di32;
+        let cash = Box::new(value);
+        let at = &*cash as *const i32 as usize;
+        let found = money_search(value);
+        assert!(found.contains(&at), "{} places, not {at:#x}", found.len());
+        *MONEY.lock().unwrap() = (found, false);
+        // SAFETY: our own box.
+        unsafe { (at as *mut i32).write_volatile(value + 7) };
+        let left = money_narrow(value + 7);
+        assert!(left.contains(&at));
+        *MONEY.lock().unwrap() = (vec![at], false);
+        money_write(1234);
+        assert_eq!(*cash, 1234);
+        money_reset();
+        assert!(MONEY.lock().unwrap().0.is_empty());
+        assert_eq!(rows(Page::Money).len(), 4);
     }
 
     #[test]
