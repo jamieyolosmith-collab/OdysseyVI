@@ -89,6 +89,9 @@ const CHEAT_VEHICLES: u32 = 7;
 const VEHICLE_CHEATS: u32 = 9;
 /// Where an entity keeps its id.
 const ENTITY_ID_AT: usize = 0x9c;
+/// Where an entity keeps its position (its matrix's fourth row; the title's "player position" function
+/// reads it there).
+const PED_POSITION_AT: usize = 0x70;
 
 #[derive(Clone, Copy, Debug)]
 enum Take {
@@ -314,7 +317,73 @@ enum Request {
     Calls,
     /// A vehicle cheat (7..=15), once its model has loaded.
     Vehicle(u32),
+    /// The script hook's probe for the map marker: every command that takes nothing and gives a
+    /// position, called once, each answer in the log ([`MARKER_PROBE`]).
+    ProbeMarker,
 }
+
+/// OdysseyVI 1.1.3B27: the commands of the 1.0.2.1 executable that take no arguments and give a
+/// position (16 bytes to the result), found by reading their code: one of them should give the map
+/// marker's position. They're getters, so calling one changes nothing; still a probe (save first).
+const MARKER_PROBE: &[u64] = &[
+    0x3197b0f710d26128,
+    0xc4bec4fe44fb40c6,
+    0xa411d12c1b516328,
+    0xecda45fe2912bc38,
+    0x562e4c2a72a20a2f,
+    0x75a99b7ea928ec77,
+    0xa44f6468dbed263f,
+    0x32b9c4778d77bfaa,
+    0xe956e86716429496,
+    0x7704efeb6ca5cf55,
+    0x9749c5ea51f1fb46,
+    0x8f9a393434bd93ef,
+    0x277be279758c4c86,
+    0xf467a691a6acdfdf,
+    0x13d4be90acad1fda,
+    0x96b4308cdb2afe46,
+    0xa6519dd076800888,
+    0xa7c8bb82e66ea20d,
+    0x3c0878c4d64cf2f8,
+    0x585cc9ed7deb5b4a,
+    0xda47d31e9be29968,
+    0xf4f4e615d069188d,
+    0x5c2cb31b3ff34adb,
+    0xd17899aa468eb30f,
+    0x6471f11ff69d8a77,
+    0x4b9a8e71926063e3,
+    0x9c8175d8d69c4a3e,
+    0x6f01e9e1dd20e629,
+    0xc0a55e5736330e13,
+    0x482590ab1fa75036,
+    0x516cca3a3fb37dc3,
+    0x4696a1e656b0c1f5,
+    0x5e32af5a98e5f836,
+    0x80fefc7717285e68,
+    0xa6c187f86ae53d5f,
+    0xf011e5c26fc8f141,
+    0x88668b8df3523c56,
+    0x697685707db9a009,
+    0x3720ba1186bbc2a9,
+    0x21ffb32bf647c197,
+    0x2a016c13a3319724,
+    0x625203bde08eb185,
+    0x147b8d736c3749b2,
+    0x9351e011ce38f58e,
+    0x637cd35da1190333,
+    0x82eba7007218eab,
+    0x23e1fa79050558b9,
+    0x1ba2b3436d1e15b6,
+    0x9e922ce01563a2c8,
+    0x9272c400555ebd7d,
+    0x9cf4da51af6643aa,
+    0x81850b13f1d13e85,
+    0x5e0bcbeb228df00b,
+    0x25ff7c675a285834,
+    0xd428c97cc219b340,
+    0x75d7ef05b2c9d30b,
+    0xb228f1a9a107367f
+];
 
 struct Game {
     base: usize,
@@ -430,6 +499,18 @@ fn log(line: &str) {
 impl Game {
     fn at(&self, site: Site) -> Option<usize> {
         self.sites.get(site).map(|rva| self.base + rva)
+    }
+
+    /// The player's position (the ped's matrix, its fourth row), read through the system.
+    fn position(&self) -> Option<(f32, f32, f32)> {
+        let ped = self.ped()?;
+        let mut b = [0u8; 12];
+        if !read_bytes(ped + PED_POSITION_AT, &mut b) {
+            return None;
+        }
+        let f = |i: usize| f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap_or_default());
+        let (x, y, z) = (f(0), f(1), f(2));
+        (x.is_finite() && y.is_finite() && z.is_finite()).then_some((x, y, z))
     }
 
     fn ped(&self) -> Option<usize> {
@@ -629,6 +710,32 @@ impl Game {
                 }
                 *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, VEHICLE_FRAMES));
                 Ok(format!("vehicle {}: loading its model…", number - CHEAT_VEHICLES + 1))
+            }
+            Request::ProbeMarker => {
+                let natives = NATIVES.get().ok_or("no natives were found")?;
+                let (px, py, pz) = self.position().ok_or("the player's position doesn't read")?;
+                log(&format!("map marker probe: the player is at {px:.1}, {py:.1}, {pz:.1}"));
+                let mut called = 0;
+                let mut far = Vec::new();
+                for &hash in MARKER_PROBE {
+                    let Some(&rva) = natives.get(&hash) else { continue };
+                    let mut args = [0u64; 4];
+                    let mut result = [0u64; 4];
+                    let mut ctx = Context { args: args.as_mut_ptr(), result: result.as_mut_ptr(), count: 0, rest: [0; 0xF4] };
+                    // SAFETY: a native of the title (found by its own code) that takes nothing and writes 16
+                    // bytes of result, on the title's thread, with its call context.
+                    let native: unsafe extern "win64" fn(*mut Context) = unsafe { std::mem::transmute(self.base + rva) };
+                    unsafe { native(&mut ctx) };
+                    called += 1;
+                    let f = |i: usize| f32::from_bits((result[i / 2] >> (32 * (i % 2))) as u32);
+                    let (x, y, z) = (f(0), f(1), f(2));
+                    log(&format!("  {hash:#018x}: {x:.1}, {y:.1}, {z:.1}"));
+                    let plausible = x.is_finite() && y.is_finite() && x.abs() < 20_000.0 && y.abs() < 20_000.0;
+                    if plausible && ((x - px).abs() > 20.0 || (y - py).abs() > 20.0) && (x != 0.0 || y != 0.0) {
+                        far.push(format!("{hash:#x}"));
+                    }
+                }
+                Ok(format!("map marker probe: {called} called, {} far from you; all in log.txt", far.len()))
             }
             Request::WeatherFree => {
                 let clear = self.at(Site::WeatherClear).ok_or_else(missing)?;
@@ -851,6 +958,8 @@ enum Pick {
     Ask(Request),
     God,
     NeverWanted,
+    /// A row that only shows something.
+    Nothing,
 }
 
 /// A page's rows: label, value at the right, and what picking it does.
@@ -868,6 +977,8 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Experimental", go(Page::Experimental));
         }
         Page::Player => {
+            let at = GAME.get().and_then(Game::position).map_or("—".to_string(), |(x, y, z)| format!("{x:.1}, {y:.1}, {z:.1}"));
+            add("Position (X, Y, Z)", (at, Pick::Nothing));
             add("God mode", (on(GOD.load(Ordering::Relaxed)), Pick::God));
             add("Heal now (health and stamina)", (String::new(), Pick::Ask(Request::Cheat(CHEAT_HEALTH))));
             add("Never wanted", (on(NEVER_WANTED.load(Ordering::Relaxed)), Pick::NeverWanted));
@@ -888,6 +999,7 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
         Page::Hook => {
             let n = NATIVES.get().map_or(0, |m| m.len());
             add("Run call.txt", (format!("{n} commands found"), Pick::Ask(Request::Calls)));
+            add("Probe: map marker (place one first; save first)", ("Run".to_string(), Pick::Ask(Request::ProbeMarker)));
         }
         Page::Experimental => {
             // (0 and 1 are the same code.)
@@ -956,6 +1068,7 @@ impl Menu {
                 log(&format!("god mode {}", if on { "on" } else { "off" }));
                 set_status(&format!("God mode {}", if on { "on" } else { "off" }));
             }
+            Pick::Nothing => {}
             Pick::NeverWanted => {
                 let on = !NEVER_WANTED.fetch_xor(true, Ordering::Relaxed);
                 log(&format!("never wanted {}", if on { "on" } else { "off" }));
@@ -1155,8 +1268,11 @@ mod tests {
         assert_eq!(m.page(), (Page::Main, 0));
         m.pick();
         assert_eq!(m.page().0, Page::Player);
-        // God mode on and off, by picking it.
+        // The position row only shows; god mode is the next, on and off by picking it.
         let before = GOD.load(Ordering::Relaxed);
+        m.pick();
+        assert_eq!(GOD.load(Ordering::Relaxed), before);
+        m.step(1);
         m.pick();
         assert_ne!(GOD.load(Ordering::Relaxed), before);
         m.pick();
