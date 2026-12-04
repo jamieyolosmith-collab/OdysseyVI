@@ -1,3 +1,12 @@
+# OdysseyVI 1.1.3B37 (beta)
+
+- **Far-away cars (experimental).** The low-detail cars in the distance aren't made by either vehicle
+  maker: they're stand-ins, light entities in a pool of their own, drawn at low detail and turned into
+  real cars as you near them (with the makers stopped, the turning fails and they vanish, which is why
+  running through them makes them go). The trainer now counts the stand-ins the game looks at, and the
+  menu's Experimental page has "Remove far-away cars": with No traffic on, every stand-in the game looks
+  at is turned at once, however far away, so it vanishes. Save first: it's a test.
+
 # OdysseyVI 1.1.3B36 (beta)
 
 - **No traffic: the second vehicle maker stopped too.** B35's log showed its block working (tens of
