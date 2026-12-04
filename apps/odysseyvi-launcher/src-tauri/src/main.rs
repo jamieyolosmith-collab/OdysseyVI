@@ -706,6 +706,11 @@ fn launch_play_now(app: &App) -> R<Started> {
     {
         lossless_error = Some(e);
     }
+    // OdysseyVI 1.1.3B31: with the trainer on, its engine is brought up to this build before the
+    // game starts (a trainer engine from an older build ran newer fixes' absence silently).
+    if profile.community.get("trainer").copied().unwrap_or(false) {
+        trainer_fresh(&victory);
+    }
     let args = profile.run_args(&game);
     let threads = app.cpu_threads();
     runner::start_then(
@@ -1000,7 +1005,7 @@ fn lossless_start() -> R<()> {
 
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.1.3B30";
+const BUILD_NAME: &str = "OdysseyVI 1.1.3B31";
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -1314,6 +1319,18 @@ fn trainer_info(app: State<App>) -> R<serde_json::Value> {
         "current": path.is_file() && mine.trim() == version,
         "version": mine.trim(),
     }))
+}
+
+/// OdysseyVI 1.1.3B31: downloads this build's trainer engine when the one beside the engine is
+/// missing or from another build. A failed download leaves the one there (if any) in use.
+fn trainer_fresh(victory: &Path) {
+    let path = victory.with_file_name("victory-trainer.exe");
+    let version = BUILD_NAME.strip_prefix("OdysseyVI ").unwrap_or(BUILD_NAME);
+    let mine = std::fs::read_to_string(path.with_extension("version")).unwrap_or_default();
+    if path.is_file() && mine.trim() == version {
+        return;
+    }
+    let _ = market::download_trainer(version, &path);
 }
 
 /// OdysseyVI 1.1.3B23: downloads this build's trainer engine from its release, beside the engine.

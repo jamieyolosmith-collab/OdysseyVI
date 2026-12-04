@@ -35,6 +35,9 @@
 //!
 //! OdysseyVI 1.1.3B29: the menu opens with Num * (it was Ctrl+F2), and has a money finder (see its section).
 //!
+//! OdysseyVI 1.1.3B31: once the money finder has set the cash, the trainer learns where the cash is kept
+//! (pointer paths from the executable's data, `trainer-cash.txt`), so from then on "Set my cash" is one step.
+//!
 //! OdysseyVI 1.1.3B25, the in-game menu: Ctrl+F2 opens it ([`victory_core::menu`], drawn by the overlay's
 //! window), the numpad works it (8 and 2 up and down, 5 or 6 to pick, 4 or 0 back; Num Lock on), and the
 //! numpad reaches only the menu while it is up. God mode is the health cheat again every second. A vehicle
@@ -903,6 +906,7 @@ enum Page {
     World,
     Population,
     Money,
+    MoneyFind,
     Hook,
     Experimental,
 }
@@ -955,6 +959,11 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Motorcycle", ("Spawn".to_string(), Pick::Ask(Request::Vehicle(CHEAT_VEHICLES + VEHICLE_CHEATS - 1))));
         }
         Page::Money => {
+            add("Cash now", (cash_shown(), Pick::Nothing));
+            add("Set my cash to…", (String::new(), Pick::Type(Typing::Quick)));
+            add("Find my cash (first time only)", go(Page::MoneyFind));
+        }
+        Page::MoneyFind => {
             let (places, busy) = money_state();
             add("1. Type your cash now, and search", (String::new(), Pick::Type(Typing::First)));
             add("2. Spend or earn some, type the new amount", (places.clone(), Pick::Type(Typing::Next)));
@@ -998,6 +1007,7 @@ fn title(page: Page) -> &'static str {
         Page::World => "World",
         Page::Population => "Traffic and people",
         Page::Money => "Money",
+        Page::MoneyFind => "Find my cash",
         Page::Hook => "Script hook",
         Page::Experimental => "Experimental",
     }
@@ -1210,6 +1220,8 @@ enum Typing {
     First,
     Next,
     Set,
+    /// "Set my cash" (through the remembered paths).
+    Quick,
 }
 
 impl Typing {
@@ -1217,7 +1229,7 @@ impl Typing {
         match self {
             Typing::First => "Your cash now",
             Typing::Next => "Your cash now (after spending or earning)",
-            Typing::Set => "Set cash to",
+            Typing::Set | Typing::Quick => "Set cash to",
         }
     }
 }
@@ -1245,6 +1257,10 @@ fn money_reset() {
 }
 
 fn money_typed(what: Typing, value: i32) {
+    if what == Typing::Quick {
+        cash_set(value);
+        return;
+    }
     {
         let m = MONEY.lock().unwrap_or_else(|e| e.into_inner());
         if m.1 {
@@ -1285,18 +1301,16 @@ fn money_typed(what: Typing, value: i32) {
     }
 }
 
-/// Every place in the process's writable memory holding `value` (4-byte aligned).
-fn money_search(value: i32) -> Vec<usize> {
+/// The committed, readable and writable regions of the process (base, size), less guard pages, no-access,
+/// uncached and write-combined memory (the graphics card's upload memory: very slow to read, and never where
+/// the title keeps its numbers).
+fn writable_regions() -> Vec<(usize, usize)> {
     use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
     const MEM_COMMIT: u32 = 0x1000;
     const WRITABLE: u32 = 0x04 | 0x08 | 0x40 | 0x80; // read-write, write-copy, and their executable kinds
-    // Guard pages, no access, and uncached or write-combined memory (the graphics card's upload memory: very
-    // slow to read, and never where the title keeps its numbers).
     const GUARD_OR_NOACCESS: u32 = 0x100 | 0x01 | 0x200 | 0x400;
-    let want = value.to_le_bytes();
     let mut out = Vec::new();
     let mut at = 0x10000usize;
-    let mut buf = vec![0u8; 4 << 20];
     let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
     loop {
         // SAFETY: a query of our own address space into a struct of the right size.
@@ -1306,27 +1320,44 @@ fn money_search(value: i32) -> Vec<usize> {
         }
         let (base, size) = (info.BaseAddress as usize, info.RegionSize);
         if info.State == MEM_COMMIT && info.Protect & WRITABLE != 0 && info.Protect & GUARD_OR_NOACCESS == 0 {
-            let mut off = 0;
-            while off < size {
-                let n = (size - off).min(buf.len());
-                if read_bytes(base + off, &mut buf[..n]) {
-                    for (i, w) in buf[..n].chunks_exact(4).enumerate() {
-                        if w == want {
-                            out.push(base + off + i * 4);
-                        }
-                    }
-                }
-                off += n;
-                if out.len() >= MONEY_MOST {
-                    return out;
-                }
-            }
+            out.push((base, size));
         }
         match base.checked_add(size) {
             Some(next) if next > at => at = next,
             _ => break,
         }
     }
+    out
+}
+
+/// Reads `regions` a piece at a time (pieces 8-byte aligned when the regions are), giving each piece's
+/// address and bytes; stops when `f` says so.
+fn each_piece(regions: &[(usize, usize)], buf: &mut [u8], mut f: impl FnMut(usize, &[u8]) -> bool) {
+    for &(base, size) in regions {
+        let mut off = 0;
+        while off < size {
+            let n = (size - off).min(buf.len());
+            if read_bytes(base + off, &mut buf[..n]) && !f(base + off, &buf[..n]) {
+                return;
+            }
+            off += n;
+        }
+    }
+}
+
+/// Every place in the process's writable memory holding `value` (4-byte aligned).
+fn money_search(value: i32) -> Vec<usize> {
+    let want = value.to_le_bytes();
+    let mut out = Vec::new();
+    let mut buf = vec![0u8; 4 << 20];
+    each_piece(&writable_regions(), &mut buf, |at, bytes| {
+        for (i, w) in bytes.chunks_exact(4).enumerate() {
+            if w == want {
+                out.push(at + i * 4);
+            }
+        }
+        out.len() < MONEY_MOST
+    });
     out
 }
 
@@ -1365,17 +1396,332 @@ fn money_write(value: i32) {
         };
         log(&format!("money finder: {p:#x} ({at}): {old} -> {value}{}", if ok { "" } else { " (not written)" }));
     }
-    set_status(&format!("Cash set to ${value} in {written} of {} places: check the HUD, then spend or earn $1", places.len()));
+    set_status(&format!("Cash set to ${value} in {written} of {} places (the HUD shows it once your cash next changes)", places.len()));
     let _ = std::thread::Builder::new().name("victory-trainer-money-check".into()).spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(3));
         let mut kept = 0;
+        let mut kept_at = Vec::new();
         for p in wrote {
             let now = read_u32(p).map_or(-1, |v| v as i32);
             kept += usize::from(now == value);
+            if now == value {
+                kept_at.push(p);
+            }
             log(&format!("money finder: 3 s later {p:#x} holds {now}{}", if now == value { " (kept)" } else { " (the game put it back)" }));
         }
         log(&format!("money finder: {kept} places kept ${value}"));
+        if !kept_at.is_empty() {
+            cash_learn_now(&kept_at);
+        }
     });
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// OdysseyVI 1.1.3B31, the cash's paths: once the finder's amount has kept in some places, the places are
+// traced back to the executable's data (where the title's long-lived objects are found from): pointers in the
+// heap to a little before each place, pointers to a little before those, and so on, up to [`CASH_LEVELS`]
+// deep, wherever one is in the executable's own writable data. The executable is loaded at the same address
+// every run, so the paths work in later runs too (the heap objects move, the paths follow them). They're kept
+// in `trainer-cash.txt`, and "Set my cash" follows them all: the amount most of them reach is the cash.
+
+/// A path to the cash: the pointer at `rva` in the image, plus each offset in turn (read a pointer between).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CashPath {
+    rva: usize,
+    offs: Vec<usize>,
+}
+
+impl CashPath {
+    /// The place it reaches now, if each pointer on the way is readable and looks like one.
+    fn resolve(&self, base: usize) -> Option<usize> {
+        let mut at = base.checked_add(self.rva)?;
+        for &off in &self.offs {
+            let p = read_u64(at)? as usize;
+            if !(0x10000..0x8000_0000_0000).contains(&p) {
+                return None;
+            }
+            at = p.checked_add(off)?;
+        }
+        Some(at)
+    }
+
+    fn line(&self) -> String {
+        let mut out = format!("{:#x}", self.rva);
+        for off in &self.offs {
+            out.push_str(&format!(" {off:#x}"));
+        }
+        out
+    }
+
+    fn parse(line: &str) -> Option<Self> {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            return None;
+        }
+        let mut words = line.split_whitespace().map(|w| usize::from_str_radix(w.trim_start_matches("0x"), 16).ok());
+        let rva = words.next()??;
+        let offs = words.collect::<Option<Vec<_>>>()?;
+        (!offs.is_empty() && offs.len() <= CASH_LEVELS && offs.iter().all(|&o| o <= CASH_REACH)).then_some(CashPath { rva, offs })
+    }
+}
+
+/// How far before a place (or a pointer on the way) a pointer to it may point: a field in an object.
+const CASH_REACH: usize = 0x1000;
+/// How many pointers deep paths go.
+const CASH_LEVELS: usize = 3;
+/// The most pointers kept at each depth (those reaching the nearest first).
+const CASH_NODES: usize = 4000;
+/// The most paths kept at each depth.
+const CASH_PATHS_EACH: usize = 32;
+
+/// The remembered paths (`None` until read from `trainer-cash.txt`).
+static CASH_PATHS: Mutex<Option<Vec<CashPath>>> = Mutex::new(None);
+/// A trace is running.
+static CASH_LEARNING: AtomicBool = AtomicBool::new(false);
+/// What the menu last showed as the cash, and when it was read.
+static CASH_SHOWN: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
+
+fn cash_file() -> PathBuf {
+    match std::env::var_os("LOCALAPPDATA") {
+        Some(dir) => PathBuf::from(dir).join("OdysseyVI").join("trainer-cash.txt"),
+        None => out_dir().join("trainer-cash.txt"),
+    }
+}
+
+fn cash_paths() -> Vec<CashPath> {
+    let mut paths = CASH_PATHS.lock().unwrap_or_else(|e| e.into_inner());
+    paths
+        .get_or_insert_with(|| {
+            std::fs::read_to_string(cash_file()).map(|t| t.lines().filter_map(CashPath::parse).collect()).unwrap_or_default()
+        })
+        .clone()
+}
+
+/// The cash as most of the paths reach it (more than 0), and the places holding it. `None` when no path
+/// reaches a place, or no amount is reached by more paths than any other.
+fn cash_read() -> Option<(i32, Vec<usize>)> {
+    let game = GAME.get()?;
+    let mut seen: std::collections::BTreeMap<i32, std::collections::BTreeSet<usize>> = Default::default();
+    for path in cash_paths() {
+        if let Some(at) = path.resolve(game.base)
+            && let Some(v) = read_u32(at)
+            && (1..=i32::MAX as u32).contains(&v)
+        {
+            seen.entry(v as i32).or_default().insert(at);
+        }
+    }
+    let mut by_count: Vec<(usize, i32)> = seen.iter().map(|(&v, places)| (places.len(), v)).collect();
+    by_count.sort_unstable_by(|a, b| b.cmp(a));
+    match by_count.as_slice() {
+        [] => None,
+        [(n, _), (m, _), ..] if n == m => None,
+        [(_, v), ..] => Some((*v, seen.remove(v)?.into_iter().collect())),
+    }
+}
+
+/// The cash for the menu, read at most twice a second.
+fn cash_shown() -> String {
+    let mut shown = CASH_SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((when, text)) = shown.as_ref()
+        && when.elapsed() < std::time::Duration::from_millis(500)
+    {
+        return text.clone();
+    }
+    let text = if CASH_LEARNING.load(Ordering::Relaxed) {
+        "learning…".to_string()
+    } else {
+        match cash_read() {
+            Some((v, _)) => format!("${v}"),
+            None if cash_paths().is_empty() => "not known yet".to_string(),
+            None => "not found".to_string(),
+        }
+    };
+    *shown = Some((std::time::Instant::now(), text.clone()));
+    text
+}
+
+/// "Set my cash": through the remembered paths, or (before there are any) the money finder's places.
+fn cash_set(value: i32) {
+    if CASH_LEARNING.load(Ordering::Relaxed) {
+        set_status("Still learning where your cash is kept: a moment");
+        return;
+    }
+    let Some((now, places)) = cash_read() else {
+        let finder = MONEY.lock().unwrap_or_else(|e| e.into_inner()).0.len();
+        if (1..=MONEY_WRITE_MOST).contains(&finder) {
+            money_write(value);
+        } else if cash_paths().is_empty() {
+            set_status("Your cash isn't known yet: use Find my cash once (it's remembered after)");
+        } else {
+            set_status("Your cash wasn't found this time: use Find my cash again");
+        }
+        return;
+    };
+    let mut wrote = Vec::new();
+    for &p in &places {
+        // Only places still holding the cash read a moment ago.
+        if read_u32(p) == Some(now as u32) && write_bytes(p, &value.to_le_bytes()) {
+            wrote.push(p);
+        }
+    }
+    log(&format!("cash: ${now} -> ${value} in {} of {} places", wrote.len(), places.len()));
+    *CASH_SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    set_status(&if wrote.is_empty() {
+        "Your cash changed as it was set: try again".to_string()
+    } else {
+        format!("Cash set to ${value} (it was ${now}; the HUD shows it once your cash next changes)")
+    });
+    let _ = std::thread::Builder::new().name("victory-trainer-cash-check".into()).spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let kept = wrote.iter().filter(|&&p| read_u32(p) == Some(value as u32)).count();
+        log(&format!("cash: 3 s later {kept} of {} places hold ${value}", wrote.len()));
+    });
+}
+
+/// Traces `kept` (places that kept the amount written) back to the executable on a thread of its own,
+/// then remembers the paths.
+fn cash_learn_now(kept: &[usize]) {
+    let Some(game) = GAME.get() else { return };
+    if CASH_LEARNING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    set_status("Learning where your cash is kept (up to a minute)…");
+    let started = std::time::Instant::now();
+    let paths = cash_learn((game.base, game.size), kept);
+    log(&format!("cash: {} paths from {} places in {:.1} s", paths.len(), kept.len(), started.elapsed().as_secs_f32()));
+    for path in &paths {
+        log(&format!("cash path: {}", path.line()));
+    }
+    if paths.is_empty() {
+        set_status("Cash set, but where it's kept wasn't found: Find my cash works each time");
+    } else {
+        let text: String = paths.iter().map(|p| p.line() + "\n").collect();
+        let file = cash_file();
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&file, format!("# OdysseyVI trainer: where the cash is kept (pointer paths)\n{text}"));
+        *CASH_PATHS.lock().unwrap_or_else(|e| e.into_inner()) = Some(paths);
+        set_status("Remembered: from now on just use Set my cash");
+    }
+    *CASH_SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    CASH_LEARNING.store(false, Ordering::Relaxed);
+}
+
+/// Paths from the writable data in `image` (base, size) to any of `places`, shortest first.
+fn cash_learn(image: (usize, usize), places: &[usize]) -> Vec<CashPath> {
+    /// A pointer on the way: where it is, and how far its target is before the next one down (`child`).
+    struct Node {
+        at: usize,
+        off: usize,
+        child: Option<usize>,
+    }
+    let (image_base, image_end) = (image.0, image.0 + image.1);
+    let all = writable_regions();
+    let mut in_image = Vec::new();
+    let mut heap = Vec::new();
+    for &(base, size) in &all {
+        let end = base + size;
+        // The parts inside the image, and the parts outside it.
+        let (lo, hi) = (base.max(image_base), end.min(image_end));
+        if lo < hi {
+            in_image.push((lo, hi - lo));
+            if base < lo {
+                heap.push((base, lo - base));
+            }
+            if hi < end {
+                heap.push((hi, end - hi));
+            }
+        } else {
+            heap.push((base, size));
+        }
+    }
+    let mut nodes: Vec<Node> = Vec::with_capacity(places.len() + CASH_LEVELS * CASH_NODES);
+    nodes.extend(places.iter().map(|&at| Node { at, off: 0, child: None }));
+    let mut level: Vec<usize> = (0..nodes.len()).collect();
+    let mut buf = vec![0u8; 4 << 20];
+    let mut out: Vec<CashPath> = Vec::new();
+    let chain = |nodes: &[Node], mut i: usize| {
+        let mut offs = Vec::new();
+        while let Some(c) = nodes[i].child {
+            offs.push(nodes[i].off);
+            i = c;
+        }
+        offs
+    };
+    for depth in 1..=CASH_LEVELS {
+        // This depth's targets by address; a pointer `q` reaches those in [q, q + CASH_REACH].
+        let mut targets: Vec<(usize, usize)> = level.iter().map(|&i| (nodes[i].at, i)).collect();
+        targets.sort_unstable();
+        let (Some(first), Some(last)) = (targets.first(), targets.last()) else { break };
+        let (lo, hi) = (first.0.saturating_sub(CASH_REACH), last.0);
+        let reached = |q: usize, f: &mut dyn FnMut(usize, usize)| {
+            if q < lo || q > hi || !q.is_multiple_of(8) {
+                return;
+            }
+            let from = targets.partition_point(|t| t.0 < q);
+            for &(at, i) in targets[from..].iter().take_while(|t| t.0 <= q + CASH_REACH) {
+                f(i, at - q);
+            }
+        };
+        // Our own memory holding addresses near the targets (the scan's buffer and lists) isn't a path.
+        let ours = [
+            (buf.as_ptr() as usize, buf.len()),
+            (targets.as_ptr() as usize, targets.len() * 16),
+            (nodes.as_ptr() as usize, nodes.capacity() * std::mem::size_of::<Node>()),
+        ];
+        let mine = |a: usize| ours.iter().any(|&(b, n)| (b..b + n).contains(&a));
+        // Roots: pointers in the image's data.
+        let mut found: Vec<(usize, usize, usize)> = Vec::new(); // (root offset, rva, target node)
+        let mut image_buf = vec![0u8; 1 << 20];
+        each_piece(&in_image, &mut image_buf, |at, bytes| {
+            for (k, w) in bytes.chunks_exact(8).enumerate() {
+                let q = u64::from_le_bytes(w.try_into().unwrap_or_default()) as usize;
+                reached(q, &mut |i, off| found.push((off, at + k * 8 - image_base, i)));
+            }
+            true
+        });
+        found.sort_unstable();
+        for (off, rva, i) in found.into_iter().take(CASH_PATHS_EACH) {
+            let mut offs = vec![off];
+            offs.extend(chain(&nodes, i));
+            out.push(CashPath { rva, offs });
+        }
+        if depth == CASH_LEVELS {
+            break;
+        }
+        // The next depth: pointers in the heap to a little before this depth's targets.
+        let mut next: Vec<(usize, usize, usize)> = Vec::with_capacity(CASH_NODES * 4); // (offset, at, target node)
+        let room = next.capacity();
+        each_piece(&heap, &mut buf, |at, bytes| {
+            for (k, w) in bytes.chunks_exact(8).enumerate() {
+                let q = u64::from_le_bytes(w.try_into().unwrap_or_default()) as usize;
+                let a = at + k * 8;
+                reached(q, &mut |i, off| {
+                    if !mine(a) {
+                        if next.len() == room {
+                            // Full: keep the nearest half and go on.
+                            next.sort_unstable();
+                            next.truncate(room / 2);
+                        }
+                        next.push((off, a, i));
+                    }
+                });
+            }
+            true
+        });
+        next.sort_unstable();
+        next.truncate(CASH_NODES);
+        level.clear();
+        for (off, at, child) in next {
+            level.push(nodes.len());
+            nodes.push(Node { at, off, child: Some(child) });
+        }
+    }
+    // Only paths that still reach one of the places.
+    out.retain(|p| p.resolve(image_base).is_some_and(|at| places.contains(&at)));
+    out.dedup();
+    out
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1561,7 +1907,7 @@ mod tests {
         m.back();
         assert!(!m.open);
         // Every page has rows, and the vehicles page one per vehicle cheat.
-        for p in [Page::Main, Page::Player, Page::Vehicles, Page::World, Page::Population, Page::Hook, Page::Experimental] {
+        for p in [Page::Main, Page::Player, Page::Vehicles, Page::World, Page::Population, Page::Money, Page::MoneyFind, Page::Hook, Page::Experimental] {
             assert!(!rows(p).is_empty(), "{p:?}");
         }
         assert_eq!(rows(Page::Population).len(), POP_GROUPS as usize + 1);
@@ -1585,7 +1931,34 @@ mod tests {
         assert_eq!(*cash, 1234);
         money_reset();
         assert!(MONEY.lock().unwrap().0.is_empty());
-        assert_eq!(rows(Page::Money).len(), 4);
+        assert_eq!(rows(Page::MoneyFind).len(), 4);
+        assert_eq!(rows(Page::Money).len(), 3);
+    }
+
+    #[test]
+    fn the_cash_is_traced_back_to_the_image() {
+        // image -> object A (+0x18) -> object B (+0x40) -> the cash.
+        static ROOT: AtomicU64 = AtomicU64::new(0);
+        let cash = Box::new([0i32; 32]);
+        let b = Box::new([0u64; 16]);
+        let a = Box::new([0u64; 8]);
+        let cash_at = &cash[0x40 / 4] as *const i32 as usize;
+        let b_at = b.as_ptr() as usize;
+        let a_at = a.as_ptr() as usize;
+        // SAFETY: our own boxes, written through their addresses so nothing else holds a copy.
+        unsafe {
+            ((b_at + 0x10) as *mut u64).write_volatile(cash.as_ptr() as u64);
+            ((a_at + 0x18) as *mut u64).write_volatile(b_at as u64);
+        }
+        ROOT.store(a_at as u64, Ordering::SeqCst);
+        let image = (&ROOT as *const AtomicU64 as usize, 8);
+        let paths = cash_learn(image, &[cash_at]);
+        let want = CashPath { rva: 0, offs: vec![0x18, 0x10, 0x40] };
+        assert!(paths.contains(&want), "{paths:?}");
+        assert_eq!(want.resolve(image.0), Some(cash_at));
+        assert_eq!(CashPath::parse(&want.line()), Some(want));
+        assert_eq!(CashPath::parse("# x"), None);
+        drop((a, b, cash));
     }
 
     #[test]

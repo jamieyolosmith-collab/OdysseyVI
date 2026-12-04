@@ -1,3 +1,14 @@
+# OdysseyVI 1.1.3B31 (beta)
+
+- **The trainer engine updates itself.** With the trainer on, Play now downloads this version's
+  trainer engine first when the one installed is missing or from an older version (a tester's
+  run of B30 was still on the B29 trainer, so B30's traffic fix never ran).
+- **Money in one step.** The Money page is now Cash now, Set my cash to… and Find my cash (first
+  time only). After the finder sets your cash once, the trainer traces where the game keeps it back
+  to the game's own data (pointer paths, up to three deep), saves them to trainer-cash.txt in
+  OdysseyVI's folder, and from then on Set my cash works straight away, every session. The amount
+  most paths agree on is shown as Cash now, and only places holding it are written.
+
 # OdysseyVI 1.1.3B30 (beta)
 
 - **Money finder: only places still holding your last amount are written.** A tester's run wrote
