@@ -1,3 +1,9 @@
+# OdysseyVI 1.1.3B32 (beta)
+
+- **B31's trainer engine, built.** B31's release had no trainer engine (one missing line in the new
+  money code stopped it compiling); this is B31 with that fixed, and the trainer now has a check of
+  its own that builds and tests it before a release.
+
 # OdysseyVI 1.1.3B31 (beta)
 
 - **The trainer engine updates itself.** With the trainer on, Play now downloads this version's
