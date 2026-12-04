@@ -3,7 +3,7 @@ rem OdysseyVI release build. Builds once on this PC and makes OdysseyVI-<version
 rem a ready-to-run program anyone can unzip and start (no Rust needed on their PC).
 rem The engine is built for any AVX2 CPU (Intel 2013+, AMD Ryzen), not just this one.
 setlocal
-set "VERSION=1.1.3B26"
+set "VERSION=1.1.3B27"
 cd /d "%~dp0"
 
 if not exist Cargo.toml (
@@ -64,7 +64,7 @@ if errorlevel 1 (
   goto :nohud
 )
 copy /y target\hud\%OUTDIR%\victory.exe dist\OdysseyVI\bin\victory-hud.exe >nul
-rem OdysseyVI 1.1.3B26: the trainer engine (trainer keys, script hook), a download of its own.
+rem OdysseyVI 1.1.3B27: the trainer engine (trainer keys, script hook), a download of its own.
 echo Building the trainer engine ...
 cargo build --locked --profile %PROFILE% -p victory --features trainer --target-dir target\trainer
 if errorlevel 1 (

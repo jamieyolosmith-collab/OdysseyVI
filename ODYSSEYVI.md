@@ -1,3 +1,14 @@
+# OdysseyVI 1.1.3B27 (beta)
+
+- **Trainer menu → Player → Position**: where you are (X, Y, Z), live, read from your character's
+  own position (where the game's "player position" code reads it).
+- **Trainer menu → Script hook → Probe: map marker**: calls the 57 script commands that take
+  nothing and give back a position, once each, and writes every answer to the trainer log; with a
+  map marker placed, the one that gives the marker's spot is the one teleport needs. They only
+  read, but it's a probe: save first.
+- Vehicle 1's model isn't registered in this build of the game (the game's own cheat can't make
+  it either); the other eight are untried.
+
 # OdysseyVI 1.1.3B26 (beta)
 
 - **The trainer engine builds again**, so the trainer menu, god mode and the vehicle fix from
