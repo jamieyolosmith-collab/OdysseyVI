@@ -1,3 +1,14 @@
+# OdysseyVI 1.1.3B28 (beta)
+
+- **Empty streets.** The game keeps a spawn density for seven groups of traffic and people, put
+  back to normal every frame; the trainer can now hold any of them at zero every frame, through
+  the game's own setter (the one its density commands call). Launcher: Trainer page → "Empty
+  streets" (all seven, from the start). In the game: trainer menu → Traffic and people → Empty
+  streets, or each group on its own (which group is cars and which is people isn't known yet).
+- **Vehicles: the motorcycle, by name.** Of the game's nine cheat vehicles only the motorcycle's
+  model is registered in this build (the other eight aren't, so even the game's own cheat makes
+  nothing); the menu lists just that one.
+
 # OdysseyVI 1.1.3B27 (beta)
 
 - **Trainer menu → Player → Position**: where you are (X, Y, Z), live, read from your character's
