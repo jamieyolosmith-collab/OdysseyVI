@@ -78,9 +78,10 @@ enum Site {
     ClockPaused,
     WeatherClear,
     Density,
+    DensityGet,
 }
 
-const SITES: usize = Site::Density as usize + 1;
+const SITES: usize = Site::DensityGet as usize + 1;
 
 /// The queue the title's own cheats are deferred to.
 const CHEAT_QUEUE: u32 = 4;
@@ -164,7 +165,36 @@ const PLACES: &[Place] = &[
         pattern: "C5 FA 10 05 ?? ?? ?? ?? C5 E8 57 D2 89 C8 48 8D 0D ?? ?? ?? ?? C5 FA 5D C1 C5 F2 C2 CA 01 C5 F0 55 C0 C5 FA 11 44 81 08 C3",
         takes: &[(Site::Density, Take::At(0))],
     },
+    Place {
+        // OdysseyVI 1.1.3B30: group -> its density this frame (1 for a group past the array); what the
+        // population code reads, and 0 there means "spawn none".
+        what: "the function that gives a spawn group's density",
+        pattern: "83 F9 06 7F 10 89 C8 48 8D 15 ?? ?? ?? ?? C5 FA 10 44 82 08 C3",
+        takes: &[(Site::DensityGet, Take::At(0))],
+    },
 ];
+
+/// OdysseyVI 1.1.3B30: the density array the title's getter reads (its first float at +8).
+static DENSITY_ARRAY: AtomicU64 = AtomicU64::new(0);
+
+/// Takes the place of the title's density getter ([`Site::DensityGet`]): a group held empty
+/// ([`POP_OFF`]) reads 0 whatever the title set this frame, the others what the title has. Writing 0
+/// through the title's setter (1.1.3B28) did little: the title sets the array back to 1 every frame,
+/// and its population code read it after that.
+extern "win64" fn density_get(group: i32) -> f32 {
+    if !(0..POP_GROUPS as i32).contains(&group) {
+        return 1.0;
+    }
+    if POP_OFF.load(Ordering::Relaxed) & (1 << group) != 0 {
+        return 0.0;
+    }
+    let array = DENSITY_ARRAY.load(Ordering::Relaxed) as usize;
+    if array == 0 {
+        return 1.0;
+    }
+    // SAFETY: the title's array of seven floats (found in its getter's own code), read as its getter did.
+    unsafe { ((array + 8 + group as usize * 4) as *const f32).read_volatile() }
+}
 
 /// OdysseyVI 1.1.3B28: the spawn groups (0..=6) held at no density every frame, a bit each
 /// (`VICTORY_TRAINER_EMPTY=1` at the start: all of them).
@@ -332,73 +362,8 @@ enum Request {
     Calls,
     /// A vehicle cheat (7..=15), once its model has loaded.
     Vehicle(u32),
-    /// The script hook's probe for the map marker: every command that takes nothing and gives a
-    /// position, called once, each answer in the log ([`MARKER_PROBE`]).
-    ProbeMarker,
 }
 
-/// OdysseyVI 1.1.3B27: the commands of the 1.0.2.1 executable that take no arguments and give a
-/// position (16 bytes to the result), found by reading their code: one of them should give the map
-/// marker's position. They're getters, so calling one changes nothing; still a probe (save first).
-const MARKER_PROBE: &[u64] = &[
-    0x3197b0f710d26128,
-    0xc4bec4fe44fb40c6,
-    0xa411d12c1b516328,
-    0xecda45fe2912bc38,
-    0x562e4c2a72a20a2f,
-    0x75a99b7ea928ec77,
-    0xa44f6468dbed263f,
-    0x32b9c4778d77bfaa,
-    0xe956e86716429496,
-    0x7704efeb6ca5cf55,
-    0x9749c5ea51f1fb46,
-    0x8f9a393434bd93ef,
-    0x277be279758c4c86,
-    0xf467a691a6acdfdf,
-    0x13d4be90acad1fda,
-    0x96b4308cdb2afe46,
-    0xa6519dd076800888,
-    0xa7c8bb82e66ea20d,
-    0x3c0878c4d64cf2f8,
-    0x585cc9ed7deb5b4a,
-    0xda47d31e9be29968,
-    0xf4f4e615d069188d,
-    0x5c2cb31b3ff34adb,
-    0xd17899aa468eb30f,
-    0x6471f11ff69d8a77,
-    0x4b9a8e71926063e3,
-    0x9c8175d8d69c4a3e,
-    0x6f01e9e1dd20e629,
-    0xc0a55e5736330e13,
-    0x482590ab1fa75036,
-    0x516cca3a3fb37dc3,
-    0x4696a1e656b0c1f5,
-    0x5e32af5a98e5f836,
-    0x80fefc7717285e68,
-    0xa6c187f86ae53d5f,
-    0xf011e5c26fc8f141,
-    0x88668b8df3523c56,
-    0x697685707db9a009,
-    0x3720ba1186bbc2a9,
-    0x21ffb32bf647c197,
-    0x2a016c13a3319724,
-    0x625203bde08eb185,
-    0x147b8d736c3749b2,
-    0x9351e011ce38f58e,
-    0x637cd35da1190333,
-    0x82eba7007218eab,
-    0x23e1fa79050558b9,
-    0x1ba2b3436d1e15b6,
-    0x9e922ce01563a2c8,
-    0x9272c400555ebd7d,
-    0x9cf4da51af6643aa,
-    0x81850b13f1d13e85,
-    0x5e0bcbeb228df00b,
-    0x25ff7c675a285834,
-    0xd428c97cc219b340,
-    0x75d7ef05b2c9d30b,
-    0xb228f1a9a107367f
-];
 
 struct Game {
     base: usize,
@@ -726,32 +691,6 @@ impl Game {
                 *VEHICLE_WAIT.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, VEHICLE_FRAMES));
                 Ok(format!("vehicle {}: loading its model…", number - CHEAT_VEHICLES + 1))
             }
-            Request::ProbeMarker => {
-                let natives = NATIVES.get().ok_or("no natives were found")?;
-                let (px, py, pz) = self.position().ok_or("the player's position doesn't read")?;
-                log(&format!("map marker probe: the player is at {px:.1}, {py:.1}, {pz:.1}"));
-                let mut called = 0;
-                let mut far = Vec::new();
-                for &hash in MARKER_PROBE {
-                    let Some(&rva) = natives.get(&hash) else { continue };
-                    let mut args = [0u64; 4];
-                    let mut result = [0u64; 4];
-                    let mut ctx = Context { args: args.as_mut_ptr(), result: result.as_mut_ptr(), count: 0, rest: [0; 0xF4] };
-                    // SAFETY: a native of the title (found by its own code) that takes nothing and writes 16
-                    // bytes of result, on the title's thread, with its call context.
-                    let native: unsafe extern "win64" fn(*mut Context) = unsafe { std::mem::transmute(self.base + rva) };
-                    unsafe { native(&mut ctx) };
-                    called += 1;
-                    let f = |i: usize| f32::from_bits((result[i / 2] >> (32 * (i % 2))) as u32);
-                    let (x, y, z) = (f(0), f(1), f(2));
-                    log(&format!("  {hash:#018x}: {x:.1}, {y:.1}, {z:.1}"));
-                    let plausible = x.is_finite() && y.is_finite() && x.abs() < 20_000.0 && y.abs() < 20_000.0;
-                    if plausible && ((x - px).abs() > 20.0 || (y - py).abs() > 20.0) && (x != 0.0 || y != 0.0) {
-                        far.push(format!("{hash:#x}"));
-                    }
-                }
-                Ok(format!("map marker probe: {called} called, {} far from you; all in log.txt", far.len()))
-            }
             Request::WeatherFree => {
                 let clear = self.at(Site::WeatherClear).ok_or_else(missing)?;
                 // SAFETY: the address of the title's function, found by its pattern.
@@ -810,16 +749,6 @@ impl Game {
                 }
             }
         }
-        // Spawn groups held empty: their density to 0 for this frame, every frame.
-        let off = POP_OFF.load(Ordering::Relaxed);
-        if off != 0 && let Some(set) = self.at(Site::Density) {
-            // SAFETY: the title's own setter (found by its pattern): a group in its array's range and a
-            // value it clamps itself.
-            let set: unsafe extern "win64" fn(u32, f32) = unsafe { std::mem::transmute(set) };
-            for group in (0..POP_GROUPS).filter(|g| off & (1 << g) != 0) {
-                unsafe { set(group, 0.0) };
-            }
-        }
         // God mode: health again, once a second or so.
         if GOD.load(Ordering::Relaxed) && frame % GOD_EVERY == 0 && self.ped().is_some() {
             // SAFETY: forwarded from this function's contract.
@@ -846,7 +775,6 @@ fn work_waits(frame: u64) -> bool {
         || (frame % 30 == 0 && NEVER_WANTED.load(Ordering::Relaxed))
         || (frame % GOD_EVERY == 0 && GOD.load(Ordering::Relaxed))
         || VEHICLE_WAIT.try_lock().is_ok_and(|w| w.is_some())
-        || POP_OFF.load(Ordering::Relaxed) != 0
 }
 
 fn set_status(line: &str) {
@@ -1051,7 +979,6 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
         Page::Hook => {
             let n = NATIVES.get().map_or(0, |m| m.len());
             add("Run call.txt", (format!("{n} commands found"), Pick::Ask(Request::Calls)));
-            add("Probe: map marker (place one first; save first)", ("Run".to_string(), Pick::Ask(Request::ProbeMarker)));
         }
         Page::Experimental => {
             // (0 and 1 are the same code.)
@@ -1297,6 +1224,8 @@ impl Typing {
 
 /// Places still matching, and whether a search is running.
 static MONEY: Mutex<(Vec<usize>, bool)> = Mutex::new((Vec::new(), false));
+/// The amount the places held at the last search (only places still holding it are written).
+static MONEY_LAST: AtomicI32 = AtomicI32::new(0);
 /// The most places a search keeps (a common number can be in millions of places).
 const MONEY_MOST: usize = 20_000_000;
 /// The most places the amount is written to.
@@ -1339,6 +1268,7 @@ fn money_typed(what: Typing, value: i32) {
             let first = what == Typing::First;
             let _ = std::thread::Builder::new().name("victory-trainer-money".into()).spawn(move || {
                 let found = if first { money_search(value) } else { money_narrow(value) };
+                MONEY_LAST.store(value, Ordering::Relaxed);
                 let n = found.len();
                 log(&format!("money finder: ${value}: {n} places"));
                 {
@@ -1406,15 +1336,27 @@ fn money_narrow(value: i32) -> Vec<usize> {
     places.into_iter().filter(|&p| read_u32(p) == Some(value as u32)).collect()
 }
 
-/// Writes `value` to the places left, and logs where they are for the future.
+/// Writes `value` to the places left that still hold the amount last searched for (a place that has
+/// changed since is something else: it's left alone), logs where they are, and three seconds later logs
+/// which kept the new amount and which the game put back: the one it puts back from is the real one,
+/// kept somewhere the search can't see.
 fn money_write(value: i32) {
     let places = MONEY.lock().unwrap_or_else(|e| e.into_inner()).0.clone();
+    let last = MONEY_LAST.load(Ordering::Relaxed);
     let game = GAME.get();
     let ped = game.and_then(Game::ped);
     let mut written = 0;
+    let mut wrote = Vec::new();
     for &p in &places {
         let old = read_u32(p).map_or(-1, |v| v as i32);
+        if old != last {
+            log(&format!("money finder: {p:#x}: now {old}, not the ${last} searched for: left alone"));
+            continue;
+        }
         let ok = write_bytes(p, &value.to_le_bytes());
+        if ok {
+            wrote.push(p);
+        }
         written += usize::from(ok);
         let at = match (game, ped) {
             (Some(g), _) if (g.base..g.base + g.size).contains(&p) => format!("in the executable at +{:#x}", p - g.base),
@@ -1423,11 +1365,61 @@ fn money_write(value: i32) {
         };
         log(&format!("money finder: {p:#x} ({at}): {old} -> {value}{}", if ok { "" } else { " (not written)" }));
     }
-    set_status(&format!("Cash set to ${value} in {written} of {} places: check the HUD (see log.txt)", places.len()));
+    set_status(&format!("Cash set to ${value} in {written} of {} places: check the HUD, then spend or earn $1", places.len()));
+    let _ = std::thread::Builder::new().name("victory-trainer-money-check".into()).spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        let mut kept = 0;
+        for p in wrote {
+            let now = read_u32(p).map_or(-1, |v| v as i32);
+            kept += usize::from(now == value);
+            log(&format!("money finder: 3 s later {p:#x} holds {now}{}", if now == value { " (kept)" } else { " (the game put it back)" }));
+        }
+        log(&format!("money finder: {kept} places kept ${value}"));
+    });
 }
 
 // ---------------------------------------------------------------------------------------------------------
 // Installing.
+
+/// Puts a `jmp` to [`density_get`] (through a stub within reach) at the start of the title's density
+/// getter, after reading its array's address from the getter's `lea rdx, [rip+disp]`.
+///
+/// # Safety
+/// `base` is the mapped image, and nothing runs the getter yet.
+unsafe fn route_density(base: usize) -> Result<(), String> {
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let game = GAME.get().ok_or("no game")?;
+    let at = game.at(Site::DensityGet).ok_or("not found")?;
+    let mut code = [0u8; 21];
+    if !read_bytes(at, &mut code) || code[..5] != [0x83, 0xF9, 0x06, 0x7F, 0x10] || code[7..10] != [0x48, 0x8D, 0x15] {
+        return Err("its code isn't what was expected".into());
+    }
+    let disp = i32::from_le_bytes(code[10..14].try_into().map_err(|_| "disp")?);
+    let array = (at + 14).wrapping_add_signed(disp as isize);
+    if !(base..base + game.size).contains(&array) {
+        return Err("its array isn't in the image".into());
+    }
+    DENSITY_ARRAY.store(array as u64, Ordering::Relaxed);
+    let stub = crate::code_stubs::near(at).ok_or("no memory near it")?;
+    let jump = crate::code_stubs::jump(at, stub).ok_or("out of reach")?;
+    let mut far = [0xFFu8, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    far[6..].copy_from_slice(&(density_get as extern "win64" fn(i32) -> f32 as usize as u64).to_le_bytes());
+    // SAFETY: fresh writable memory of ours; then the getter's first 5 bytes (a whole instruction pair:
+    // cmp ecx,6 ; jg), made writable for the write.
+    unsafe {
+        std::ptr::copy_nonoverlapping(far.as_ptr(), stub as *mut u8, far.len());
+        let mut old = 0;
+        if VirtualProtect(at as *const _, 5, PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+            return Err("Windows wouldn't make it writable".into());
+        }
+        std::ptr::copy_nonoverlapping(jump.as_ptr(), at as *mut u8, 5);
+        VirtualProtect(at as *const _, 5, old, &mut old);
+        FlushInstructionCache(GetCurrentProcess(), at as *const _, 5);
+    }
+    Ok(())
+}
 
 /// Finds the title's cheat code in the image mapped at `base` and routes its once-a-frame cheat input
 /// call through [`frame_hook`]; starts the hotkey thread. Does nothing without `VICTORY_TRAINER=1`.
@@ -1524,6 +1516,12 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
         VirtualProtect(at as *const _, 5, old, &mut old);
         FlushInstructionCache(GetCurrentProcess(), at as *const _, 5);
     }
+    // The density getter routed through ours (spawn groups held empty read 0).
+    // SAFETY: inside the image's code, found and checked; nothing runs it yet.
+    match unsafe { route_density(base) } {
+        Ok(()) => log("spawn groups: the title's density getter goes through the trainer"),
+        Err(why) => log(&format!("spawn groups: the getter wasn't routed ({why}); empty streets won't work")),
+    }
     if std::env::var_os("VICTORY_TRAINER_EMPTY").is_some_and(|v| v == "1") {
         POP_OFF.store((1 << POP_GROUPS) - 1, Ordering::Relaxed);
         log("empty streets from the start (VICTORY_TRAINER_EMPTY=1)");
@@ -1582,6 +1580,7 @@ mod tests {
         let left = money_narrow(value + 7);
         assert!(left.contains(&at));
         *MONEY.lock().unwrap() = (vec![at], false);
+        MONEY_LAST.store(value + 7, Ordering::Relaxed);
         money_write(1234);
         assert_eq!(*cash, 1234);
         money_reset();

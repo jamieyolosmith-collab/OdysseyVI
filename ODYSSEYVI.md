@@ -1,3 +1,16 @@
+# OdysseyVI 1.1.3B30 (beta)
+
+- **Money finder: only places still holding your last amount are written.** A tester's run wrote
+  to 20 places, some of which had changed to other numbers since the last search (other things,
+  not cash); now those are left alone. Three seconds after setting, the log says which places
+  kept the new amount and which the game put back: that tells the shown copies from where the
+  game really keeps it.
+- **Map marker probe removed**: one of the 57 commands it called crashed the game.
+- **Empty streets, for real.** 1.1.3B28 wrote 0 through the game's density setter every frame, but
+  the game sets the densities back to normal every frame and its population code read them after
+  that: traffic hardly changed. Now the game's density getter (what the population code reads,
+  where 0 means "spawn none") goes through the trainer, which answers 0 for every group held empty.
+
 # OdysseyVI 1.1.3B29 (beta)
 
 - **The trainer menu is Txcizware, and opens with Num \*** (the number pad's star key; it was
