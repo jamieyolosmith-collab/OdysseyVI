@@ -39,6 +39,12 @@ jobs:
       - name: Build (engine, launcher, Direct3D 12 runtime, zip)
         shell: cmd
         run: call Build-OdysseyVI.cmd
+      # OdysseyVI 1.1.3B46: the multiplayer server for Windows (standard library only, its own workspace).
+      - name: Build the multiplayer server
+        shell: cmd
+        run: |
+          cargo build --locked --release --manifest-path server\Cargo.toml
+          copy /y server\target\release\odysseyvi-server.exe odysseyvi-server.exe
       - name: Keep the release zip
         uses: actions/upload-artifact@v4
         with:
@@ -77,7 +83,39 @@ jobs:
           files: |
             OdysseyVI-*.zip
             victory-trainer.exe
+            odysseyvi-server.exe
           body_path: ODYSSEYVI.md
           # Betas (1.0.6B1, 1.0.6B2, …) are pre-releases: only launchers on the beta channel take them.
           prerelease: ${{ contains(steps.version.outputs.version || github.ref_name, 'B') }}
           make_latest: ${{ contains(steps.version.outputs.version || github.ref_name, 'B') && 'false' || 'true' }}
+
+  # OdysseyVI 1.1.3B46: the multiplayer server for Linux (a rented server), tested and added to the
+  # version's release once the Windows build has published it.
+  server-linux:
+    name: Multiplayer server (Linux)
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - name: Test and build
+        run: |
+          cargo test --locked --manifest-path server/Cargo.toml
+          cargo build --locked --release --manifest-path server/Cargo.toml
+          cp server/target/release/odysseyvi-server odysseyvi-server-linux-x64
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's/.*set "VERSION=\([^"]*\)".*/\1/p' Build-OdysseyVI.cmd)
+          if gh release view "$v" -R "${{ github.repository }}" > /dev/null 2>&1; then
+            gh release upload "$v" odysseyvi-server-linux-x64 --clobber -R "${{ github.repository }}"
+          else
+            echo "No release $v yet: the server is kept as this run's artifact only."
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: odysseyvi-server-linux-${{ github.sha }}
+          path: odysseyvi-server-linux-x64

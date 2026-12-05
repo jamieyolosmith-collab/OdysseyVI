@@ -1,0 +1,14 @@
+# OdysseyVI's multiplayer server (OdysseyVI 1.1.3B46): a small UDP relay that passes each player's
+# character to the others in their room. Standard library only, so it builds anywhere Rust does.
+# Built on its own (not part of the engine's workspace):
+#   cargo build --release --manifest-path server/Cargo.toml
+[package]
+name = "odysseyvi-server"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+
+[workspace]

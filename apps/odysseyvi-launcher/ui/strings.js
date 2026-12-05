@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B45",
+    version: "1.1.3B46",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -158,6 +158,16 @@ window.STR = {
     record: ["Record script commands", "Logs which script commands the game calls and with what values (script-calls.txt in the trainer folder), so their names can be worked out. Ctrl+F10 in game drops a numbered marker: note what just happened. For test sessions only.", "Adds a small check to every script command call, so leave it off for normal play. Takes effect the next time the game starts."],
     scriptOff: ["Turn off the menu's teleport, player, vehicle and world extras", "B43 and B44 run the menu's Teleport, Weapons, This vehicle, People, Animations and the newer Player and World rows inside the game's own scripts. On by default; turn this on only if the game crashes with the trainer and not without it.", "Once a frame, inside the script command the game's scripts ask for most (\"the player's character\"), the trainer runs its own commands: teleports, god mode, vehicle repair, traffic and so on. Ported from ViceMenu (ViceHook) and checked against the game's code. With this on, those rows say \"Off\" and do nothing; the rest of the trainer works as before. Takes effect the next time the game starts."],
     empty: ["Empty streets (everything)", "No traffic, no pedestrians, and the game's seven other spawn groups held empty too, from the moment the game starts (needs the trainer on).", "Everything the trainer can hold empty: traffic, pedestrians, and seven more spawn groups the game keeps (what each of those is isn't known yet). Takes effect the next time the game starts."],
+    mpCard: "Multiplayer (first test)",
+    mpLead: "Play in the same world as friends: everyone runs the trainer, joins the same room on the same server, and sees the others as people where they really are. Leave the server empty to play alone.",
+    mpServer: ["Server", "The multiplayer server's address (a name or IP, with :port if it isn't 7788).", "The small OdysseyVI server everyone in the room connects to (odysseyvi-server, in each release). It only passes players' positions between them; it never talks to any of the game's own online services. docs/multiplayer.md says how to run one."],
+    mpName: ["Your name", "What the others see in their Multiplayer page.", "Up to 24 letters. Left empty, you're \"Player\"."],
+    mpRoom: ["Room code", "Everyone who types the same code plays together.", "Up to 24 letters; anyone with the code can join (up to 16 in a room). Left empty, the room is \"odyssey\"."],
+    mpNotes: [
+      "In game: Num * → Multiplayer shows whether you're connected, the delay, and everyone in the room (pick one to go to them).",
+      "First version: the others are drawn where they are and facing their way, but they slide rather than walk, and in a vehicle you see them without it. Walking, vehicles and more come next.",
+      "Everyone needs the same OdysseyVI version and the trainer on. Takes effect the next time the game starts.",
+    ],
     moneyCard: "Money",
     money: [
       "Set my cash: open the menu's Money page, pick Set my cash to… and type the amount with the number pad (Num + when done, Num - to delete, Num . to cancel). Cash now shows what the trainer reads as your cash, so you can check it matches the game first. The HUD shows the new amount once your cash next changes.",

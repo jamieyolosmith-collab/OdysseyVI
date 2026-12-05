@@ -1,3 +1,18 @@
+# OdysseyVI 1.1.3B46 (beta)
+
+- **Multiplayer, first test.** Friends play in the same world. Everyone runs the trainer and joins the
+  same room on the same server, and each sees the others as people where they really are.
+  - **Launcher:** Trainer → Multiplayer has the server, your name and the room code. Leave the server
+    empty to play alone.
+  - **In game:** Num * → Multiplayer shows whether you're connected, the delay and who's in the room.
+    Pick a player to go to them.
+  - **Server:** `odysseyvi-server.exe` (Windows) and `odysseyvi-server-linux-x64` (a rented Linux
+    server) come with this release. It's a small UDP relay on port 7788, up to 16 players a room, and it
+    never talks to the game's own online services. `docs/multiplayer.md` has the setup.
+  - **First version:** the other players slide rather than walk, and in a vehicle you see them without it.
+    Walking, vehicles, shooting and a shared world are next.
+  - Everyone needs this same version.
+
 # OdysseyVI 1.1.3B45 (beta)
 
 - **Far-away cars.**

@@ -4204,6 +4204,17 @@
       invoke("trainer_info").then((i) => { Object.assign(st.trainer, i); render(); }).catch(() => { st.trainer.none = true; render(); });
     }
     const t = st.trainer;
+    // A multiplayer setting, kept in the profile's extra switches (saved when the box is left).
+    const mpInput = (key, ph) => {
+      p.extra_env = p.extra_env || {};
+      const el = h("input", { class: "mk-input", type: "text", maxlength: "64", placeholder: ph, value: p.extra_env[key] || "", "aria-label": key });
+      el.addEventListener("change", () => {
+        const v = el.value.trim();
+        if (v) p.extra_env[key] = v; else delete p.extra_env[key];
+        changed(false, true);
+      });
+      return el;
+    };
     const get = async () => {
       t.busy = true; render();
       try {
@@ -4241,6 +4252,12 @@
         h("p", { class: "faint" }, T.menuLead),
         ...T.menuKeys.map(keyRow),
         h("p", { class: "faint" }, T.menuWhat)),
+      // OdysseyVI 1.1.3B46: multiplayer (the trainer joins a room on the players' own server).
+      card(T.mpCard, null,
+        h("p", { class: "faint" }, T.mpLead),
+        ...[["VICTORY_MP_SERVER", T.mpServer, "play.example.com or 203.0.113.7"], ["VICTORY_MP_NAME", T.mpName, "Jamie"], ["VICTORY_MP_ROOM", T.mpRoom, "beach-party"]]
+          .map(([key, triple, ph]) => settingRow(triple, restartBadge(), mpInput(key, ph))),
+        ...T.mpNotes.map((line) => h("p", { class: "faint" }, line))),
       card(T.moneyCard, null, ...T.money.map((line) => h("p", { class: "faint" }, line))),
       card(T.keysCard, null,
         h("p", { class: "faint" }, T.keysLead),

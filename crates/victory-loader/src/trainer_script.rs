@@ -417,6 +417,8 @@ pub(super) enum Act {
     Apply(Choice),
     /// The vehicle just spawned, of this model: the player put in its driver's seat once it is there.
     GetIn(u64),
+    /// OdysseyVI 1.1.3B46: next to the other player of this number (multiplayer).
+    GoPlayer(u16),
 }
 
 /// The switches.
@@ -630,7 +632,7 @@ pub(super) unsafe fn hook(base: usize, checks: &HashMap<u64, usize>) -> Result<(
     use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
     use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
-    for &needed in id::ALL.iter().chain(spawn::all_ids()) {
+    for &needed in id::ALL.iter().chain(spawn::all_ids().iter()) {
         if entry(needed).is_none() {
             log(&format!("script: command {needed:#018x} not found (what uses it does nothing)"));
         }
@@ -849,6 +851,7 @@ fn frame_work() {
     spawn::validate_weapons();
     spawn::transform_frame(me);
     spawn::far_cars_frame(me);
+    spawn::net::frame(me);
     spawn::run_jobs();
 }
 
@@ -995,6 +998,13 @@ fn run(act: Act, me: Thing, w: &mut Work) -> String {
             w.get_in = Some((model, 90));
             String::new()
         }
+        Act::GoPlayer(n) => match spawn::net::where_is(n) {
+            Some(at) => {
+                put(mover(me), v3(at.x + 1.5, at.y, at.z));
+                "Went to them".into()
+            }
+            None => "Where they are isn't known yet".into(),
+        },
     }
 }
 

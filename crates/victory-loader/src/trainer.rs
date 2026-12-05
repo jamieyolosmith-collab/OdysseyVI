@@ -2086,6 +2086,8 @@ enum Page {
     AnimGroup(usize),
     /// OdysseyVI 1.1.3B44: one category of saved spots ("Category|Name" in saved-spots.txt).
     SpotGroup(usize),
+    /// OdysseyVI 1.1.3B46: multiplayer.
+    Multiplayer,
 }
 
 /// What a menu row does when picked.
@@ -2119,6 +2121,8 @@ enum Pick {
     Guard(u8),
     /// OdysseyVI 1.1.3B44: animations on you or on the nearest person.
     AnimTarget,
+    /// OdysseyVI 1.1.3B46: join the multiplayer room again.
+    Reconnect,
     /// A row that only shows something.
     Nothing,
 }
@@ -2140,6 +2144,7 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Vehicles", go(Page::Vehicles));
             add("Weapons", go(Page::Weapons));
             add("People and bodyguards", go(Page::People));
+            add("Multiplayer", go(Page::Multiplayer));
             add("Animations", go(Page::Animations));
             add("World", go(Page::World));
             add("Money", go(Page::Money));
@@ -2310,6 +2315,29 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
                     ("Become", script::spawn::Job::Become(n))
                 };
                 add(&name, (value.to_string(), Pick::Job(job)));
+            }
+        }
+        Page::Multiplayer => {
+            let (status, room, server) = script::spawn::net::summary();
+            add("Status", (status, Pick::Nothing));
+            if !server.is_empty() {
+                add("Room", (room, Pick::Nothing));
+                add("Server", (server, Pick::Nothing));
+            }
+            add("Connect again", (String::new(), Pick::Reconnect));
+            let me = GAME.get().and_then(Game::position);
+            let others = script::spawn::net::players();
+            if others.is_empty() {
+                add("No one else here yet", (String::new(), Pick::Nothing));
+            }
+            for (n, name, at) in others {
+                let value = match (at, me) {
+                    (Some(a), Some((x, y, z))) => {
+                        format!("{:.0} m  Go to", ((a.x - x).powi(2) + (a.y - y).powi(2) + (a.z - z).powi(2)).sqrt())
+                    }
+                    _ => "…".to_string(),
+                };
+                add(&name, (value, Pick::Script(script::Act::GoPlayer(n))));
             }
         }
         Page::Bodyguards => {
@@ -2488,6 +2516,7 @@ fn title(page: Page) -> String {
         Page::Classes => "Vehicles by class".into(),
         Page::Class(n) => vehicles::CLASSES.get(n).copied().unwrap_or("Vehicles").into(),
         Page::People => "People".into(),
+        Page::Multiplayer => "Multiplayer".into(),
         Page::PeopleKinds(0) => "Spawn a person".into(),
         Page::PeopleKinds(_) => "Become a person".into(),
         Page::PeopleIn(_, n) => people::CATEGORIES.get(n).copied().unwrap_or("People").into(),
@@ -2610,6 +2639,10 @@ impl Menu {
             Pick::Guard(which) => {
                 let now = script::spawn::next_guard_setting(which);
                 set_status(&format!("{label}: {now}"));
+            }
+            Pick::Reconnect => {
+                let now = script::spawn::net::reconnect();
+                set_status(&now);
             }
             Pick::AnimTarget => {
                 let now = script::spawn::next_anim_target();
@@ -3443,6 +3476,8 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
                 Ok(()) => log("script features: on (they start once the game's scripts run)"),
                 Err(why) => log(&format!("script features: off ({why})")),
             }
+            // OdysseyVI 1.1.3B46: multiplayer, when the launcher sets a server.
+            script::spawn::net::start();
         } else if !script::wanted() {
             log("script features: turned off in the launcher");
         }
@@ -3624,6 +3659,7 @@ mod tests {
             Page::Classes,
             Page::Class(0),
             Page::Class(99),
+            Page::Multiplayer,
         ] {
             assert!(!rows(p).is_empty(), "{p:?}");
         }

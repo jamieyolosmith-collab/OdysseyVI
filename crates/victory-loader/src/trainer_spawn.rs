@@ -30,6 +30,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use super::super::{anims, people, weapons};
+
+// OdysseyVI 1.1.3B46: multiplayer (the other players drawn as people, made as jobs here).
+#[path = "trainer_net.rs"]
+pub(crate) mod net;
 use super::{
     Thing, V3, b, call, cells, f, float, i, int, is, log, me, offset, position, put, read_bytes, read_u32,
     set, set_f, set_status, thing, v3, vehicle_of, with, yes,
@@ -143,6 +147,8 @@ pub(crate) enum Job {
     /// OdysseyVI 1.1.3B45: count the cars around the player out to 400 m (to tell whether the far-away
     /// ones are real cars or only drawn).
     FindFarCars,
+    /// OdysseyVI 1.1.3B46: draw the other player of this number.
+    Avatar(u16),
 }
 
 static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
@@ -220,8 +226,10 @@ unsafe extern "system" fn job_main(_: *mut c_void) {
         if let Some(job) = next {
             BUSY.store(true, Ordering::Relaxed);
             let line = catch_unwind(AssertUnwindSafe(|| run(job))).unwrap_or_else(|_| "That went wrong (see log.txt)".into());
-            log(&format!("job {job:?}: {line}"));
-            set_status(&line);
+            if !line.is_empty() {
+                log(&format!("job {job:?}: {line}"));
+                set_status(&line);
+            }
             BUSY.store(false, Ordering::Relaxed);
         }
         yield_now();
@@ -1319,12 +1327,13 @@ fn run(job: Job) -> String {
         Job::Animate(n) => animate(n),
         Job::StopAnimation => stop_animation(),
         Job::FindFarCars => find_far_cars(),
+        Job::Avatar(n) => net::make_avatar(n),
     }
 }
 
 /// Every command number here is a known one (for the hook's check).
-pub(super) fn all_ids() -> &'static [u64] {
-    &id::ALL
+pub(super) fn all_ids() -> Vec<u64> {
+    id::ALL.iter().chain(net::IDS.iter()).copied().collect()
 }
 
 #[cfg(test)]
