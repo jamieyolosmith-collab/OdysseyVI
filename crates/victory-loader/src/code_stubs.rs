@@ -13,11 +13,16 @@ pub(crate) fn jump(at: usize, to: usize) -> Option<[u8; 5]> {
 
 /// Memory for code within reach of a `jmp rel32` at `at`.
 pub(crate) fn near(at: usize) -> Option<usize> {
+    near_sized(at, STUBS_LEN)
+}
+
+/// `len` bytes of memory for code within reach of a `jmp rel32` at `at` (OdysseyVI 1.1.3B39).
+pub(crate) fn near_sized(at: usize, len: usize) -> Option<usize> {
     use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc};
     let at = at & !0xffff;
     (0x10_0000..0x7000_0000).step_by(0x10_0000).flat_map(|d| [at.checked_sub(d), at.checked_add(d)]).flatten().find_map(|place| {
         // SAFETY: reserves free memory at that address or fails.
-        let got = unsafe { VirtualAlloc(place as *const _, STUBS_LEN, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) } as usize;
+        let got = unsafe { VirtualAlloc(place as *const _, len, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) } as usize;
         (got != 0).then_some(got)
     })
 }

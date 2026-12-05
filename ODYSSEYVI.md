@@ -1,3 +1,22 @@
+# OdysseyVI 1.1.3B39 (beta)
+
+- **All vehicles in the game.** Vehicles → "All vehicles in the game" lists every vehicle model the game
+  has (read from its own model list), grouped by the type number in each model's info. What each type
+  number is (car, bike, boat...) isn't known yet; unnamed ones show their model ID until named.
+- **Model snapshot.** Vehicles → "Save a model snapshot" writes `model-snapshot.txt` (trainer folder):
+  every vehicle model with its numbers and any text in its info, to work out real names and the
+  muscle/sports/super groups.
+- **Faster vehicle names in the log.** A spawned model's ID is read straight from its info (as the
+  game's own "entity's model" command does) instead of searching the whole model list.
+- **Script-command recorder (launcher: Trainer → "Record script commands").** Logs which of the game's
+  script commands its scripts call, how often, and the values of the first calls of each
+  (`script-calls.txt`, `script-call-counts.txt`). Ctrl+F10 in game drops a numbered marker. For test
+  sessions only; off by default.
+- **No traffic: the population's this-frame traffic multipliers held at 0 too** (as the game's own
+  scripts do when they want no cars), and No pedestrians holds its people multiplier at 0.
+- **Traffic test switches (Experimental).** Nine population switches and five multipliers the game
+  keeps, each can be held at 0 (or 1) from the menu, to find the one behind the far-away cars.
+
 # OdysseyVI 1.1.3B38 (beta)
 
 - **B37's far-away car hook is gone** (it was in the way of every stand-in, every frame, and cost frame

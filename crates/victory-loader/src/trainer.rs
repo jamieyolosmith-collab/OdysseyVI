@@ -19,6 +19,7 @@
 //! - Ctrl+F8: spawn a vehicle (the title's nine vehicle cheats in turn; which vehicle each is, is not known),
 //! - Ctrl+F9: next weather, Ctrl+Shift+F9: let the weather run again,
 //! - Ctrl+F12: one hour later, Ctrl+Shift+F12: stop or start the clock,
+//! - Ctrl+F10: a numbered marker for the script-command recorder (1.1.3B39; the launcher turns it on),
 //! - Num *: the in-game menu (see below).
 //!
 //! What is done is written to `%TEMP%\odyssey-trainer\log.txt`.
@@ -91,9 +92,14 @@ enum Site {
     CheatSpawnReturn,
     VehicleMaker2,
     FarCar,
+    ModelInfoOf,
+    PopFrame,
+    TrafficFrame,
+    OtherFrame,
+    PopFlags,
 }
 
-const SITES: usize = Site::FarCar as usize + 1;
+const SITES: usize = Site::PopFlags as usize + 1;
 
 /// The queue the title's own cheats are deferred to.
 const CHEAT_QUEUE: u32 = 4;
@@ -242,6 +248,32 @@ const PLACES: &[Place] = &[
         what: "the maker of far-away (stand-in) cars",
         pattern: "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC E8 01 00 00 C5 F8 29 B4 24 D0 01 00 00 48 89 D3 48 8D 54 24 50 48 89 CE E8 ?? ?? ?? ?? 48 8D 7C 24 40 48 89 F1 48 89 FA E8",
         takes: &[(Site::FarCar, Take::At(0))],
+    },
+    Place {
+        // OdysseyVI 1.1.3B39: entity -> its model's hash: the entity's model record (+0x20), its index
+        // there (+0x5c), the registry's index -> model info function (called here), the hash at +0x60.
+        what: "the registry's index-to-model-info function",
+        pattern: "48 8B 40 20 48 85 C0 74 ?? 8B 48 5C E8 ?? ?? ?? ?? 48 85 C0 74 ?? 48 8B 40 60",
+        takes: &[(Site::ModelInfoOf, Take::Rel { at: 13, next: 17 })],
+    },
+    Place {
+        // OdysseyVI 1.1.3B39: three of the population scripts' "this frame" multipliers, side by side:
+        // set (people), the lowest asked (traffic) and the lowest asked (another group). The title puts
+        // them back every frame.
+        what: "the population's this-frame multipliers",
+        pattern: "C5 FA 11 05 ?? ?? ?? ?? C3 CC CC CC CC CC CC CC C5 FA 10 0D ?? ?? ?? ?? C5 F2 5D C0 C5 FA 11 05 ?? ?? ?? ?? C3 CC CC CC CC CC CC CC CC CC CC CC C5 FA 10 0D ?? ?? ?? ?? C5 F2 5D C0 C5 FA 11 05",
+        takes: &[
+            (Site::PopFrame, Take::Rel { at: 4, next: 8 }),
+            (Site::TrafficFrame, Take::Rel { at: 0x20, next: 0x24 }),
+            (Site::OtherFrame, Take::Rel { at: 0x40, next: 0x44 }),
+        ],
+    },
+    Place {
+        // OdysseyVI 1.1.3B39: where the title puts the population's switches back (four bytes of 1, after
+        // a multiplier of 1.0).
+        what: "the population's switches",
+        pattern: "C7 05 ?? ?? ?? ?? 00 00 80 3F C7 05 ?? ?? ?? ?? 01 01 01 01",
+        takes: &[(Site::PopFlags, Take::Rel { at: 12, next: 20 })],
     },
 ];
 
@@ -411,9 +443,31 @@ unsafe fn census_hook(site: Site, expect: &[u8], id: u32) -> Result<usize, Strin
     Ok(at)
 }
 
-/// OdysseyVI 1.1.3B35: the model registry's hash for `index` (the title's model-to-index lookup read
-/// backwards: buckets of 64-bit hashes and their indices), found from the lookup's own code.
+/// OdysseyVI 1.1.3B35: the model registry's hash for `index`. 1.1.3B39: read straight from the model's
+/// info (the hash at +0x60, the way the title's own "entity's model" command does), else as before: the
+/// title's model-to-index lookup read backwards.
 fn model_hash(index: u32) -> Option<u64> {
+    if let Some(info) = model_info(index)
+        && let Some(hash) = read_u64(info + MODEL_HASH_AT)
+        && hash != 0
+    {
+        return Some(hash);
+    }
+    registry()?.into_iter().find(|&(_, i)| i == index & 0x3F_FFFF).map(|(h, _)| h)
+}
+
+/// Where a model's info keeps its 64-bit hash, its kind (low 3 bits; 5 is a vehicle) and, for a vehicle,
+/// its type number and two numbers that may be its group (1.1.3B39's snapshot is to tell).
+const MODEL_HASH_AT: usize = 0x60;
+const MODEL_KIND_AT: usize = 0x99;
+const MODEL_KIND_VEHICLE: u8 = 5;
+const VEHICLE_TYPE_AT: usize = 0x1DC;
+const VEHICLE_GROUP_A_AT: usize = 0x3DA;
+const VEHICLE_GROUP_B_AT: usize = 0x118;
+
+/// OdysseyVI 1.1.3B39: every (hash, index) in the title's model registry: its model-to-index lookup's
+/// table (buckets of 64-bit hashes and their indices), found from the lookup's own code.
+fn registry() -> Option<Vec<(u64, u32)>> {
     let game = GAME.get()?;
     let (_, index_of, ..) = game.spawner()?;
     let mut code = [0u8; 0x28];
@@ -425,22 +479,197 @@ fn model_hash(index: u32) -> Option<u64> {
     let count_at = (index_of + 9 + 7).wrapping_add_signed(rel(9));
     let table = (index_of + 0x20 + 7).wrapping_add_signed(rel(0x20));
     let buckets = read_u32(count_at)? as usize;
+    let mut out = Vec::new();
     for b in 0..buckets.min(1 << 16) {
         let bucket = table + 8 + b * 0x58;
-        let n = read_u32(bucket + 4)? as usize;
+        let Some(n) = read_u32(bucket + 4).map(|n| n as usize) else { continue };
         if n == 0 || n > 1 << 16 {
             continue;
         }
-        let (keys, values) = (read_u64(bucket + 8)? as usize, read_u64(bucket + 0x18)? as usize);
-        let mut vals = vec![0u8; n * 4];
-        if !read_bytes(values, &mut vals) {
+        let (Some(keys), Some(values)) = (read_u64(bucket + 8), read_u64(bucket + 0x18)) else { continue };
+        let (mut k, mut v) = (vec![0u8; n * 8], vec![0u8; n * 4]);
+        if !read_bytes(keys as usize, &mut k) || !read_bytes(values as usize, &mut v) {
             continue;
         }
-        if let Some(k) = vals.chunks_exact(4).position(|v| u32::from_le_bytes(v.try_into().unwrap_or_default()) & 0x3F_FFFF == index) {
-            return read_u64(keys + k * 8);
+        for (key, value) in k.chunks_exact(8).zip(v.chunks_exact(4)) {
+            let hash = u64::from_le_bytes(key.try_into().unwrap_or_default());
+            let index = u32::from_le_bytes(value.try_into().unwrap_or_default()) & 0x3F_FFFF;
+            if hash != 0 && index != 0x3F_FFFF {
+                out.push((hash, index));
+            }
         }
     }
-    None
+    Some(out)
+}
+
+/// OdysseyVI 1.1.3B39: a model's info for its registry index, as the title's own function finds it
+/// ([`Site::ModelInfoOf`]): a bit saying the index is in use, then an array of pointers, `index * stride`
+/// in. Read through the system, so a moved or missing table gives nothing instead of a crash.
+fn model_info(index: u32) -> Option<usize> {
+    static TABLE: OnceLock<Option<(usize, usize, usize)>> = OnceLock::new();
+    fn find() -> Option<(usize, usize, usize)> {
+        let f = GAME.get()?.at(Site::ModelInfoOf)?;
+        let mut c = [0u8; 0x48];
+        if !read_bytes(f, &mut c)
+            || c[..6] != [0x81, 0xE1, 0xFF, 0xFF, 0x3F, 0x00]
+            || c[0x0E..0x11] != [0x48, 0x8B, 0x05]
+            || c[0x26..0x29] != [0x48, 0x8B, 0x05]
+            || c[0x3D..0x40] != [0x0F, 0xAF, 0x0D]
+        {
+            return None;
+        }
+        let rel = |at: usize, next: usize| -> Option<usize> {
+            Some((f + next).wrapping_add_signed(i32::from_le_bytes(c.get(at..at + 4)?.try_into().ok()?) as isize))
+        };
+        Some((rel(0x11, 0x15)?, rel(0x29, 0x2D)?, rel(0x40, 0x44)?))
+    }
+    let (bits_at, array_at, stride_at) = (*TABLE.get_or_init(find))?;
+    let index = index & 0x3F_FFFF;
+    if index == 0x3F_FFFF {
+        return None;
+    }
+    let bits = read_u64(bits_at)? as usize;
+    let mut byte = [0u8; 1];
+    if bits == 0 || !read_bytes(bits + (index >> 3) as usize, &mut byte) || (byte[0] >> (index & 7)) & 1 == 0 {
+        return None;
+    }
+    let array = read_u64(array_at)? as usize;
+    let stride = read_u32(stride_at)?;
+    if array == 0 || stride == 0 {
+        return None;
+    }
+    let info = read_u64(array + index.wrapping_mul(stride) as usize)? as usize;
+    (info > 0x10000).then_some(info)
+}
+
+fn read_u8(address: usize) -> Option<u8> {
+    let mut b = [0u8; 1];
+    read_bytes(address, &mut b).then_some(b[0])
+}
+
+/// OdysseyVI 1.1.3B39: one vehicle model of the game, from its info.
+#[derive(Clone, Copy, Debug)]
+struct VehicleModel {
+    hash: u64,
+    index: u32,
+    info: usize,
+    /// The number the title's "is this model a ..." checks look at (car, bike, boat... not known which).
+    kind: u32,
+    /// Two numbers that may be the vehicle's group (muscle, sports...): the snapshot is to tell.
+    group_a: u8,
+    group_b: u32,
+}
+
+/// OdysseyVI 1.1.3B39: every vehicle model the game has (its model registry, the vehicle kind in each
+/// model's info), sorted by type number then name; looked up once, again while the game isn't ready.
+fn all_vehicles() -> Vec<VehicleModel> {
+    static ALL: Mutex<Vec<VehicleModel>> = Mutex::new(Vec::new());
+    let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+    if all.is_empty()
+        && let Some(entries) = registry()
+    {
+        let mut out: Vec<VehicleModel> = entries
+            .into_iter()
+            .filter_map(|(hash, index)| {
+                let info = model_info(index)?;
+                (read_u8(info + MODEL_KIND_AT)? & 7 == MODEL_KIND_VEHICLE).then_some(())?;
+                Some(VehicleModel {
+                    hash,
+                    index,
+                    info,
+                    kind: read_u32(info + VEHICLE_TYPE_AT)?,
+                    group_a: read_u8(info + VEHICLE_GROUP_A_AT)? & 0x1F,
+                    group_b: read_u32(info + VEHICLE_GROUP_B_AT)?,
+                })
+            })
+            .collect();
+        out.sort_by_cached_key(|v| (v.kind, vehicle_name(v.hash), v.hash));
+        out.dedup_by_key(|v| v.hash);
+        *all = out;
+    }
+    all.clone()
+}
+
+/// The vehicle type numbers there are, and how many of each.
+fn vehicle_kinds() -> Vec<(u32, usize)> {
+    let mut out: Vec<(u32, usize)> = Vec::new();
+    for v in all_vehicles() {
+        match out.iter_mut().find(|(k, _)| *k == v.kind) {
+            Some((_, n)) => *n += 1,
+            None => out.push((v.kind, 1)),
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Text written in place in a model's info: runs of 4+ letters, digits or `_ - .` ending in a zero.
+fn inline_text(bytes: &[u8]) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, &b) in bytes.iter().enumerate() {
+        let word = b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.';
+        match (word, start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                if b == 0 && i - s >= 4 {
+                    out.push((s, String::from_utf8_lossy(&bytes[s..i]).into_owned()));
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// OdysseyVI 1.1.3B39: writes `model-snapshot.txt`: every vehicle model with its numbers, any names
+/// written in its info, and the first few infos in full, so what the numbers are can be worked out.
+fn model_snapshot() -> Result<String, String> {
+    use std::fmt::Write as _;
+    let all = all_vehicles();
+    if all.is_empty() {
+        return Err("the game's model list isn't readable yet (load into the game first)".into());
+    }
+    const DUMP: usize = 0x600;
+    let mut t = String::new();
+    let _ = writeln!(t, "# OdysseyVI trainer model snapshot: {} vehicle models", all.len());
+    let _ = writeln!(t, "# hash  index  type(+0x1dc)  groupA(+0x3da&31)  groupB(+0x118)  name  | text in the info (offset:text)");
+    for v in &all {
+        let mut info = vec![0u8; DUMP];
+        let text = if read_bytes(v.info, &mut info) {
+            inline_text(&info).into_iter().map(|(o, s)| format!("{o:#x}:{s}")).collect::<Vec<_>>().join(" ")
+        } else {
+            "(unreadable)".to_string()
+        };
+        let _ = writeln!(
+            t,
+            "{:#018x} {:6} {:4} {:3} {:#10x}  {}  | {text}",
+            v.hash,
+            v.index,
+            v.kind,
+            v.group_a,
+            v.group_b,
+            vehicle_name(v.hash)
+        );
+    }
+    let _ = writeln!(t, "\n# type numbers: {:?}", vehicle_kinds());
+    for v in all.iter().take(4) {
+        let mut info = vec![0u8; DUMP];
+        if !read_bytes(v.info, &mut info) {
+            continue;
+        }
+        let _ = writeln!(t, "\n# info of {:#018x} ({}), {DUMP:#x} bytes", v.hash, vehicle_name(v.hash));
+        for (row, chunk) in info.chunks(16).enumerate() {
+            let hex: Vec<String> = chunk.iter().map(|b| format!("{b:02x}")).collect();
+            let ascii: String = chunk.iter().map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' }).collect();
+            let _ = writeln!(t, "{:04x}: {}  {ascii}", row * 16, hex.join(" "));
+        }
+    }
+    let _ = std::fs::create_dir_all(out_dir());
+    std::fs::write(out_dir().join("model-snapshot.txt"), t).map_err(|e| format!("model-snapshot.txt: {e}"))?;
+    log(&format!("model snapshot: {} vehicle models written to model-snapshot.txt", all.len()));
+    Ok(format!("snapshot saved: {} vehicles", all.len()))
 }
 
 /// Models seen made, as hashes: those noted this run (looked up once each) and those kept from earlier
@@ -821,6 +1050,249 @@ fn find_natives(code: &[(usize, &[u8])]) -> std::collections::HashMap<u64, usize
         }
     }
     out
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// OdysseyVI 1.1.3B39: the script-command recorder (launcher only: `VICTORY_TRAINER_RECORD=1`). Every
+// native found is routed, at its first check (`cmp dword [rcx+0x10], 0` and the instruction after it),
+// through a small stub that tells [`record_call`] which native and its call context, then runs the two
+// instructions and goes on. Each native's calls are counted; the first [`RECORD_FIRST`] of each are
+// written out with their arguments (`script-calls.txt`, a background thread every 2 s), and the counts
+// every 10 s (`script-call-counts.txt`). Ctrl+F10 puts a numbered marker in both the calls and the log,
+// to line up with what was happening in the game.
+
+/// The calls of each native written out in full.
+const RECORD_FIRST: u32 = 20;
+/// The arguments written out per call.
+const RECORD_ARGS: usize = 6;
+/// The natives routed, by the number their stub passes.
+static REC_HASHES: OnceLock<Vec<u64>> = OnceLock::new();
+static REC_COUNTS: OnceLock<Vec<AtomicU32>> = OnceLock::new();
+static MARKS: AtomicU32 = AtomicU32::new(0);
+const REC_MARK: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+struct Rec {
+    what: u32,
+    frame: u64,
+    count: i32,
+    args: [u64; RECORD_ARGS],
+}
+
+static REC_QUEUE: Mutex<Vec<Rec>> = Mutex::new(Vec::new());
+
+/// Called by a native's recorder stub with the native's number and its call context.
+extern "win64" fn record_call(what: u32, ctx: usize) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(counter) = REC_COUNTS.get().and_then(|c| c.get(what as usize)) else { return };
+        let n = counter.fetch_add(1, Ordering::Relaxed);
+        if n >= RECORD_FIRST {
+            return;
+        }
+        let Some(count) = read_u32(ctx + 0x10).map(|c| c as i32) else { return };
+        if count < 0 {
+            // The title asking the native for its hash (not a call): not counted.
+            counter.fetch_sub(1, Ordering::Relaxed);
+            return;
+        }
+        let mut args = [0u64; RECORD_ARGS];
+        if count > 0
+            && let Some(at) = read_u64(ctx)
+        {
+            let k = (count as usize).min(RECORD_ARGS);
+            let mut b = [0u8; RECORD_ARGS * 8];
+            if read_bytes(at as usize, &mut b[..k * 8]) {
+                for (i, a) in args.iter_mut().enumerate().take(k) {
+                    *a = u64::from_le_bytes(b[i * 8..i * 8 + 8].try_into().unwrap_or_default());
+                }
+            }
+        }
+        let rec = Rec { what, frame: FRAMES.load(Ordering::Relaxed), count, args };
+        REC_QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push(rec);
+    }));
+}
+
+/// Ctrl+F10 with the recorder on: a numbered marker in the calls and the log.
+fn record_mark() {
+    if REC_COUNTS.get().is_none() {
+        set_status("Markers need \"Record script commands\" on in the launcher");
+        return;
+    }
+    let n = MARKS.fetch_add(1, Ordering::Relaxed) + 1;
+    let frame = FRAMES.load(Ordering::Relaxed);
+    REC_QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push(Rec { what: REC_MARK, frame, count: n as i32, args: [0; RECORD_ARGS] });
+    log(&format!("MARK {n} (frame {frame})"));
+    set_status(&format!("Marker {n} placed: note what just happened"));
+}
+
+/// An argument as the title may have meant it: a whole number, a float, or (64-bit) a hash or address.
+fn show_arg(v: u64) -> String {
+    let high = v >> 32;
+    if high != 0 && high != 0xFFFF_FFFF {
+        return format!("{v:#x}");
+    }
+    let i = v as u32 as i32;
+    let f = f32::from_bits(v as u32);
+    let float_like = f.is_finite() && f != 0.0 && (1e-3..1e7).contains(&f.abs()) && i.unsigned_abs() > 0x10000;
+    if float_like { format!("{f}f") } else { i.to_string() }
+}
+
+fn record_writer() {
+    use std::io::Write as _;
+    let dir = out_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let mut rounds = 0u32;
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        rounds += 1;
+        let recs = std::mem::take(&mut *REC_QUEUE.lock().unwrap_or_else(|e| e.into_inner()));
+        let (Some(hashes), Some(counts)) = (REC_HASHES.get(), REC_COUNTS.get()) else { continue };
+        if !recs.is_empty() {
+            let mut text = String::new();
+            for r in &recs {
+                if r.what == REC_MARK {
+                    text.push_str(&format!("frame {:>8}  ===== MARK {} =====\n", r.frame, r.count));
+                    continue;
+                }
+                let Some(hash) = hashes.get(r.what as usize) else { continue };
+                let k = (r.count.max(0) as usize).min(RECORD_ARGS);
+                let args: Vec<String> = r.args[..k].iter().map(|&a| show_arg(a)).collect();
+                let more = if r.count as usize > RECORD_ARGS { format!(" (+{} more)", r.count as usize - RECORD_ARGS) } else { String::new() };
+                text.push_str(&format!("frame {:>8}  {hash:#018x}({}){more}\n", r.frame, args.join(", ")));
+            }
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("script-calls.txt")) {
+                let _ = f.write_all(text.as_bytes());
+            }
+        }
+        if rounds % 5 == 0 {
+            let mut list: Vec<(u32, u64)> =
+                counts.iter().zip(hashes).map(|(c, h)| (c.load(Ordering::Relaxed), *h)).filter(|(c, _)| *c > 0).collect();
+            list.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+            let mut text = format!("# calls of each script command so far (frame {}), most first\n", FRAMES.load(Ordering::Relaxed));
+            for (c, h) in list {
+                text.push_str(&format!("{h:#018x} {c}\n"));
+            }
+            let _ = std::fs::write(dir.join("script-call-counts.txt"), text);
+        }
+    }
+}
+
+/// The recorder's stub for native number `what` whose first check is at `at`: `orig` its replaced bytes
+/// (7: the check and a `mov r64, rcx`; or 6: the check and a short `js`, rewritten as a long one).
+fn record_stub(stub: usize, what: u32, at: usize, orig: &[u8]) -> Option<Vec<u8>> {
+    let mut c = vec![
+        0x50, // push rax
+        0x51, // push rcx
+        0x52, // push rdx
+        0x41, 0x50, // push r8
+        0x41, 0x51, // push r9
+        0x41, 0x52, // push r10
+        0x41, 0x53, // push r11
+        0x48, 0x89, 0xE0, // mov rax, rsp
+        0x48, 0x83, 0xE4, 0xF0, // and rsp, -16
+        0x48, 0x83, 0xEC, 0x30, // sub rsp, 0x30
+        0x48, 0x89, 0x44, 0x24, 0x28, // mov [rsp+0x28], rax
+        0x48, 0x89, 0xCA, // mov rdx, rcx
+        0xB9, // mov ecx, what
+    ];
+    c.extend(what.to_le_bytes());
+    c.extend([0x48, 0xB8]); // mov rax, record_call
+    c.extend((record_call as extern "win64" fn(u32, usize) as usize as u64).to_le_bytes());
+    c.extend([
+        0xFF, 0xD0, // call rax
+        0x48, 0x8B, 0x64, 0x24, 0x28, // mov rsp, [rsp+0x28]
+        0x41, 0x5B, // pop r11
+        0x41, 0x5A, // pop r10
+        0x41, 0x59, // pop r9
+        0x41, 0x58, // pop r8
+        0x5A, // pop rdx
+        0x59, // pop rcx
+        0x58, // pop rax
+    ]);
+    match orig.len() {
+        7 => c.extend(orig),
+        6 => {
+            // cmp dword [rcx+0x10], 0 ; js <target> as a 32-bit jump.
+            let target = (at + 6).wrapping_add_signed(orig[5] as i8 as isize);
+            c.extend(&orig[..4]);
+            let next = stub + c.len() + 6;
+            let rel = i32::try_from(target as i64 - next as i64).ok()?;
+            c.extend([0x0F, 0x88]);
+            c.extend(rel.to_le_bytes());
+        }
+        _ => return None,
+    }
+    c.extend([0xFF, 0x25, 0, 0, 0, 0]); // jmp [rip+0]
+    c.extend(((at + orig.len()) as u64).to_le_bytes());
+    Some(c)
+}
+
+/// Routes every native whose first check is one of the two known shapes through its recorder stub.
+///
+/// # Safety
+/// At install: the image mapped at `base`, nothing of the title running yet.
+unsafe fn record_install(base: usize, image_size: usize, natives: &std::collections::HashMap<u64, usize>) -> Result<usize, String> {
+    use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+    use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    const STUB: usize = 128;
+    let mut list: Vec<(usize, u64)> = natives.iter().map(|(h, rva)| (*rva, *h)).collect();
+    list.sort_unstable();
+    // The ones of a known shape, with the bytes the stub takes over.
+    let mut chosen: Vec<(usize, u64, Vec<u8>)> = Vec::new();
+    for (rva, hash) in list {
+        let at = base + rva;
+        let mut b = [0u8; 7];
+        if !read_bytes(at, &mut b) || b[..4] != [0x83, 0x79, 0x10, 0x00] {
+            continue;
+        }
+        if (b[4] == 0x48 || b[4] == 0x49) && b[5] == 0x89 && b[6] & 0xF8 == 0xC8 {
+            chosen.push((at, hash, b.to_vec()));
+        } else if b[4] == 0x78 {
+            chosen.push((at, hash, b[..6].to_vec()));
+        }
+    }
+    if chosen.is_empty() {
+        return Err("no natives of a known shape".into());
+    }
+    let room = crate::code_stubs::near_sized(base + image_size / 2, chosen.len() * STUB).ok_or("no memory near the game's code")?;
+    let mut hashes = Vec::with_capacity(chosen.len());
+    let mut patches = Vec::with_capacity(chosen.len());
+    for (at, hash, orig) in &chosen {
+        let what = hashes.len() as u32;
+        let stub = room + what as usize * STUB;
+        let Some(code) = record_stub(stub, what, *at, orig) else { continue };
+        let Some(jump) = crate::code_stubs::jump(*at, stub) else { continue };
+        if code.len() > STUB {
+            continue;
+        }
+        // SAFETY: our fresh memory, this stub's own slot.
+        unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), stub as *mut u8, code.len()) };
+        let mut patch = vec![0x90u8; orig.len()];
+        patch[..5].copy_from_slice(&jump);
+        patches.push((*at, patch));
+        hashes.push(*hash);
+    }
+    let counts: Vec<AtomicU32> = (0..hashes.len()).map(|_| AtomicU32::new(0)).collect();
+    let n = hashes.len();
+    let _ = REC_HASHES.set(hashes);
+    let _ = REC_COUNTS.set(counts);
+    // SAFETY: our stubs are complete; now each native's first two instructions (whole ones, a jump here),
+    // made writable for the write; nothing of the title runs yet.
+    unsafe {
+        FlushInstructionCache(GetCurrentProcess(), room as *const _, n * STUB);
+        for (at, patch) in &patches {
+            let mut old = 0;
+            if VirtualProtect(*at as *const _, patch.len(), PAGE_EXECUTE_READWRITE, &mut old) == 0 {
+                return Err("Windows wouldn't make the game's code writable".into());
+            }
+            std::ptr::copy_nonoverlapping(patch.as_ptr(), *at as *mut u8, patch.len());
+            VirtualProtect(*at as *const _, patch.len(), old, &mut old);
+        }
+        FlushInstructionCache(GetCurrentProcess(), std::ptr::null(), 0);
+    }
+    let _ = std::thread::Builder::new().name("victory-trainer-record".into()).spawn(record_writer);
+    Ok(n)
 }
 
 /// One line of `call.txt`: the hash and the arguments, as the title takes them (8 bytes each).
@@ -1244,11 +1716,105 @@ fn set_status(line: &str) {
     *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = line.to_string();
 }
 
+/// OdysseyVI 1.1.3B39: the population's switches (bytes the title sets back to 1) and some of its
+/// multipliers, for the Experimental "Traffic test switches" page: each can be held at a value every
+/// frame, to find the one behind the far-away cars. (label, site, offset, a float?)
+const POP_TEST: [(&str, Site, usize, bool); 14] = [
+    ("Switch 1", Site::PopFlags, 0, false),
+    ("Switch 2", Site::PopFlags, 1, false),
+    ("Switch 3", Site::PopFlags, 2, false),
+    ("Switch 4", Site::PopFlags, 3, false),
+    ("Switch 5", Site::PopFlags, 4, false),
+    ("Switch 6", Site::PopFlags, 5, false),
+    ("Switch 7", Site::PopFlags, 6, false),
+    ("Switch 8", Site::PopFlags, 7, false),
+    ("Switch 9", Site::PopFlags, 8, false),
+    ("Multiplier A", Site::PopFrame, 0x14, true),
+    ("Multiplier B", Site::PopFrame, 0x20, true),
+    ("Multiplier C", Site::PopFrame, 0x24, true),
+    ("Multiplier D", Site::PopFrame, 0x34, true),
+    ("Multiplier E", Site::PopFrame, 0x38, true),
+];
+/// Each row's hold: -1 none, else the value written every frame (0 or 1).
+static POP_HOLD: [AtomicI32; 14] = [const { AtomicI32::new(-1) }; 14];
+
+fn pop_test_at(row: usize) -> Option<(usize, bool)> {
+    let (_, site, offset, float) = *POP_TEST.get(row)?;
+    Some((GAME.get()?.at(site)? + offset, float))
+}
+
+fn pop_test_value(row: usize) -> String {
+    match pop_test_at(row) {
+        None => "not found".into(),
+        Some((at, true)) => read_u32(at).map_or("?".into(), |v| format!("{:.2}", f32::from_bits(v))),
+        Some((at, false)) => read_u8(at).map_or("?".into(), |v| v.to_string()),
+    }
+}
+
+fn pop_test_rows() -> Vec<(String, String)> {
+    POP_TEST
+        .iter()
+        .enumerate()
+        .map(|(i, (label, ..))| {
+            let held = POP_HOLD[i].load(Ordering::Relaxed);
+            let value = if held < 0 { format!("game: {}", pop_test_value(i)) } else { format!("held at {held}") };
+            (label.to_string(), value)
+        })
+        .collect()
+}
+
+/// The next hold for `row`: none, 0, then (a switch only) 1, then none again.
+fn pop_test_next(row: usize) -> String {
+    let Some((_, float)) = pop_test_at(row) else { return "not found in this build".into() };
+    let next = match (POP_HOLD[row].load(Ordering::Relaxed), float) {
+        (-1, _) => 0,
+        (0, false) => 1,
+        _ => -1,
+    };
+    POP_HOLD[row].store(next, Ordering::Relaxed);
+    if next < 0 { "let go (the game's own value again)".into() } else { format!("held at {next}") }
+}
+
+/// OdysseyVI 1.1.3B39: every frame: with No traffic, the population's this-frame traffic multipliers
+/// at 0 (as the title's scripts ask for none, through its own commands); with No pedestrians, its people
+/// multiplier at 0; and the test page's holds.
+fn pop_frame(game: &Game) {
+    let off = POP_OFF.load(Ordering::Relaxed);
+    let put = |at: Option<usize>, bits: u32| {
+        if let Some(at) = at {
+            // SAFETY: a float of the title's data, found by the code that writes it (within the image).
+            unsafe { (at as *mut u32).write_volatile(bits) };
+        }
+    };
+    if off & POP_TRAFFIC != 0 {
+        put(game.at(Site::TrafficFrame), 0);
+        put(game.at(Site::OtherFrame), 0);
+    }
+    if off & POP_PEOPLE != 0 {
+        put(game.at(Site::PopFrame), 0);
+    }
+    for (row, hold) in POP_HOLD.iter().enumerate() {
+        let held = hold.load(Ordering::Relaxed);
+        if held < 0 {
+            continue;
+        }
+        if let Some((at, float)) = pop_test_at(row) {
+            if float {
+                put(Some(at), (held as f32).to_bits());
+            } else {
+                // SAFETY: a byte of the title's data, found by the code that writes it.
+                unsafe { (at as *mut u8).write_volatile(held as u8) };
+            }
+        }
+    }
+}
+
 /// The title's update step calls this in place of its cheat input function.
 extern "win64" fn frame_hook() {
     let Some(game) = GAME.get() else { return };
     // SAFETY: the title's own function, called where the title called it, with what it takes: nothing.
     unsafe { (game.cheats_update)() };
+    pop_frame(game);
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
     if BROKEN.load(Ordering::Relaxed) || !work_waits(frame) {
         return;
@@ -1308,14 +1874,15 @@ fn hotkeys() {
     const CTRL: u16 = 0x11;
     const SHIFT: u16 = 0x10;
     const F5: u16 = 0x74;
-    let keys = [F5, F5 + 1, F5 + 2, F5 + 3, F5 + 4, F5 + 7, F5 + 6]; // F5..F9, F12, F11
-    let mut was = [false; 7];
+    // OdysseyVI 1.1.3B39: and F10, the recorder's marker.
+    let keys = [F5, F5 + 1, F5 + 2, F5 + 3, F5 + 4, F5 + 7, F5 + 6, F5 + 5]; // F5..F9, F12, F11, F10
+    let mut was = [false; 8];
     let mut menu = Menu::default();
     loop {
         std::thread::sleep(std::time::Duration::from_millis(40));
         menu.tick(foreground_is_ours());
         if !foreground_is_ours() || !down(CTRL) {
-            was = [false; 7];
+            was = [false; 8];
             continue;
         }
         let shift = down(SHIFT);
@@ -1341,6 +1908,11 @@ fn hotkeys() {
                     (7, false) => Request::Hours(1),
                     (7, true) => Request::ClockPausedFlip,
                     (6, _) => Request::Calls,
+                    (5, _) => {
+                        record_mark();
+                        was[i] = now;
+                        continue;
+                    }
                     _ => {
                         was[i] = now;
                         continue;
@@ -1368,6 +1940,11 @@ enum Page {
     MoneyFind,
     Hook,
     Experimental,
+    /// OdysseyVI 1.1.3B39: every vehicle model in the game, by type number.
+    AllVehicles,
+    VehicleKind(u32),
+    /// OdysseyVI 1.1.3B39: the population's switches and multipliers, to hold one by one (Experimental).
+    PopTest,
 }
 
 /// What a menu row does when picked.
@@ -1381,6 +1958,10 @@ enum Pick {
     Type(Typing),
     /// The money finder from the start again.
     MoneyReset,
+    /// OdysseyVI 1.1.3B39: write `model-snapshot.txt`.
+    Snapshot,
+    /// OdysseyVI 1.1.3B39: the next hold for a population test row (not held, 0, 1).
+    PopHold(usize),
     /// A row that only shows something.
     Nothing,
 }
@@ -1415,8 +1996,35 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Motorcycle", ("Spawn".to_string(), Pick::Ask(Request::Vehicle(CHEAT_VEHICLES + VEHICLE_CHEATS - 1))));
             // OdysseyVI 1.1.3B35: every model the trainer has seen the game make (traffic, parked cars,
             // missions), named from vehicle-names.txt where it has a name, kept in seen-vehicles.txt.
+            // OdysseyVI 1.1.3B39: every vehicle model in the game, by type number (what each number is
+            // isn't known yet: the snapshot is to tell).
+            add("All vehicles in the game", go(Page::AllVehicles));
+            add("Save a model snapshot (for working out names)", (String::new(), Pick::Snapshot));
             for model in seen_models() {
                 add(&vehicle_name(model), ("Spawn".to_string(), Pick::Ask(Request::Model(model))));
+            }
+        }
+        Page::AllVehicles => {
+            let kinds = vehicle_kinds();
+            if kinds.is_empty() {
+                add("Not readable yet: load into the game first", (String::new(), Pick::Nothing));
+            }
+            for (kind, n) in kinds {
+                add(&format!("Type {kind}"), (format!("{n}  ›"), Pick::Open(Page::VehicleKind(kind))));
+            }
+        }
+        Page::VehicleKind(kind) => {
+            let these: Vec<VehicleModel> = all_vehicles().into_iter().filter(|v| v.kind == kind).collect();
+            if these.is_empty() {
+                add("None found", (String::new(), Pick::Nothing));
+            }
+            for v in these {
+                add(&vehicle_name(v.hash), ("Spawn".to_string(), Pick::Ask(Request::Model(v.hash))));
+            }
+        }
+        Page::PopTest => {
+            for (i, (label, value)) in pop_test_rows().into_iter().enumerate() {
+                add(&label, (value, Pick::PopHold(i)));
             }
         }
         Page::Money => {
@@ -1446,21 +2054,25 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             for n in [0, 3, 4] {
                 add(&format!("Game cheat {n} (unknown: save first)"), ("Run".to_string(), Pick::Ask(Request::Cheat(n))));
             }
+            add("Traffic test switches (distant cars)", go(Page::PopTest));
         }
     }
     out
 }
 
-fn title(page: Page) -> &'static str {
+fn title(page: Page) -> String {
     match page {
-        Page::Main => "Txcizware",
-        Page::Player => "Player",
-        Page::Vehicles => "Vehicles",
-        Page::World => "World",
-        Page::Money => "Money",
-        Page::MoneyFind => "Find my cash",
-        Page::Hook => "Script hook",
-        Page::Experimental => "Experimental",
+        Page::Main => "Txcizware".into(),
+        Page::Player => "Player".into(),
+        Page::Vehicles => "Vehicles".into(),
+        Page::World => "World".into(),
+        Page::Money => "Money".into(),
+        Page::MoneyFind => "Find my cash".into(),
+        Page::Hook => "Script hook".into(),
+        Page::Experimental => "Experimental".into(),
+        Page::AllVehicles => "All vehicles".into(),
+        Page::VehicleKind(kind) => format!("Vehicles of type {kind}"),
+        Page::PopTest => "Traffic test switches".into(),
     }
 }
 
@@ -1531,6 +2143,15 @@ impl Menu {
                 let on = !NEVER_WANTED.fetch_xor(true, Ordering::Relaxed);
                 log(&format!("never wanted {}", if on { "on" } else { "off" }));
                 set_status(&format!("Never wanted {}", if on { "on" } else { "off" }));
+            }
+            Pick::Snapshot => match model_snapshot() {
+                Ok(done) => set_status(&done),
+                Err(why) => set_status(&why),
+            },
+            Pick::PopHold(row) => {
+                let now = pop_test_next(row);
+                log(&format!("traffic test: {label}: {now}"));
+                set_status(&format!("{label}: {now}"));
             }
         }
     }
@@ -2300,6 +2921,14 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
             list.iter().map(|(rva, h)| format!("{h:#018x} {rva:#x}\n")).collect::<String>(),
         );
         println!("trainer        script hook: {} natives (natives.txt; Ctrl+F11 runs call.txt)", natives.len());
+        // OdysseyVI 1.1.3B39: the recorder, when the launcher asks for it.
+        if std::env::var_os("VICTORY_TRAINER_RECORD").is_some_and(|v| v == "1") {
+            // SAFETY: at install, before any title code runs.
+            match unsafe { record_install(base, image_size, &natives) } {
+                Ok(n) => log(&format!("recorder: {n} of {} script commands recorded (script-calls.txt; Ctrl+F10 marks)", natives.len())),
+                Err(why) => log(&format!("recorder: off ({why})")),
+            }
+        }
         let _ = NATIVES.set(natives);
         resolve(&code, image_size)
     };
@@ -2451,7 +3080,19 @@ mod tests {
         m.back();
         assert!(!m.open);
         // Every page has rows, and the vehicles page one per vehicle cheat.
-        for p in [Page::Main, Page::Player, Page::Vehicles, Page::World, Page::Money, Page::MoneyFind, Page::Hook, Page::Experimental] {
+        for p in [
+            Page::Main,
+            Page::Player,
+            Page::Vehicles,
+            Page::World,
+            Page::Money,
+            Page::MoneyFind,
+            Page::Hook,
+            Page::Experimental,
+            Page::AllVehicles,
+            Page::VehicleKind(0),
+            Page::PopTest,
+        ] {
             assert!(!rows(p).is_empty(), "{p:?}");
         }
     }
@@ -2571,5 +3212,48 @@ mod tests {
         let sites = resolve(&[(0x1000, &code[..])], 0x10_0000);
         assert_eq!(sites.get(Site::HookCall), Some(0x1000 + 0x100 + 4));
         assert_eq!(sites.get(Site::CheatsUpdate), Some(0x1000 + 0x100 + 16));
+    }
+
+    #[test]
+    fn text_in_a_model_info_is_found_where_it_ends_in_a_zero() {
+        let mut b = vec![0u8; 64];
+        b[8..13].copy_from_slice(b"ADDER");
+        b[20..23].copy_from_slice(b"ABC");
+        b[30..36].copy_from_slice(b"no_end");
+        b[36] = 0x41;
+        assert_eq!(inline_text(&b), vec![(8, "ADDER".to_string())]);
+    }
+
+    #[test]
+    fn arguments_are_shown_as_numbers_floats_or_hashes() {
+        assert_eq!(show_arg(5), "5");
+        assert_eq!(show_arg((-1i64) as u64), "-1");
+        assert_eq!(show_arg(25.5f32.to_bits() as u64), "25.5f");
+        assert_eq!(show_arg(0x1234_5678_9abc_def0), "0x123456789abcdef0");
+    }
+
+    #[test]
+    fn the_recorder_stub_runs_the_check_and_goes_back() {
+        let at = 0x1_4000_1000usize;
+        let stub = 0x1_4800_0000usize;
+        let seven = [0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE];
+        let c = record_stub(stub, 3, at, &seven).expect("a stub");
+        assert!(c.windows(7).any(|w| w == seven));
+        assert_eq!(&c[c.len() - 8..], &((at + 7) as u64).to_le_bytes());
+        // The short js becomes a long one to the same place.
+        let six = [0x83, 0x79, 0x10, 0x00, 0x78, 0x10];
+        let c = record_stub(stub, 3, at, &six).expect("a stub");
+        let j = c.windows(2).position(|w| w == [0x0F, 0x88]).expect("a long js");
+        let rel = i32::from_le_bytes(c[j + 2..j + 6].try_into().unwrap());
+        assert_eq!((stub + j + 6) as i64 + rel as i64, (at + 6 + 0x10) as i64);
+        assert!(record_stub(stub, 3, at, &[0x90; 5]).is_none());
+    }
+
+    #[test]
+    fn population_test_rows_cycle_and_let_go() {
+        // Nothing found outside the game: the rows say so and holds don't change.
+        assert_eq!(pop_test_rows().len(), POP_TEST.len());
+        assert_eq!(pop_test_next(0), "not found in this build");
+        assert_eq!(POP_HOLD[0].load(Ordering::Relaxed), -1);
     }
 }

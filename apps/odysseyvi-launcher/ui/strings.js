@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B38",
+    version: "1.1.3B39",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -155,6 +155,7 @@ window.STR = {
     menuWhat: "In it: Player (your position, god mode, heal, never wanted, wanted level), Vehicles (the motorcycle: the only one of the game's cheat vehicles in this build), World (weather, time, freeze the clock), Money (set your cash, below), Script hook, and Experimental (three of the game's cheats nobody has named yet: save first).",
     noTraffic: ["No traffic", "No new cars driving around, from the moment the game starts (needs the trainer on).", "The trainer stops the game's vehicle maker for everything but its own spawns, so no new traffic or parked cars appear (cars already there stay until they're out of sight). A mission that needs a car may not get one while this is on: turn it off for missions. Takes effect the next time the game starts."],
     noPeople: ["No pedestrians", "Not working yet: the game's pedestrian maker hasn't been found (the next betas are on it).", "The game doesn't use the people density this switch answers, so pedestrians still spawn. Takes effect the next time the game starts."],
+    record: ["Record script commands", "Logs which script commands the game calls and with what values (script-calls.txt in the trainer folder), so their names can be worked out. Ctrl+F10 in game drops a numbered marker: note what just happened. For test sessions only.", "Adds a small check to every script command call, so leave it off for normal play. Takes effect the next time the game starts."],
     empty: ["Empty streets (everything)", "No traffic, no pedestrians, and the game's seven other spawn groups held empty too, from the moment the game starts (needs the trainer on).", "Everything the trainer can hold empty: traffic, pedestrians, and seven more spawn groups the game keeps (what each of those is isn't known yet). Takes effect the next time the game starts."],
     moneyCard: "Money",
     money: [

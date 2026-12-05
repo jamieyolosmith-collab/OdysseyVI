@@ -1955,6 +1955,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     // OdysseyVI 1.1.3B33: no traffic, and no pedestrians, on their own (Trainer page).
     ("trainer_no_traffic", "VICTORY_TRAINER_NO_TRAFFIC", "1"),
     ("trainer_no_people", "VICTORY_TRAINER_NO_PEOPLE", "1"),
+    // OdysseyVI 1.1.3B39: the script-command recorder (Trainer page).
+    ("trainer_record", "VICTORY_TRAINER_RECORD", "1"),
 ];
 
 pub fn launcher_dir() -> PathBuf {
