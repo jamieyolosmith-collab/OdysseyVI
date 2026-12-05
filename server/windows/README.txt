@@ -17,7 +17,9 @@ HOST ON YOUR OWN PC (easiest)
 ON A PC OR RENTED WINDOWS SERVER THAT STAYS ON
   1. Copy this folder there (for example to C:\OdysseyVI-Server).
   2. Right-click Install-Server.cmd -> Run as administrator. The server runs now and whenever Windows
-     starts, with no window. Who joins is written to server-log.txt.
+     starts (in the background, logged in or not). A live window, Watch-Server.cmd, opens whenever you
+     log in: it says the server is running, prints a "Running" line every 30 seconds, and shows who
+     joins and leaves (all also kept in server-log.txt). Closing that window doesn't stop the server.
   3. On a rented server, also allow UDP 7788 in the hosting company's own firewall panel, if it has one.
   4. Give everyone the server's internet address (Install-Server shows it).
   Uninstall-Server.cmd (as administrator) removes it.

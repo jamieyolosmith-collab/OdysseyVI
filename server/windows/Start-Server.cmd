@@ -5,6 +5,13 @@ setlocal
 cd /d "%~dp0"
 title OdysseyVI multiplayer server
 set "PORT=7788"
+if not exist "%~dp0odysseyvi-server.exe" (
+  echo odysseyvi-server.exe isn't in this folder.
+  echo Extract the whole zip first ^(right-click it, Extract All^), then run Start-Server.cmd from the extracted folder.
+  echo If it was there before, Windows Security may have removed it: see Protection history.
+  pause
+  exit /b 1
+)
 if not "%~1"=="" set "PORT=%~1"
 
 netsh advfirewall firewall show rule name=OdysseyVI-Server >nul 2>&1

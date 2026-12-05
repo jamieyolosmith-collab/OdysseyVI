@@ -87,8 +87,12 @@ with three scripts and a README.
   Close the window to stop the server.
 - **On a PC or rented Windows server that stays on:** copy the folder there, then right-click
   `Install-Server.cmd` → Run as administrator. It opens the firewall, makes the server start with Windows
-  (as a start-up task, with no window), starts it now, and shows the machine's internet address. Who
+  (as a start-up task, in the background), starts it now, and shows the machine's internet address. Who
   joins is written to `server-log.txt`. `Uninstall-Server.cmd` removes it.
+- **Seeing it run (1.1.3B48):** `Watch-Server.cmd` opens a live window whenever you log in (Install-Server
+  sets this up). It says whether the server is running, then shows its log as it's written: a "Running:
+  N players in M rooms" line every 30 seconds, and everyone who joins or leaves. Closing it doesn't stop
+  the server. Every line of the log is stamped with the time (UTC).
 - **Renting a Windows server:** any small Windows Server VPS works (2 GB of RAM; Windows hosting usually
   costs more than Linux). Connect with Remote Desktop, copy the folder over, and run
   `Install-Server.cmd` as above. Also allow UDP 7788 in the hosting company's firewall panel, if there is

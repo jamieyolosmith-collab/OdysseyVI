@@ -24,8 +24,16 @@ use std::time::{Duration, Instant};
 /// Where the server's lines also go (`--log FILE`; 1.1.3B47: a server started with Windows has no window).
 static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
-/// A line to the window and, with `--log`, to the file.
+/// The time of day (UTC) a line is stamped with: the standard library has no time zones.
+fn clock() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let day = secs % 86_400;
+    format!("{:02}:{:02}:{:02} UTC", day / 3600, day % 3600 / 60, day % 60)
+}
+
+/// A line to the window and, with `--log`, to the file, stamped with the time (1.1.3B48).
 fn say(line: &str) {
+    let line = format!("[{}] {line}", clock());
     println!("{line}");
     if let Some(f) = LOG.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         let _ = writeln!(f, "{line}");
@@ -60,6 +68,14 @@ impl Server {
 
     fn in_room<'a>(&'a self, room: &'a str) -> impl Iterator<Item = (&'a SocketAddr, &'a Player)> + 'a {
         self.players.iter().filter(move |(_, p)| p.room == room)
+    }
+
+    /// "Running: 3 players in 2 rooms (up 1h 05m)", for the heartbeat line.
+    fn heartbeat(&self, up: Duration) -> String {
+        let (players, rooms) = (self.players.len(), self.rooms());
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        let m = up.as_secs() / 60;
+        format!("Running: {players} player{} in {rooms} room{} (up {}h {:02}m)", s(players), s(rooms), m / 60, m % 60)
     }
 
     fn rooms(&self) -> usize {
@@ -212,7 +228,11 @@ fn main() {
         std::process::exit(1);
     }
     say(&format!("OdysseyVI multiplayer server (protocol {}) on {bind}:{port} (UDP), up to {rooms} rooms of {ROOM_MAX}", proto::VERSION));
-    let mut server = Server::new(rooms, Instant::now());
+    let started = Instant::now();
+    let mut server = Server::new(rooms, started);
+    // 1.1.3B48: a line every 30 seconds, so a window watching the server (or its log) shows it's alive.
+    let mut last_beat = started;
+    say(&server.heartbeat(Duration::ZERO));
     let mut buf = [0u8; 2048];
     loop {
         let now = Instant::now();
@@ -225,6 +245,10 @@ fn main() {
         }
         for (to, out) in server.sweep(Instant::now()) {
             let _ = socket.send_to(&out.encode(), to);
+        }
+        if last_beat.elapsed() >= Duration::from_secs(30) {
+            last_beat = Instant::now();
+            say(&server.heartbeat(started.elapsed()));
         }
     }
 }
@@ -262,6 +286,16 @@ mod tests {
         // Ping answered; strangers' states refused.
         assert_eq!(s.handle(addr(1), Msg::Ping(7), t0), vec![(addr(1), Msg::Pong(7))]);
         assert!(matches!(s.handle(addr(9), Msg::State(State::default()), t0)[0].1, Msg::Refused { .. }));
+    }
+
+    #[test]
+    fn the_heartbeat_counts_players_rooms_and_time_up() {
+        let t0 = Instant::now();
+        let mut s = Server::new(4, t0);
+        assert_eq!(s.heartbeat(Duration::ZERO), "Running: 0 players in 0 rooms (up 0h 00m)");
+        s.handle(addr(1), hello("a", "A"), t0);
+        assert_eq!(s.heartbeat(Duration::from_secs(3_900)), "Running: 1 player in 1 room (up 1h 05m)");
+        assert!(clock().ends_with(" UTC") && clock().len() == 12);
     }
 
     #[test]

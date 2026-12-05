@@ -1,3 +1,14 @@
+# OdysseyVI 1.1.3B48 (beta)
+
+- **See the multiplayer server running.** Install-Server.cmd now also opens a live window whenever you log
+  in (**Watch-Server.cmd**). It says whether the server is running, prints a "Running: N players in M
+  rooms (up 1h 05m)" line every 30 seconds, and shows everyone joining and leaving. The server still runs
+  in the background (through reboots, logged in or not), and closing the window doesn't stop it.
+- The server stamps each line with the time (UTC).
+- **Start-Server.cmd and Install-Server.cmd check the server is in their folder,** and say plainly if it
+  isn't (an unextracted zip, or Windows Security removed it) instead of "not recognized".
+- Same multiplayer protocol as B47: a B47 server and B48 trainers mix.
+
 # OdysseyVI 1.1.3B47 (beta)
 
 - **Multiplayer: the other players walk and drive.**
