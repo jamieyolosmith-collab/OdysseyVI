@@ -1,3 +1,26 @@
+# OdysseyVI 1.1.3B56 (beta)
+
+Sync only: other players look and move more like they really are. Nothing new to switch on.
+
+- **No more floating:** while someone's vehicle is still being made on your side, they're hidden instead
+  of sitting in the air, and they appear in it once it's there. A passenger now waits for their driver's
+  car instead of getting a second car of their own at the same spot.
+- **Bumping into each other:** cars are no longer forced to their exact angle every frame. A crash or a
+  bump now shows before the car settles back, and small position fixes go through the car's speed instead
+  of shifting it, so you can push against each other.
+- **Falling over:** other players' people now fall over like anyone when hit by a car or a blast (not when
+  you just walk into them), and get up the game's own way. When someone falls over on their side, their
+  person is knocked over on yours too. Thrown off a bike or jumping out of a moving car, they fall out
+  instead of calmly climbing out. Passengers getting out now climb out of the car too.
+- **Car doors, tyres and windows:** doors (including the bonnet and boot) open and shut as theirs do,
+  burst tyres burst, and broken windows break. A repair puts them back.
+- **Parachutes and reloading:** their parachute opens when theirs does, and their person reloads when they
+  do.
+- **No dropping through the world:** the ground is loaded around other players and their vehicles wherever
+  they are, so far-away players don't fall through the map or hang in the air.
+- **Still not shared, because the game has no command to set them:** paint, horn and siren.
+- **Update everyone and the server:** multiplayer messages are now version 7.
+
 # OdysseyVI 1.1.3B55 (beta)
 
 Much more of each player is now shared, so you can properly interact.

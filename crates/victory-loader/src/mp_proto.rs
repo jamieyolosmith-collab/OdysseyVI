@@ -36,8 +36,9 @@ pub const MAGIC: [u8; 4] = *b"OVMP";
 /// (1.1.3B49): states carry the game clock and weather, so the room shares one time of day. 4 (1.1.3B51):
 /// states carry the weapon, where it's aimed, shots fired and the vehicle's condition; room events. 5
 /// (1.1.3B52): one game of 32 a server (no rooms), and the server list. 6 (1.1.3B55): states carry health,
-/// wanted level, moves, the animation playing and bodyguards; hits and pings as events.
-pub const VERSION: u8 = 6;
+/// wanted level, moves, the animation playing and bodyguards; hits and pings as events. 7 (1.1.3B56): states
+/// carry their vehicle's doors, tyres and windows, and the parachute and reload moves.
+pub const VERSION: u8 = 7;
 /// The server's port unless set otherwise.
 pub const PORT: u16 = 7788;
 /// The most players on one server.
@@ -133,6 +134,11 @@ pub struct State {
     /// Their bodyguards: how many, and their model (version 6).
     pub guards: u8,
     pub guard_model: u64,
+    /// Their vehicle's doors fully open, tyres burst and windows broken, a bit each by the game's numbers
+    /// (doors 0-5, tyres 0-5, windows 0-7); 0 when not in one (version 7).
+    pub doors: u8,
+    pub tyres: u8,
+    pub windows: u8,
 }
 
 pub const NO_ANIM: u16 = u16::MAX;
@@ -148,6 +154,10 @@ pub const MOVE_INVISIBLE: u16 = 256;
 pub const MOVE_GOD: u16 = 512;
 pub const MOVE_EXPLOSIVE: u16 = 1024;
 pub const MOVE_WRECKED: u16 = 2048;
+/// Their parachute is open (version 7).
+pub const MOVE_PARACHUTE: u16 = 4096;
+/// Reloading their weapon (version 7).
+pub const MOVE_RELOADING: u16 = 8192;
 
 /// No clock in a state.
 pub const NO_CLOCK: u32 = u32::MAX;
@@ -156,7 +166,7 @@ pub const FLAG_DEAD: u8 = 1;
 pub const FLAG_AIMING: u8 = 2;
 pub const FLAG_SHOOTING: u8 = 4;
 
-const STATE_LEN: usize = 2 + 4 + 4 * 11 + 8 + 8 + 1 + 1 + 4 + 4 + 4 + 4 * 3 + 2 + 4 * 2 + 1 + 1 + 2 + 2 + 1 + 8;
+const STATE_LEN: usize = 2 + 4 + 4 * 11 + 8 + 8 + 1 + 1 + 4 + 4 + 4 + 4 * 3 + 2 + 4 * 2 + 1 + 1 + 2 + 2 + 1 + 8 + 3;
 
 /// Something that happens once in a room (version 4).
 #[derive(Clone, Debug, PartialEq)]
@@ -335,6 +345,9 @@ fn put_state(out: &mut Vec<u8>, s: &State) {
     out.extend_from_slice(&s.anim.to_le_bytes());
     out.push(s.guards);
     out.extend_from_slice(&s.guard_model.to_le_bytes());
+    out.push(s.doors);
+    out.push(s.tyres);
+    out.push(s.windows);
 }
 
 impl Msg {
@@ -558,6 +571,9 @@ impl<'a> Reader<'a> {
             anim: self.u16()?,
             guards: self.u8()?,
             guard_model: self.u64()?,
+            doors: self.u8()?,
+            tyres: self.u8()?,
+            windows: self.u8()?,
         };
         debug_assert_eq!(self.at - start, STATE_LEN);
         Some(s)
@@ -625,6 +641,9 @@ mod tests {
             anim: 1234,
             guards: 2,
             guard_model: 0x0123_4567_89AB_CDEF,
+            doors: 0b10_0001,
+            tyres: 0b100,
+            windows: 0b1100_0000,
         }
     }
 

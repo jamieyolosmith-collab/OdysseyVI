@@ -115,6 +115,21 @@ It only links OdysseyVI players to a server you run. The game's own online servi
   - *Markers:* `Ping { kind, x, y, z }` events. A ping is Num /, at the aimed entity, the aim point, or 40 m
     along the camera, and lasts 12 s. A waypoint is shared from the Multiplayer page and lasts 3 minutes.
     Each shows as a tag over the spot and a white diamond on the radar.
+- **Physics and parts (1.1.3B56, protocol 7):** each state also carries the vehicle's doors fully open
+  (0-5, with the bonnet and boot), tyres burst (0-5) and windows broken (0-7), a bit each, read about seven
+  times a second, plus the parachute-open and reloading moves.
+  - *Vehicles:* the rotation is blended towards theirs (all the way when more than 30° off) instead of set
+    each frame. The position is corrected through the velocity, with a nudge only beyond 3 m (was 1.5 m),
+    and a jump beyond 15 m. Rotation units are learned from this player's own vehicle (heading against yaw).
+  - *Parts:* doors are opened or shut, tyres burst or fixed, and windows removed as theirs change, and
+    checked against the vehicle once a second. Doors are left alone while getting in or out.
+  - *Waiting:* while their vehicle (or their driver's) isn't here yet, their person is hidden, with no tag,
+    and put straight in once it is. A passenger never gets a vehicle of their own while their driver (same
+    model, within 8 m plus 0.3 s of travel) is in the room.
+  - *Falling over:* their people can ragdoll (not from being walked into); while down or getting up they
+    aren't walked. Their own fall is copied once on foot with a push (`APPLY_FORCE_TO_ENTITY`, as there's no
+    known ragdoll command), and falling out of a vehicle skips the climb-out. Ground collision is loaded
+    around their people and vehicles.
 - **Log:** every 10 seconds, log.txt gets a "multiplayer:" line with the send rate and, for each player,
   updates a second, how far they're drawn from where they are, and whether their legs move or their
   vehicle is there.
@@ -193,7 +208,7 @@ odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--name "My server"] [--private]
 `--rooms` (before 1.1.3B52) is still accepted and does nothing.
 
 The server and the trainers must be from versions with the same protocol: 1.1.3B47 moved to protocol
-2, 1.1.3B49 to 3, 1.1.3B51 to 4, 1.1.3B52 to 5 and 1.1.3B55 to 6, so update the server along with
+2, 1.1.3B49 to 3, 1.1.3B51 to 4, 1.1.3B52 to 5, 1.1.3B55 to 6 and 1.1.3B56 to 7, so update the server along with
 everyone's OdysseyVI.
 
 ## What comes next

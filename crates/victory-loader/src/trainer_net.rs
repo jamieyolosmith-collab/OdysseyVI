@@ -541,6 +541,13 @@ struct Avatar {
     parked: Thing,
     entering_until: Option<Instant>,
     leaving_until: Option<Instant>,
+    /// 1.1.3B56: their vehicle's doors, tyres and windows as last matched here (on which vehicle), when
+    /// they were last read from it; their person hidden while waiting for their vehicle to be here.
+    parts: Option<(Thing, u8, u8, u8)>,
+    parts_read: Option<Instant>,
+    waiting: bool,
+    /// 1.1.3B56: their person knocked over here for the fall they're in.
+    knocked: bool,
 }
 
 static AVATARS: LazyLock<Mutex<HashMap<u16, Avatar>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -913,6 +920,8 @@ fn vehicle_details(a: &mut Avatar, st: &State, now: Instant) {
         if body.is_finite() && engine.is_finite() {
             if st.body > body + 150.0 || st.engine > engine + 150.0 {
                 call(VEHICLE_FIXED, &with(v, &[]));
+                // 1.1.3B56: its windows and tyres come back with it; read again and matched to theirs.
+                a.parts_read = None;
             }
             if (st.body - body).abs() > 40.0 {
                 call(SET_VEHICLE_BODY, &with(v, &[f(st.body)]));
@@ -1235,9 +1244,72 @@ fn set_velocity(t: Thing, v: V3) {
     call(super::super::id::SET_VELOCITY, &with(t, &[p0, p1]));
 }
 
-fn set_rotation(t: Thing, st: &State) {
-    let [p0, p1] = cells(v3(st.pitch, st.roll, st.yaw));
-    call(super::super::id::SET_ROTATION, &with(t, &[p0, p1, i(2), b(true)]));
+/// Further off than this, a vehicle is also moved a little each frame (closer, the velocity it's given
+/// closes the gap, leaving it free to bump and be bumped). 1.1.3B56: 3 m (was 1.5 m).
+const NUDGE_DRIVING: f32 = 3.0;
+
+/// 1.1.3B56: whether vehicle rotations are in degrees (learned from this player's own vehicle: its heading
+/// is in radians, its yaw the same turn in the rotation's units). Not known yet: degrees.
+static ROTATION_RADIANS: AtomicBool = AtomicBool::new(false);
+
+/// How close two angles are, the short way round (`turn` a full turn).
+fn angle_apart(a: f32, b: f32, turn: f32) -> f32 {
+    let d = (a - b).rem_euclid(turn);
+    d.min(turn - d)
+}
+
+/// Which units a yaw is in, from the same heading in radians: Some(true) for degrees, Some(false) for
+/// radians, None when it can't be told (near no turn at all, or neither fits).
+pub(crate) fn rotation_units(yaw: f32, heading: f32) -> Option<bool> {
+    if !yaw.is_finite() || !heading.is_finite() || angle_apart(heading, 0.0, std::f32::consts::TAU) < 0.2 {
+        return None;
+    }
+    let as_degrees = angle_apart(yaw, heading.to_degrees(), 360.0) < 3.0;
+    let as_radians = angle_apart(yaw, heading, std::f32::consts::TAU) < 0.05;
+    match (as_degrees, as_radians) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
+fn learn_rotation_units(yaw: f32, heading: f32) {
+    if let Some(degrees) = rotation_units(yaw, heading) {
+        ROTATION_RADIANS.store(!degrees, Ordering::Relaxed);
+    }
+}
+
+/// A full turn in the rotation's units.
+fn rotation_turn() -> f32 {
+    if ROTATION_RADIANS.load(Ordering::Relaxed) { std::f32::consts::TAU } else { 360.0 }
+}
+
+/// How much of the way to their tilt and heading a vehicle is turned this frame: most of it (a knock shows
+/// for a moment before it's pulled straight), all of it when more than a twelfth of a turn off.
+pub(crate) fn turn_share(off: f32, turn: f32, dt: f32) -> f32 {
+    if off > turn / 12.0 { 1.0 } else { (dt * 15.0).clamp(0.25, 0.7) }
+}
+
+/// 1.1.3B56: their vehicle turned towards their tilt and heading, rather than set to it each frame (which
+/// left no room for a crash or a bump to show).
+fn blend_rotation(v: Thing, st: &State, at_once: bool, dt: f32) {
+    let turn = rotation_turn();
+    let cur = super::super::from_cells(&call(super::super::id::ROTATION, &with(v, &[i(2)])));
+    let want = v3(st.pitch, st.roll, st.yaw);
+    let off = angle_apart(cur.x, want.x, turn).max(angle_apart(cur.y, want.y, turn)).max(angle_apart(cur.z, want.z, turn));
+    let k = if at_once || !off.is_finite() { 1.0 } else { turn_share(off, turn, dt) };
+    let to = if k >= 1.0 { want } else { v3(lerp_angle(cur.x, want.x, k, turn), lerp_angle(cur.y, want.y, k, turn), lerp_angle(cur.z, want.z, k, turn)) };
+    let [p0, p1] = cells(to);
+    call(super::super::id::SET_ROTATION, &with(v, &[p0, p1, i(2), b(true)]));
+}
+
+/// 1.1.3B56: their person hidden while it waits for the vehicle they're in to be here (so nobody is seen
+/// sitting in the air), and shown again once it's in one or they're on foot (unless they're invisible).
+fn waiting(a: &mut Avatar, on: bool) {
+    if a.waiting != on {
+        a.waiting = on;
+        super::super::set(super::super::id::VISIBLE, a.person, !on && !a.invisible);
+    }
 }
 
 /// Each script frame (not a job).
@@ -1282,6 +1354,10 @@ pub(crate) fn frame(me: Thing) {
     let shots = count_shots(shooting, now);
     // 1.1.3B55: health, wanted level, moves, animation, bodyguards.
     let (health, wanted, moves, anim, guards, guard_model) = sync::local(me, if driving { my_vehicle } else { [0, 0] }, length(vel) > 0.6);
+    let (doors, tyres, windows) = if driving { sync::parts(my_vehicle, now) } else { (0, 0, 0) };
+    if driving {
+        learn_rotation_units(rot.z, radians(heading(my_vehicle)));
+    }
     let (body_health, engine_health) = if driving {
         (super::super::float(call(VEHICLE_BODY, &with(my_vehicle, &[]))), super::super::float(call(VEHICLE_ENGINE, &with(my_vehicle, &[]))))
     } else {
@@ -1325,6 +1401,9 @@ pub(crate) fn frame(me: Thing) {
         anim,
         guards,
         guard_model,
+        doors,
+        tyres,
+        windows,
     };
     let numbers = [state.x, state.y, state.z, state.heading, state.speed, state.vx, state.vy, state.vz, state.pitch, state.roll, state.yaw, state.aim_x, state.aim_y, state.aim_z];
     if numbers.iter().all(|v| v.is_finite()) {
@@ -1400,6 +1479,14 @@ pub(crate) fn frame(me: Thing) {
     sync::take_hits(me, &avatars);
     // The vehicles other players drive here (a passenger rides in their driver's).
     let driven: Vec<(Thing, u64)> = avatars.values().filter(|a| exists(a.vehicle)).map(|a| (a.vehicle, a.vehicle_model)).collect();
+    // 1.1.3B56: where each driver is (the others and this player), so a passenger waits for their driver's
+    // vehicle rather than having a second one made where it will be.
+    let drivers: Vec<(V3, u64)> = remotes
+        .iter()
+        .filter(|(_, _, sm)| sm.vehicle != 0 && sm.seat == -1)
+        .map(|(_, _, sm)| (v3(sm.x, sm.y, sm.z), sm.vehicle))
+        .chain((driving && seat == -1).then_some((at, my_vehicle_model)))
+        .collect();
     for (id, st, sm) in remotes {
         let Some(a) = avatars.get_mut(&id) else {
             let mut making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
@@ -1447,7 +1534,7 @@ pub(crate) fn frame(me: Thing) {
         if a.shown.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(500)) {
             a.shown = Some(now);
             for t in [a.person, a.vehicle] {
-                if a.invisible && t == a.person {
+                if (a.invisible || a.waiting) && t == a.person {
                     continue;
                 }
                 if exists(t) && !yes(call(id::IS_VISIBLE, &with(t, &[]))) {
@@ -1460,8 +1547,9 @@ pub(crate) fn frame(me: Thing) {
         sync::apply(a, id, &st, now);
         sync::hits(a, id, me, if driving { my_vehicle } else { [0, 0] }, shot_lately(now));
         let off = if st.vehicle != 0 {
-            let off = ride(a, id, &sm, should, &driven, (my_vehicle, my_vehicle_model), dt);
+            let off = ride(a, id, &sm, should, &driven, &drivers, (my_vehicle, my_vehicle_model), dt);
             vehicle_details(a, &st, now);
+            sync::match_parts(a, &st, now);
             sync::steer(a, sm.yaw, sm.speed, now);
             off
         } else {
@@ -1486,7 +1574,7 @@ pub(crate) fn frame(me: Thing) {
         let states: HashMap<u16, State> = shared().remotes.iter().filter_map(|(id, r)| r.state.map(|s| (*id, s))).collect();
         let mut tags: Vec<(f32, victory_core::menu::Tag)> = Vec::new();
         for (id, a) in avatars.iter() {
-            if !exists(a.person) || a.invisible {
+            if !exists(a.person) || a.invisible || a.waiting {
                 continue;
             }
             let body = position(a.person);
@@ -1523,8 +1611,10 @@ pub(crate) fn pull(dt: f32) -> f32 {
 
 /// A player in a vehicle: as a passenger in their driver's (another player's, or this player's own), or
 /// driving their own, which is moved by the velocity it's given so its wheels turn and it leans.
-fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u64)], mine: (Thing, u64), dt: f32) -> f32 {
-    let near = |v: Thing| length(minus(position(v), should)) < 8.0;
+fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u64)], drivers: &[(V3, u64)], mine: (Thing, u64), dt: f32) -> f32 {
+    // 1.1.3B56: further at speed (they're drawn a moment behind, their driver's vehicle where it is).
+    let reach = 8.0 + st.speed.clamp(0.0, 100.0) * 0.3;
+    let near = |v: Thing| length(minus(position(v), should)) < reach;
     let passenger_in = if st.seat != -1 {
         driven
             .iter()
@@ -1542,7 +1632,18 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
         if vehicle_of(a.person) != v {
             call(super::super::id::INTO_VEHICLE, &[a.person[0], a.person[1], v[0], v[1], i(i32::from(st.seat))]);
         }
+        waiting(a, false);
         return length(minus(should, position(v)));
+    }
+    if st.seat != -1 && drivers.iter().any(|(at, model)| *model == st.vehicle && length(minus(*at, should)) < reach) {
+        // 1.1.3B56: their driver's vehicle isn't here yet: they wait for it, hidden.
+        if is(a.vehicle) {
+            super::delete(a.vehicle);
+            a.vehicle = [0, 0];
+        }
+        waiting(a, true);
+        put_exact(a.person, should);
+        return 0.0;
     }
     // 1.1.3B55: back into the vehicle they left parked here, when it's theirs again.
     if !exists(a.vehicle)
@@ -1560,7 +1661,9 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
             super::delete(a.vehicle);
         }
         a.vehicle = [0, 0];
-        // Theirs is made (a job); meanwhile their person waits where they are.
+        // Theirs is made (a job); meanwhile their person waits where they are (1.1.3B56: hidden, so nobody is
+        // seen sitting in the air).
+        waiting(a, true);
         put_exact(a.person, should);
         let mut making = MAKING_VEHICLE.lock().unwrap_or_else(|e| e.into_inner());
         let wait = VEHICLE_RETRY.lock().unwrap_or_else(|e| e.into_inner()).get(&player).is_some_and(|t| Instant::now() < *t);
@@ -1571,13 +1674,16 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
         return 0.0;
     }
     let v = a.vehicle;
+    // 1.1.3B56: one who waited (hidden, where the vehicle now is) is put straight in.
+    let waited = a.waiting;
+    waiting(a, false);
     if vehicle_of(a.person) != v {
         // 1.1.3B55: near it, their person gets in the game's own way (doors and all), given 3.5 s; else (or
         // after that) put in.
         let now = Instant::now();
         let near_it = length(minus(position(a.person), position(v))) < 6.0;
         match a.entering_until {
-            None if near_it => {
+            None if near_it && !waited => {
                 call(sync::cmd::ENTER_VEHICLE, &[a.person[0], a.person[1], v[0], v[1], i(3000), i(-1), f(2.0), 0]);
                 a.entering_until = Some(now + Duration::from_millis(3500));
             }
@@ -1595,11 +1701,11 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
     let gap = length(off);
     if gap > SNAP_DRIVING {
         put_exact(v, should);
-    } else if gap > 1.5 {
+    } else if gap > NUDGE_DRIVING {
         // 1.1.3B49: pulled along too, so it keeps up even if the velocity it's given doesn't take.
         nudge(v, plus(cur, off, pull(dt)));
     }
-    set_rotation(v, st);
+    blend_rotation(v, st, gap > SNAP_DRIVING, dt);
     set_velocity(v, drive_velocity(v3(st.vx, st.vy, st.vz), if gap > SNAP_DRIVING { V3::default() } else { off }));
     gap
 }
@@ -1611,18 +1717,25 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
 /// 1.1.3B49: B47 sent the walk again five times a second, and each new walk starts from standing (Kerosene's
 /// lab gives one 0.8 s to get going), so people stood still and then jumped. Now a walk is left to run.
 fn walk(a: &mut Avatar, st: &State, should: V3, now: Instant, dt: f32) -> f32 {
+    waiting(a, false);
+    // 1.1.3B56: thrown off or jumping out (they're falling over): out at once, to fall, not climbing out.
+    let falling = st.moves & proto::MOVE_RAGDOLL != 0;
     if exists(a.vehicle) {
         // They got out: 1.1.3B55, their person climbs out (the game's own way, doors and all) and the vehicle
         // stays parked where they left it.
         if vehicle_of(a.person) == a.vehicle {
-            let mut any = [0u64; 4];
-            call(sync::cmd::LEAVE_VEHICLE, &[a.person[0], a.person[1], a.vehicle[0], a.vehicle[1], 0, 0, 0, any.as_mut_ptr() as u64, 0]);
-            a.leaving_until = Some(now + Duration::from_millis(1800));
+            get_out(a, a.vehicle, falling, should, now);
         }
         super::delete(a.parked);
         a.parked = a.vehicle;
         a.vehicle = [0, 0];
         a.exploded = false;
+    } else if a.leaving_until.is_none() {
+        // 1.1.3B56: out of whoever's vehicle they rode in, the same way (was: put out at once).
+        let theirs = vehicle_of(a.person);
+        if is(theirs) {
+            get_out(a, theirs, falling, should, now);
+        }
     }
     if exists(a.parked) && length(minus(position(a.parked), should)) > 200.0 {
         super::delete(a.parked);
@@ -1650,6 +1763,13 @@ fn walk(a: &mut Avatar, st: &State, should: V3, now: Instant, dt: f32) -> f32 {
         return off;
     }
     let ask = |n: u64| yes(call(n, &with(a.person, &[])));
+    // 1.1.3B56: knocked over here (run into, a blast, or their own fall copied): left to fall and get up the
+    // game's own way, then walked on.
+    if ask(sync::cmd::RAGDOLLING) || ask(sync::cmd::GETTING_UP) {
+        a.walking = false;
+        a.steered = None;
+        return off;
+    }
     a.legs = ask(id::WALKING) || ask(id::RUNNING) || ask(id::SPRINTING);
     // 1.1.3B55: aiming, standing or walking, at where they aim.
     if sync::aim(a, st, should, now) {
@@ -1690,6 +1810,20 @@ fn walk(a: &mut Avatar, st: &State, should: V3, now: Instant, dt: f32) -> f32 {
     off
 }
 
+/// Their person out of a vehicle: climbing out the game's own way (given 1.8 s), or, falling, out at once
+/// where they are.
+fn get_out(a: &mut Avatar, v: Thing, falling: bool, should: V3, now: Instant) {
+    if falling {
+        call(id::CLEAR_TASKS, &with(a.person, &[b(true), b(false)]));
+        put_exact(a.person, should);
+        a.walking = false;
+    } else {
+        let mut any = [0u64; 4];
+        call(sync::cmd::LEAVE_VEHICLE, &[a.person[0], a.person[1], v[0], v[1], 0, 0, 0, any.as_mut_ptr() as u64, 0]);
+        a.leaving_until = Some(now + Duration::from_millis(1800));
+    }
+}
+
 /// The job that makes another player's person.
 pub(crate) fn make_avatar(player: u16) -> String {
     let done = |line: String| {
@@ -1714,15 +1848,19 @@ pub(crate) fn make_avatar(player: u16) -> String {
         Ok(_) => return done(format!("{name} couldn't be drawn")),
         Err(why) => return done(format!("{name} couldn't be drawn: {why}")),
     };
-    // Kept, deaf to the world (no fleeing or fighting of its own) and never knocked over; it walks on the
-    // ground like anyone (1.1.3B47: no longer frozen). 1.1.3B55: it can be hurt, with far more health than
-    // anything takes (topped up each frame), so a hit on it is seen and sent to the player.
+    // Kept, deaf to the world (no fleeing or fighting of its own); it walks on the ground like anyone
+    // (1.1.3B47: no longer frozen). 1.1.3B55: it can be hurt, with far more health than anything takes (topped
+    // up each frame), so a hit on it is seen and sent to the player. 1.1.3B56: it falls over like anyone (hit
+    // by a vehicle, a blast), though not from being walked into; and the ground is loaded around it wherever
+    // it is, so it never drops through or hangs in the air.
     call(id::KEEP, &with(person, &[b(true), b(true)]));
     super::super::set(super::super::id::INVINCIBLE, person, false);
     super::super::set(super::super::id::CAN_BE_HURT, person, true);
     call(id::SET_MAX_HEALTH, &with(person, &[i(sync::AVATAR_HEALTH)]));
     call(super::super::id::SET_HEALTH, &with(person, &[i(sync::AVATAR_HEALTH), 0, 0, b(false), b(false)]));
-    super::super::set(super::super::id::CAN_RAGDOLL, person, false);
+    super::super::set(super::super::id::CAN_RAGDOLL, person, true);
+    call(sync::cmd::RAGDOLL_FROM_PLAYER, &with(person, &[b(false)]));
+    call(sync::cmd::LOAD_COLLISION, &with(person, &[b(true)]));
     call(BLOCK_EVENTS, &with(person, &[b(true)]));
     let avatar = Avatar { person, model: st.model, anim_seen: proto::NO_ANIM, ..Avatar::default() };
     AVATARS.lock().unwrap_or_else(|e| e.into_inner()).insert(player, avatar);
@@ -1761,6 +1899,8 @@ pub(crate) fn make_avatar_vehicle(player: u16) -> String {
     super::super::set(super::super::id::INVINCIBLE, v, true);
     super::super::set(super::super::id::CAN_BE_HURT, v, false);
     call(super::super::id::ENGINE_ON, &with(v, &[b(true), b(true), b(false)]));
+    // 1.1.3B56: the ground loaded around it wherever it is.
+    call(sync::cmd::LOAD_COLLISION, &with(v, &[b(true)]));
     let mut avatars = AVATARS.lock().unwrap_or_else(|e| e.into_inner());
     match avatars.get_mut(&player) {
         Some(a) if exists(a.person) => {
@@ -1770,8 +1910,9 @@ pub(crate) fn make_avatar_vehicle(player: u16) -> String {
             a.vehicle = v;
             a.vehicle_model = st.vehicle;
             VEHICLE_RETRY.lock().unwrap_or_else(|e| e.into_inner()).remove(&player);
-            // 1.1.3B55: near it, they get in themselves (in the frame); else they're put in.
-            if length(minus(position(a.person), position(v))) >= 6.0 {
+            // 1.1.3B55: near it, they get in themselves (in the frame); else they're put in (1.1.3B56: as is one
+            // waiting for it, hidden where it is).
+            if a.waiting || length(minus(position(a.person), position(v))) >= 6.0 {
                 call(super::super::id::INTO_VEHICLE, &[a.person[0], a.person[1], v[0], v[1], i(-1)]);
             }
             log(&format!(
@@ -1799,6 +1940,29 @@ mod tests {
         assert!((v.x - 4.0).abs() < 1e-4 && v.y == 0.0);
         assert_eq!(velocity(Some((0.1, v3(0.0, 0.0, 0.0), v)), v3(500.0, 0.0, 0.0)), V3::default());
         assert_eq!(velocity(Some((2.0, v3(0.0, 0.0, 0.0), v)), v3(1.0, 0.0, 0.0)), V3::default());
+    }
+
+    #[test]
+    fn rotation_units_come_from_the_heading() {
+        // Heading 90 degrees (in radians); yaw in degrees or in radians.
+        let h = std::f32::consts::FRAC_PI_2;
+        assert_eq!(rotation_units(90.0, h), Some(true));
+        assert_eq!(rotation_units(h, h), Some(false));
+        // The game's yaw runs -180..180 while the heading runs 0..360.
+        assert_eq!(rotation_units(-90.0, 3.0 * h), Some(true));
+        // Facing north, either fits: not told.
+        assert_eq!(rotation_units(0.0, 0.0), None);
+        assert_eq!(rotation_units(f32::NAN, h), None);
+    }
+
+    #[test]
+    fn vehicles_turn_most_of_the_way_and_all_of_it_when_far_off() {
+        assert_eq!(turn_share(40.0, 360.0, 1.0 / 30.0), 1.0);
+        let k = turn_share(5.0, 360.0, 1.0 / 30.0);
+        assert!((k - 0.5).abs() < 1e-6);
+        assert_eq!(turn_share(5.0, 360.0, 0.001), 0.25);
+        assert_eq!(turn_share(0.1, std::f32::consts::TAU, 0.1), 0.7);
+        assert!((angle_apart(179.0, -179.0, 360.0) - 2.0).abs() < 1e-4);
     }
 
     #[test]
