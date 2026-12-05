@@ -1,7 +1,8 @@
-# OdysseyVI multiplayer (1.1.3B46; walking and driving 1.1.3B47; shared time 1.1.3B49; chat, radar, shooting and shared spawns 1.1.3B51)
+# OdysseyVI multiplayer (1.1.3B46; walking and driving 1.1.3B47; shared time 1.1.3B49; chat, radar, shooting and shared spawns 1.1.3B51; server list 1.1.3B52)
 
-Friends play in the same world: each runs the game with the trainer, everyone joins the same **room**
-on the same **server**, and each sees the others as people where they really are.
+Friends play in the same world: each runs the game with the trainer, everyone joins the same **server**
+(picked from the launcher's server list; up to 32 on one), and each sees the others as people where they
+really are.
 
 It only links OdysseyVI players to a server you run. The game's own online services are never used.
 
@@ -13,14 +14,24 @@ It only links OdysseyVI players to a server you run. The game's own online servi
    20 times a second              and B's to A              draws A as a person
 ```
 
-- **Server:** `server/` (`odysseyvi-server`). A small UDP relay, standard library only. It keeps rooms
-  (up to 16 players each), passes each player's character on at once to the rest of their room, and sends
-  the room's player list every second. It drops a player it hasn't heard from for 10 seconds.
+- **Server:** `server/` (`odysseyvi-server`). A small UDP relay, standard library only. Since 1.1.3B52 a
+  server is one game of up to 32 players (no rooms). It passes each player's character on at once to
+  everyone else and sends the player list every second. It drops a player it hasn't heard from for 10
+  seconds.
+- **Server list (1.1.3B52):** every server tells the list host (`141.98.157.46:7788`, the OdysseyVI
+  project's own server) its name, port and players every 20 seconds (`Announce`). The list host is an
+  ordinary OdysseyVI server: every server keeps a list of those that announce to it, and only the one at
+  that address gets any. It forgets a server it hasn't heard from for 70 seconds, keeps at most 500,
+  and gives the list to anyone who asks (`ListQuery` → `List`, 16 to a datagram, itself first as
+  0.0.0.0). The launcher (`mp_find.rs`, shared with the server's tests) asks the list host, broadcasts
+  on the home network, and asks any addresses the player added. It then asks each server found about
+  itself (`InfoQuery` → `Info`: name and players), which also gives the delay. `--private` keeps a
+  server off the list. The name comes from `--name` or the first line of `server-name.txt` beside it.
 - **Messages:** `crates/victory-loader/src/mp_proto.rs`. The server includes this same file, so both
   sides always agree. Each datagram is `"OVMP"`, the protocol version (4 since 1.1.3B51), the kind, then the body. A
   server and a trainer of different versions ignore each other.
 - **Trainer:** `crates/victory-loader/src/trainer_net.rs`. When the launcher sets a server, a thread
-  joins the room and sends your character 20 times a second: position, heading, velocity, model,
+  joins the server and sends your character 20 times a second: position, heading, velocity, model,
   vehicle and seat, in a vehicle the vehicle's place and tilt, and (1.1.3B49) the time of day and the
   weather. Each other player's person is made
   once, with the same "make a person" job the People page uses. Those people are kept unhurt and ignore
@@ -38,11 +49,13 @@ It only links OdysseyVI players to a server you run. The game's own online servi
     are shown again if the game hides them, and a vehicle that can't be made is retried every 5 seconds.
   - **Passengers:** a player in a passenger seat sits in their driver's vehicle, or in yours when they
     ride with you.
-- **Launcher:** Trainer page → Multiplayer: server, your name, room code. These become
-  `VICTORY_MP_SERVER`, `VICTORY_MP_NAME` and `VICTORY_MP_ROOM` for the engine.
-- **In game:** Num * → Multiplayer shows the connection state, the delay and the room, updates sent a
+- **Launcher (1.1.3B52):** the Multiplayer page lists every server found, each with its players and
+  delay. Join puts its address in `VICTORY_MP_SERVER` for the engine. Your name is your launcher
+  profile's (`VICTORY_MP_NAME`), kept in step whenever the profile is renamed or switched. A private
+  server is added by its address. Rooms are gone (`VICTORY_MP_ROOM` is removed).
+- **In game:** Num * → Multiplayer shows the connection state, the delay, the server, updates sent a
   second and received from each player. Pick a player to go to them.
-- **Shared time and weather (1.1.3B49):** the room's host is the player with the lowest id (the first to
+- **Shared time and weather (1.1.3B49):** the server's host is the player with the lowest id (the first to
   join who is still there). Once a second, each other player's clock is set to the host's if it's more
   than 60 seconds off (either way round midnight), and the host's weather is applied each time it
   changes. "Share time and weather" on the Multiplayer page turns this off for you.
@@ -91,7 +104,7 @@ It only links OdysseyVI players to a server you run. The game's own online servi
 ## Running a server
 
 The server is tiny: almost any machine or the cheapest rented server will do. It uses next to no CPU,
-and for 16 players about 0.3 Mbit/s each way.
+and about 0.3 Mbit/s each way per player (about 10 Mbit/s for a full 32).
 
 ### On a rented Linux server (a "VPS")
 
@@ -120,16 +133,17 @@ and for 16 players about 0.3 Mbit/s each way.
 
    Then run `systemctl daemon-reload && systemctl enable --now odysseyvi-server`. To see who joins:
    `journalctl -u odysseyvi-server -f`.
-5. Everyone puts the server's IP (or a domain name pointing at it) in the launcher, with the same room
-   code.
+5. It shows on everyone's server list within 20 seconds. Name it with `--name "My server"` in
+   `ExecStart`. A private one (`--private`) is added by its IP on the launcher's Multiplayer page.
 
 ### On Windows (1.1.3B47: the easy way)
 
 The server comes in every release zip, in the `Multiplayer-Server` folder where OdysseyVI is installed,
-with three scripts and a README.
+with its scripts, `server-name.txt` (its name on the list: the first line) and a README.
 
 - **Host on your own PC:** double-click `Start-Server.cmd`. The first time, it asks Windows to let UDP
-  7788 through the firewall. It then shows the addresses to give out:
+  7788 through the firewall. The server shows on everyone's list within 20 seconds. It also shows the
+  addresses to give out, for a friend who can't see it:
   - `127.0.0.1` for yourself on the same PC.
   - Your `192.168...` address for friends at home.
   - Your internet address for friends anywhere else. Your router must forward UDP 7788 to this PC.
@@ -138,7 +152,7 @@ with three scripts and a README.
 - **On a PC or rented Windows server that stays on (1.1.3B48):** copy the folder there, then right-click
   `Install-Server.cmd` → Run as administrator. It opens the firewall and starts the server in its own
   console window, like other game servers. The window shows everything live, every line stamped with
-  the time (UTC): a "Running: N players in M rooms" line every 30 seconds, and everyone who joins or
+  the time (UTC): a "Running: N of 32 players" line every 30 seconds, and everyone who joins or
   leaves. The window opens again whenever you log in, and the server restarts by itself if it ever
   stops. Closing the window stops it.
   - On a rented server, disconnect Remote Desktop (close it with the X) rather than signing out, and the
@@ -154,14 +168,18 @@ with three scripts and a README.
 ### Options
 
 ```text
-odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--rooms 64] [--log FILE]
+odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--name "My server"] [--private] [--list HOST:PORT]
+                 [--log FILE]
 ```
 
+`--rooms` (before 1.1.3B52) is still accepted and does nothing.
+
 The server and the trainers must be from versions with the same protocol: 1.1.3B47 moved to protocol
-2 and 1.1.3B49 to protocol 3, so update the server along with everyone's OdysseyVI.
+2, 1.1.3B49 to 3, 1.1.3B51 to 4 and 1.1.3B52 to 5, so update the server along with everyone's
+OdysseyVI.
 
 ## What comes next
 
 1. **Vehicle paint, horn and siren**, once commands to set them are found.
 2. **The game's own map markers**, once its marker styles are known.
-3. **Server console commands** (list, kick, say) and **room passwords**.
+3. **Server console commands** (list, kick, say) and **server passwords**.

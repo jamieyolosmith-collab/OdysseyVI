@@ -1,23 +1,35 @@
-//! OdysseyVI multiplayer server (OdysseyVI 1.1.3B46).
+//! OdysseyVI multiplayer server (OdysseyVI 1.1.3B46; one game of 32 and the server list from 1.1.3B52).
 //!
-//! A UDP relay: players join a room by its code; each player's character (where, which way, how fast,
-//! their model and vehicle) is passed on at once to everyone else in the room, and the room's list of
-//! players goes to all of them every second. It keeps no game state and talks to nothing but the players'
-//! trainers. The messages are in `crates/victory-loader/src/mp_proto.rs`, shared with the trainer.
+//! A UDP relay: everyone who joins plays together (up to 32); each player's character (where, which way,
+//! how fast, their model and vehicle) is passed on at once to everyone else, and the list of players goes
+//! to all of them every second. It keeps no game state and talks to nothing but the players' trainers,
+//! the launchers asking about it, and the server list. The messages are in
+//! `crates/victory-loader/src/mp_proto.rs`, shared with the trainer and the launcher.
+//!
+//! The server list: every 20 seconds the server tells the list host about itself (its name, port and
+//! players), so it shows in everyone's launcher. The server at the list host's address keeps that list
+//! and hands it to launchers. `--private` keeps a server off the list.
 //!
 //! ```text
-//! odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--rooms 64] [--log FILE]
+//! odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--name "My server"] [--private] [--list HOST:PORT]
+//!                  [--log FILE]
 //! ```
 //!
-//! Open the port for UDP on the machine's firewall (and the host's, on a rented server).
+//! The name can also be put in `server-name.txt` beside the server. Open the port for UDP on the machine's
+//! firewall (and the host's, on a rented server).
 
 #[path = "../../crates/victory-loader/src/mp_proto.rs"]
 #[allow(dead_code)] // the trainer's side of it too
 mod proto;
 
+// The launcher's server finder, tested here against a real server.
+#[cfg(test)]
+#[path = "../../crates/victory-loader/src/mp_find.rs"]
+mod mp_find;
+
 use std::collections::HashMap;
 use std::io::Write;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -40,62 +52,61 @@ fn say(line: &str) {
     }
 }
 
-use proto::{Event, Msg, ROOM_MAX, TIMEOUT_SECS, What, clean};
+use proto::{Event, LISTED_SECS, LIST_CHUNK, Listed, MAX_PLAYERS, Msg, TIMEOUT_SECS, What, clean, clean_server_name};
 
-/// One player in a room.
+/// The most servers the list keeps.
+const LIST_MAX: usize = 500;
+
+/// One player.
 #[derive(Debug)]
 struct Player {
     id: u16,
     name: String,
-    room: String,
     last_heard: Instant,
     last_seq: u32,
     /// The last of their events written in the window (each comes three times; 1.1.3B51).
     last_event: u32,
 }
 
-/// Every room and player: what the server knows.
+/// Every player, and (on the list host) every server that has said it's there: what the server knows.
 #[derive(Debug)]
 struct Server {
+    name: String,
+    port: u16,
     players: HashMap<SocketAddr, Player>,
     next_id: u16,
-    rooms_max: usize,
     last_roster: Instant,
+    /// 1.1.3B52: the servers that told this one they're there (when it's the list host), by address.
+    listed: HashMap<SocketAddr, (Listed, Instant)>,
 }
 
 impl Server {
-    fn new(rooms_max: usize, now: Instant) -> Self {
-        Server { players: HashMap::new(), next_id: 1, rooms_max, last_roster: now }
+    fn new(name: &str, port: u16, now: Instant) -> Self {
+        Server { name: clean_server_name(name), port, players: HashMap::new(), next_id: 1, last_roster: now, listed: HashMap::new() }
     }
 
-    fn in_room<'a>(&'a self, room: &'a str) -> impl Iterator<Item = (&'a SocketAddr, &'a Player)> + 'a {
-        self.players.iter().filter(move |(_, p)| p.room == room)
-    }
-
-    /// "Running: 3 players in 2 rooms (up 1h 05m)", for the heartbeat line.
+    /// "Running: 3 of 32 players (up 1h 05m)", for the heartbeat line; how many servers are listed when
+    /// any are.
     fn heartbeat(&self, up: Duration) -> String {
-        let (players, rooms) = (self.players.len(), self.rooms());
-        let s = |n: usize| if n == 1 { "" } else { "s" };
         let m = up.as_secs() / 60;
-        format!("Running: {players} player{} in {rooms} room{} (up {}h {:02}m)", s(players), s(rooms), m / 60, m % 60)
+        let listed = if self.listed.is_empty() { String::new() } else { format!(", {} servers listed", self.listed.len()) };
+        format!("Running: {} of {MAX_PLAYERS} players{listed} (up {}h {:02}m)", self.players.len(), m / 60, m % 60)
     }
 
-    fn rooms(&self) -> usize {
-        let mut names: Vec<&str> = self.players.values().map(|p| p.room.as_str()).collect();
-        names.sort_unstable();
-        names.dedup();
-        names.len()
-    }
-
-    /// The room's roster, to everyone in it.
-    fn roster(&self, room: &str) -> Vec<(SocketAddr, Msg)> {
-        let mut list: Vec<(u16, String)> = self.in_room(room).map(|(_, p)| (p.id, p.name.clone())).collect();
+    /// The roster, to everyone.
+    fn roster(&self) -> Vec<(SocketAddr, Msg)> {
+        let mut list: Vec<(u16, String)> = self.players.values().map(|p| (p.id, p.name.clone())).collect();
         list.sort_unstable();
         let msg = Msg::Roster(list);
-        self.in_room(room).map(|(a, _)| (*a, msg.clone())).collect()
+        self.players.keys().map(|a| (*a, msg.clone())).collect()
     }
 
-    /// A number no one in the server has.
+    /// A message to everyone but `from`.
+    fn to_others(&self, from: SocketAddr, msg: &Msg) -> Vec<(SocketAddr, Msg)> {
+        self.players.keys().filter(|a| **a != from).map(|a| (*a, msg.clone())).collect()
+    }
+
+    /// A number no one on the server has.
     fn fresh_id(&mut self) -> u16 {
         loop {
             let id = self.next_id;
@@ -106,39 +117,58 @@ impl Server {
         }
     }
 
+    fn count(&self) -> u8 {
+        self.players.len().min(255) as u8
+    }
+
+    /// This server as an announcement to the list host.
+    fn announcement(&self) -> Msg {
+        Msg::Announce { name: self.name.clone(), port: self.port, players: self.count(), max: MAX_PLAYERS as u8 }
+    }
+
+    /// The list as datagrams: this server first (as 0.0.0.0: the address it was asked at), then every server
+    /// heard from lately, 16 to a datagram.
+    fn list(&self, t: u64, now: Instant) -> Vec<Msg> {
+        let mut all = vec![Listed { ip: [0; 4], port: self.port, name: self.name.clone(), players: self.count(), max: MAX_PLAYERS as u8 }];
+        let mut others: Vec<&Listed> = self
+            .listed
+            .values()
+            .filter(|(_, when)| now.duration_since(*when) < Duration::from_secs(LISTED_SECS))
+            .map(|(l, _)| l)
+            .collect();
+        others.sort_by(|a, b| b.players.cmp(&a.players).then_with(|| a.name.cmp(&b.name)));
+        all.extend(others.into_iter().cloned());
+        all.chunks(LIST_CHUNK).map(|c| Msg::List { t, servers: c.to_vec() }).collect()
+    }
+
     /// What to send, for one datagram that came in.
     fn handle(&mut self, from: SocketAddr, msg: Msg, now: Instant) -> Vec<(SocketAddr, Msg)> {
         match msg {
-            Msg::Hello { room, name, .. } => {
-                let (room, name) = (clean(&room), clean(&name));
-                if room.is_empty() || name.is_empty() {
-                    return vec![(from, Msg::Refused { reason: "A room code and a name are needed".into() })];
+            Msg::Hello { name, .. } => {
+                let name = clean(&name);
+                if name.is_empty() {
+                    return vec![(from, Msg::Refused { reason: "A name is needed".into() })];
                 }
                 if let Some(p) = self.players.get_mut(&from) {
                     // Already in (a Welcome was lost): say so again.
                     p.last_heard = now;
-                    let (id, room) = (p.id, p.room.clone());
-                    let players = self.in_room(&room).count() as u8;
-                    return vec![(from, Msg::Welcome { id, players })];
+                    let id = p.id;
+                    return vec![(from, Msg::Welcome { id, players: self.count() })];
                 }
-                let here = self.in_room(&room).count();
-                if here >= ROOM_MAX {
-                    return vec![(from, Msg::Refused { reason: format!("The room is full ({ROOM_MAX} players)") })];
-                }
-                if here == 0 && self.rooms() >= self.rooms_max {
-                    return vec![(from, Msg::Refused { reason: "The server has no room for another game".into() })];
+                if self.players.len() >= MAX_PLAYERS {
+                    return vec![(from, Msg::Refused { reason: format!("The server is full ({MAX_PLAYERS} players)") })];
                 }
                 let id = self.fresh_id();
-                say(&format!("{name} joined room {room} as player {id} from {from}"));
-                self.players.insert(from, Player { id, name, room: room.clone(), last_heard: now, last_seq: 0, last_event: 0 });
-                let mut out = vec![(from, Msg::Welcome { id, players: (here + 1) as u8 })];
-                out.extend(self.roster(&room));
+                self.players.insert(from, Player { id, name: name.clone(), last_heard: now, last_seq: 0, last_event: 0 });
+                say(&format!("{name} joined as player {id} from {from} ({} of {MAX_PLAYERS})", self.players.len()));
+                let mut out = vec![(from, Msg::Welcome { id, players: self.count() })];
+                out.extend(self.roster());
                 out
             }
             Msg::State(mut state) => {
                 let Some(p) = self.players.get_mut(&from) else {
                     // Not joined (the server restarted, or they timed out): they must say hello again.
-                    return vec![(from, Msg::Refused { reason: "Not in a room: joining again".into() })];
+                    return vec![(from, Msg::Refused { reason: "Not joined: joining again".into() })];
                 };
                 p.last_heard = now;
                 // Late ones are dropped (UDP can reorder); a trainer that started again counts from 0.
@@ -147,20 +177,18 @@ impl Server {
                 }
                 p.last_seq = state.seq;
                 state.id = p.id;
-                let room = p.room.clone();
-                let msg = Msg::Other(state);
-                self.in_room(&room).filter(|(a, _)| **a != from).map(|(a, _)| (*a, msg.clone())).collect()
+                self.to_others(from, &Msg::Other(state))
             }
             Msg::Event(e) => {
                 let Some(p) = self.players.get_mut(&from) else {
-                    return vec![(from, Msg::Refused { reason: "Not in a room: joining again".into() })];
+                    return vec![(from, Msg::Refused { reason: "Not joined: joining again".into() })];
                 };
                 p.last_heard = now;
                 // Each new event once in the window (1.1.3B51): chat lines in full, spawns in short.
                 if e.n > p.last_event || p.last_event - e.n > 1000 {
                     p.last_event = e.n;
                     match &e.what {
-                        What::Chat(text) => say(&format!("[{}] {}: {}", p.room, p.name, text)),
+                        What::Chat(text) => say(&format!("{}: {}", p.name, text)),
                         What::Spawn { kind, .. } => {
                             say(&format!("{} spawned a {}", p.name, if *kind == proto::SPAWN_PERSON { "person" } else { "vehicle" }))
                         }
@@ -168,8 +196,7 @@ impl Server {
                     }
                 }
                 let relay = Msg::Relay(Event { from: p.id, n: e.n, what: e.what });
-                let room = p.room.clone();
-                self.in_room(&room).filter(|(a, _)| **a != from).map(|(a, _)| (*a, relay.clone())).collect()
+                self.to_others(from, &relay)
             }
             Msg::Ping(t) => {
                 if let Some(p) = self.players.get_mut(&from) {
@@ -179,17 +206,40 @@ impl Server {
             }
             Msg::Bye => match self.players.remove(&from) {
                 Some(p) => {
-                    say(&format!("{} left room {}", p.name, p.room));
-                    self.roster(&p.room)
+                    say(&format!("{} left ({} of {MAX_PLAYERS})", p.name, self.players.len()));
+                    self.roster()
                 }
                 None => Vec::new(),
             },
-            // Only the server sends these.
-            Msg::Welcome { .. } | Msg::Refused { .. } | Msg::Other(_) | Msg::Roster(_) | Msg::Pong(_) | Msg::Relay(_) => Vec::new(),
+            // 1.1.3B52: the server list.
+            Msg::InfoQuery(t) => vec![(from, Msg::Info { t, name: self.name.clone(), players: self.count(), max: MAX_PLAYERS as u8 })],
+            Msg::Announce { name, port, players, max } => {
+                let IpAddr::V4(ip) = from.ip() else { return Vec::new() };
+                if port == 0 {
+                    return Vec::new();
+                }
+                let key = SocketAddr::from((ip, port));
+                if !self.listed.contains_key(&key) {
+                    // Old ones make way first; a full list takes no more.
+                    self.listed.retain(|_, (_, when)| now.duration_since(*when) < Duration::from_secs(LISTED_SECS));
+                    if self.listed.len() >= LIST_MAX {
+                        return Vec::new();
+                    }
+                    say(&format!("Listed: {} at {key}", clean_server_name(&name)));
+                }
+                let entry = Listed { ip: ip.octets(), port, name: clean_server_name(&name), players, max };
+                self.listed.insert(key, (entry, now));
+                Vec::new()
+            }
+            Msg::ListQuery(t) => self.list(t, now).into_iter().map(|m| (from, m)).collect(),
+            // Only a server sends these.
+            Msg::Welcome { .. } | Msg::Refused { .. } | Msg::Other(_) | Msg::Roster(_) | Msg::Pong(_) | Msg::Relay(_) | Msg::Info { .. } | Msg::List { .. } => {
+                Vec::new()
+            }
         }
     }
 
-    /// Once in a while: players not heard from dropped, and every room's roster sent (each second).
+    /// Once in a while: players not heard from dropped, and the roster sent (each second).
     fn sweep(&mut self, now: Instant) -> Vec<(SocketAddr, Msg)> {
         let quiet: Vec<SocketAddr> = self
             .players
@@ -199,30 +249,46 @@ impl Server {
             .collect();
         for a in &quiet {
             if let Some(p) = self.players.remove(a) {
-                say(&format!("{} timed out of room {}", p.name, p.room));
+                say(&format!("{} timed out ({} of {MAX_PLAYERS})", p.name, self.players.len()));
             }
         }
         if now.duration_since(self.last_roster) < Duration::from_secs(1) {
             return Vec::new();
         }
         self.last_roster = now;
-        let mut rooms: Vec<String> = self.players.values().map(|p| p.room.clone()).collect();
-        rooms.sort_unstable();
-        rooms.dedup();
-        rooms.iter().flat_map(|r| self.roster(r)).collect()
+        self.listed.retain(|_, (_, when)| now.duration_since(*when) < Duration::from_secs(LISTED_SECS));
+        self.roster()
     }
+}
+
+/// The server's name: `--name`, else the first line of `server-name.txt` beside the server, else
+/// "OdysseyVI server".
+fn server_name(given: Option<String>) -> String {
+    if let Some(n) = given {
+        return clean_server_name(&n);
+    }
+    let beside = std::env::current_exe().ok().map(|e| e.with_file_name("server-name.txt"));
+    let text = beside.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    clean_server_name(text.lines().next().unwrap_or(""))
 }
 
 fn main() {
     let mut port = proto::PORT;
     let mut bind = "0.0.0.0".to_string();
-    let mut rooms = 64usize;
+    let mut name: Option<String> = None;
+    let mut list_host = Some(proto::LIST_HOST.to_string());
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--port" => port = args.next().and_then(|v| v.parse().ok()).unwrap_or(port),
             "--bind" => bind = args.next().unwrap_or(bind),
-            "--rooms" => rooms = args.next().and_then(|v| v.parse().ok()).unwrap_or(rooms),
+            "--name" => name = args.next(),
+            "--private" => list_host = None,
+            "--list" => list_host = args.next().or(list_host),
+            // Before 1.1.3B52 a server had rooms; the setting is taken and has no effect.
+            "--rooms" => {
+                args.next();
+            }
             "--log" => {
                 if let Some(path) = args.next() {
                     match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
@@ -232,12 +298,13 @@ fn main() {
                 }
             }
             "--help" | "-h" => {
-                println!("odysseyvi-server [--port {}] [--bind 0.0.0.0] [--rooms 64] [--log FILE]", proto::PORT);
+                println!("odysseyvi-server [--port {}] [--bind 0.0.0.0] [--name \"My server\"] [--private] [--list HOST:PORT] [--log FILE]", proto::PORT);
                 return;
             }
             other => eprintln!("not known, ignored: {other}"),
         }
     }
+    let name = server_name(name);
     let socket = match UdpSocket::bind((bind.as_str(), port)) {
         Ok(s) => s,
         Err(e) => {
@@ -249,15 +316,35 @@ fn main() {
         eprintln!("couldn't set the socket's timeout: {e}");
         std::process::exit(1);
     }
-    say(&format!("OdysseyVI multiplayer server (protocol {}) on {bind}:{port} (UDP), up to {rooms} rooms of {ROOM_MAX}", proto::VERSION));
+    say(&format!("OdysseyVI multiplayer server \"{name}\" (protocol {}) on {bind}:{port} (UDP), up to {MAX_PLAYERS} players", proto::VERSION));
+    match &list_host {
+        Some(host) => say(&format!("On the server list (telling {host} every {} s; --private keeps it off)", proto::ANNOUNCE_SECS)),
+        None => say("Private: not on the server list (players add it by its address)"),
+    }
     let started = Instant::now();
-    let mut server = Server::new(rooms, started);
+    let mut server = Server::new(&name, port, started);
     // 1.1.3B48: a line every 30 seconds, so a window watching the server (or its log) shows it's alive.
     let mut last_beat = started;
     say(&server.heartbeat(Duration::ZERO));
+    let mut last_announce: Option<Instant> = None;
+    let mut announce_to: Option<SocketAddr> = None;
     let mut buf = [0u8; 2048];
     loop {
         let now = Instant::now();
+        // 1.1.3B52: on the list (its address looked up again each time, in case it changes).
+        if let Some(host) = &list_host
+            && last_announce.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(proto::ANNOUNCE_SECS))
+        {
+            last_announce = Some(now);
+            let found = host.to_socket_addrs().ok().and_then(|mut all| all.find(SocketAddr::is_ipv4));
+            if found.is_none() && announce_to.is_some() {
+                say(&format!("The server list ({host}) can't be found just now"));
+            }
+            announce_to = found;
+            if let Some(at) = announce_to {
+                let _ = socket.send_to(&server.announcement().encode(), at);
+            }
+        }
         if let Ok((n, from)) = socket.recv_from(&mut buf)
             && let Some(msg) = Msg::decode(&buf[..n])
         {
@@ -284,25 +371,29 @@ mod tests {
         SocketAddr::from(([10, 0, 0, 1], 40_000 + n))
     }
 
-    fn hello(room: &str, name: &str) -> Msg {
-        Msg::Hello { room: room.into(), name: name.into(), game: 0 }
+    fn hello(name: &str) -> Msg {
+        Msg::Hello { name: name.into(), game: 0 }
+    }
+
+    fn server(now: Instant) -> Server {
+        Server::new("Test server", 7788, now)
     }
 
     #[test]
-    fn players_join_and_see_each_other_only_in_their_room() {
+    fn players_join_and_see_each_other() {
         let t0 = Instant::now();
-        let mut s = Server::new(4, t0);
-        let out = s.handle(addr(1), hello("beach", "Ann"), t0);
+        let mut s = server(t0);
+        let out = s.handle(addr(1), hello("Ann"), t0);
         assert!(matches!(out[0], (a, Msg::Welcome { id: 1, players: 1 }) if a == addr(1)));
-        let out = s.handle(addr(2), hello("beach", "Bo"), t0);
+        let out = s.handle(addr(2), hello("Bo"), t0);
         assert!(matches!(out[0], (_, Msg::Welcome { id: 2, players: 2 })));
         // Both get the roster.
         assert_eq!(out.iter().filter(|(_, m)| matches!(m, Msg::Roster(r) if r.len() == 2)).count(), 2);
-        s.handle(addr(3), hello("city", "Cy"), t0);
-        // Ann's state goes to Bo only, with Ann's number.
+        s.handle(addr(3), hello("Cy"), t0);
+        // Ann's state goes to everyone else, with Ann's number.
         let out = s.handle(addr(1), Msg::State(State { seq: 1, x: 5.0, id: 99, ..State::default() }), t0);
-        assert_eq!(out.len(), 1);
-        assert!(matches!(&out[0], (a, Msg::Other(st)) if *a == addr(2) && st.id == 1 && st.x == 5.0));
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().all(|(a, m)| *a != addr(1) && matches!(m, Msg::Other(st) if st.id == 1 && st.x == 5.0)));
         // A late one is dropped.
         assert!(s.handle(addr(1), Msg::State(State { seq: 1, ..State::default() }), t0).is_empty());
         // Ping answered; strangers' states refused.
@@ -311,12 +402,11 @@ mod tests {
     }
 
     #[test]
-    fn chat_and_spawns_go_to_the_rest_of_the_room_from_the_sender() {
+    fn chat_and_spawns_go_to_everyone_else_from_the_sender() {
         let t0 = Instant::now();
-        let mut s = Server::new(8, t0);
-        s.handle(addr(1), hello("r", "Ann"), t0);
-        s.handle(addr(2), hello("r", "Bo"), t0);
-        s.handle(addr(3), hello("elsewhere", "Cy"), t0);
+        let mut s = server(t0);
+        s.handle(addr(1), hello("Ann"), t0);
+        s.handle(addr(2), hello("Bo"), t0);
         let chat = Msg::Event(Event { from: 77, n: 5, what: What::Chat("hi".into()) });
         let out = s.handle(addr(1), chat.clone(), t0);
         assert_eq!(out.len(), 1);
@@ -327,33 +417,33 @@ mod tests {
     }
 
     #[test]
-    fn the_heartbeat_counts_players_rooms_and_time_up() {
+    fn the_heartbeat_counts_players_and_time_up() {
         let t0 = Instant::now();
-        let mut s = Server::new(4, t0);
-        assert_eq!(s.heartbeat(Duration::ZERO), "Running: 0 players in 0 rooms (up 0h 00m)");
-        s.handle(addr(1), hello("a", "A"), t0);
-        assert_eq!(s.heartbeat(Duration::from_secs(3_900)), "Running: 1 player in 1 room (up 1h 05m)");
+        let mut s = server(t0);
+        assert_eq!(s.heartbeat(Duration::ZERO), "Running: 0 of 32 players (up 0h 00m)");
+        s.handle(addr(1), hello("A"), t0);
+        assert_eq!(s.heartbeat(Duration::from_secs(3_900)), "Running: 1 of 32 players (up 1h 05m)");
         assert!(clock().ends_with(" UTC") && clock().len() == 12);
     }
 
     #[test]
-    fn full_rooms_and_too_many_rooms_are_refused() {
+    fn a_full_server_and_nameless_players_are_refused() {
         let t0 = Instant::now();
-        let mut s = Server::new(1, t0);
-        for n in 0..ROOM_MAX as u16 {
-            assert!(matches!(s.handle(addr(n), hello("one", "P"), t0)[0].1, Msg::Welcome { .. }));
+        let mut s = server(t0);
+        for n in 0..MAX_PLAYERS as u16 {
+            assert!(matches!(s.handle(addr(n), hello("P"), t0)[0].1, Msg::Welcome { .. }));
         }
-        assert!(matches!(s.handle(addr(100), hello("one", "P"), t0)[0].1, Msg::Refused { .. }));
-        assert!(matches!(s.handle(addr(101), hello("two", "P"), t0)[0].1, Msg::Refused { .. }));
-        assert!(matches!(s.handle(addr(102), hello("", "P"), t0)[0].1, Msg::Refused { .. }));
+        assert!(matches!(&s.handle(addr(100), hello("P"), t0)[0].1, Msg::Refused { reason } if reason.contains("full")));
+        let mut s = server(t0);
+        assert!(matches!(s.handle(addr(102), hello(""), t0)[0].1, Msg::Refused { .. }));
     }
 
     #[test]
     fn quiet_players_time_out_and_leavers_leave() {
         let t0 = Instant::now();
-        let mut s = Server::new(4, t0);
-        s.handle(addr(1), hello("r", "A"), t0);
-        s.handle(addr(2), hello("r", "B"), t0);
+        let mut s = server(t0);
+        s.handle(addr(1), hello("A"), t0);
+        s.handle(addr(2), hello("B"), t0);
         let out = s.handle(addr(2), Msg::Bye, t0);
         assert!(matches!(&out[0], (a, Msg::Roster(r)) if *a == addr(1) && r.len() == 1));
         let later = t0 + Duration::from_secs(TIMEOUT_SECS + 1);
@@ -362,26 +452,100 @@ mod tests {
     }
 
     #[test]
+    fn servers_answer_who_they_are_and_the_list_host_lists_them() {
+        let t0 = Instant::now();
+        let mut s = server(t0);
+        s.handle(addr(1), hello("Ann"), t0);
+        assert_eq!(s.handle(addr(5), Msg::InfoQuery(3), t0), vec![(addr(5), Msg::Info { t: 3, name: "Test server".into(), players: 1, max: 32 })]);
+        // Two servers announce; one again (counted once), with its port, not the one it sent from.
+        let other = SocketAddr::from(([203, 0, 113, 7], 50_000));
+        let announce = |players| Msg::Announce { name: "Bo's".into(), port: 7790, players, max: 32 };
+        assert!(s.handle(other, announce(2), t0).is_empty());
+        s.handle(other, announce(5), t0);
+        s.handle(SocketAddr::from(([198, 51, 100, 1], 7788)), Msg::Announce { name: String::new(), port: 7788, players: 0, max: 32 }, t0);
+        let out = s.handle(addr(6), Msg::ListQuery(8), t0);
+        assert_eq!(out.len(), 1);
+        let Msg::List { t: 8, servers } = &out[0].1 else { panic!("{out:?}") };
+        assert_eq!(servers.len(), 3);
+        assert_eq!(servers[0], Listed { ip: [0; 4], port: 7788, name: "Test server".into(), players: 1, max: 32 });
+        assert_eq!(servers[1], Listed { ip: [203, 0, 113, 7], port: 7790, name: "Bo's".into(), players: 5, max: 32 });
+        assert_eq!(servers[2].name, "OdysseyVI server");
+        // Quiet servers drop off the list.
+        let later = t0 + Duration::from_secs(proto::LISTED_SECS + 1);
+        let Msg::List { servers, .. } = &s.handle(addr(6), Msg::ListQuery(9), later)[0].1 else { panic!() };
+        assert_eq!(servers.len(), 1);
+    }
+
+    #[test]
+    fn a_long_list_comes_in_datagrams_of_sixteen() {
+        let t0 = Instant::now();
+        let mut s = server(t0);
+        for n in 0..40u8 {
+            s.handle(SocketAddr::from(([10, 1, 0, n], 7788)), Msg::Announce { name: format!("S{n}"), port: 7788, players: 0, max: 32 }, t0);
+        }
+        let out = s.handle(addr(6), Msg::ListQuery(1), t0);
+        assert_eq!(out.iter().map(|(_, m)| if let Msg::List { servers, .. } = m { servers.len() } else { 0 }).collect::<Vec<_>>(), vec![16, 16, 9]);
+        for (_, m) in &out {
+            assert!(m.encode().len() <= proto::MAX_DATAGRAM);
+        }
+    }
+
+    #[test]
+    fn the_launcher_finds_the_list_host_and_the_servers_it_lists() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+        let at = socket.local_addr().unwrap();
+        let mut s = Server::new("List host", at.port(), Instant::now());
+        // A server somewhere that told the list it's there, but won't answer (a test address).
+        s.handle(SocketAddr::from(([192, 0, 2, 9], 7788)), Msg::Announce { name: "Far away".into(), port: 7790, players: 4, max: 32 }, Instant::now());
+        s.handle(addr(1), hello("Ann"), Instant::now());
+        let running = std::thread::spawn(move || {
+            let until = Instant::now() + Duration::from_millis(1200);
+            let mut buf = [0u8; 2048];
+            while Instant::now() < until {
+                if let Ok((n, from)) = socket.recv_from(&mut buf)
+                    && let Some(m) = Msg::decode(&buf[..n])
+                {
+                    for (to, out) in s.handle(from, m, Instant::now()) {
+                        let _ = socket.send_to(&out.encode(), to);
+                    }
+                }
+            }
+        });
+        let search = mp_find::Search { list_host: Some(at.to_string()), lan_port: None, extra: Vec::new(), wait: Duration::from_millis(800) };
+        let found = mp_find::find(&search);
+        running.join().unwrap();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!((found[0].name.as_str(), found[0].address.clone(), found[0].players, found[0].lan), ("List host", at.to_string(), 1, true));
+        assert!(found[0].ping_ms.is_some());
+        assert_eq!((found[1].name.as_str(), found[1].address.as_str(), found[1].players, found[1].ping_ms), ("Far away", "192.0.2.9:7790", 4, None));
+        assert!(!found[1].lan);
+        assert_eq!(mp_find::resolve("127.0.0.1").map(|a| a.port()), Some(proto::PORT));
+        assert_eq!(mp_find::resolve(" 127.0.0.1:7800 ").map(|a| a.port()), Some(7800));
+        assert_eq!(mp_find::resolve(""), None);
+    }
+
+    #[test]
     fn two_trainers_talk_through_a_real_socket() {
-        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
-        server.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
-        let at = server.local_addr().unwrap();
+        let server_socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        server_socket.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+        let at = server_socket.local_addr().unwrap();
         let a = UdpSocket::bind("127.0.0.1:0").unwrap();
         let b = UdpSocket::bind("127.0.0.1:0").unwrap();
         for s in [&a, &b] {
             s.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
         }
-        let mut s = Server::new(4, Instant::now());
+        let mut s = server(Instant::now());
         let pump = |s: &mut Server| {
             let mut buf = [0u8; 2048];
-            let (n, from) = server.recv_from(&mut buf).unwrap();
+            let (n, from) = server_socket.recv_from(&mut buf).unwrap();
             for (to, m) in s.handle(from, Msg::decode(&buf[..n]).unwrap(), Instant::now()) {
-                server.send_to(&m.encode(), to).unwrap();
+                server_socket.send_to(&m.encode(), to).unwrap();
             }
         };
-        a.send_to(&hello("x", "A").encode(), at).unwrap();
+        a.send_to(&hello("A").encode(), at).unwrap();
         pump(&mut s);
-        b.send_to(&hello("x", "B").encode(), at).unwrap();
+        b.send_to(&hello("B").encode(), at).unwrap();
         pump(&mut s);
         a.send_to(&Msg::State(State { seq: 1, y: 42.0, ..State::default() }).encode(), at).unwrap();
         pump(&mut s);

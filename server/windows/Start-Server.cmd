@@ -22,7 +22,9 @@ if errorlevel 1 (
 )
 
 echo.
-echo  Give your friends one of these to put in the launcher (Trainer page, Multiplayer, Server):
+echo  It shows on everyone's server list in the launcher (Multiplayer page) within 20 seconds.
+echo  Its name is in server-name.txt in this folder: change it there, then restart the server.
+echo  If friends can't see it, they can add it by one of these addresses (Multiplayer, Add a server):
 echo.
 echo  Playing on this PC too:          127.0.0.1
 echo  Friends in your home:
@@ -30,7 +32,7 @@ for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4"') do echo     
 echo  Friends anywhere else:
 powershell -NoProfile -Command "try { '                                  ' + (Invoke-RestMethod -TimeoutSec 5 https://api.ipify.org) + '   (at home, your router must forward UDP %PORT% to this PC)' } catch { '                                  (couldn''t look it up: search what is my IP)' }"
 echo.
-echo  Everyone types the same room code. Close this window to stop the server.
+echo  Up to 32 players. Close this window to stop the server.
 echo  ------------------------------------------------------------------------------------------
 :run
 odysseyvi-server.exe --port %PORT% --log "%~dp0server-log.txt"

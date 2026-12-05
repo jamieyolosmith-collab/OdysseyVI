@@ -37,6 +37,7 @@
     stop: ["M6.5 6.5h11v11h-11z", true],
     graphics: ["M3 5h18v12H3z M8 21h8 M12 17v4"],
     trainer: ["M12 3l7 3v6c0 4-3 7.5-7 9-4-1.5-7-5-7-9V6z M9 12l2 2 4-4"],
+    multiplayer: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M3.5 9h17 M3.5 15h17 M12 3c-2.6 2.6-3.8 5.7-3.8 9s1.2 6.4 3.8 9 M12 3c2.6 2.6 3.8 5.7 3.8 9s-1.2 6.4-3.8 9"],
     easy: ["M4 7h10 M18 7h2 M16 5v4 M4 12h4 M12 12h8 M10 10v4 M4 17h12 M20 17h0 M18 15v4"],
     controls: ["M3 7h18v10H3z M7 10.5h.01 M10.5 10.5h.01 M14 10.5h.01 M17.5 10.5h.01 M7 14h10"],
     engine: ["M4 17a8 8 0 1 1 16 0 M12 17l4.5-5.5 M7 17h.01 M17 17h.01"],
@@ -46,6 +47,7 @@
     check: ["M5 12.5l4.5 4.5L19 7.5"],
     warn: ["M12 3.5l9.5 16.5h-19z M12 10v4.5 M12 17.2h.01"],
     info: ["M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18 M12 11v5.5 M12 7.7h.01"],
+    refresh: ["M20 11a8 8 0 0 0-14.3-4.9L4 8 M4 4v4h4 M4 13a8 8 0 0 0 14.3 4.9L20 16 M20 20v-4h-4"],
     captures: ["M4 8.5h3l1.5-2.5h7L17 8.5h3v10H4z M12 11a3 3 0 1 0 0 6a3 3 0 1 0 0-6"],
     activity: ["M3.5 12h4l2.5-6 4 12 2.5-6h4"],
     profile: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4.5 20.5c1.2-3.6 4.1-5.5 7.5-5.5s6.3 1.9 7.5 5.5"],
@@ -167,6 +169,7 @@
 
   async function saveNow(isRestartSetting = false) {
     clearTimeout(saveTimer);
+    syncMpName();
     const r = await invoke("save_profile", { profile: st.profile });
     players.remember(st.profile);
     st.victory = r.victory;
@@ -2743,6 +2746,8 @@
       const x = list.find((y) => y.id === me.id);
       x.name = v.slice(0, 24);
       players.save(list);
+      // OdysseyVI 1.1.3B52: the multiplayer name follows.
+      if (syncMpName()) changed(false, true);
       renderPlayerChip();
       render();
     });
@@ -4193,6 +4198,129 @@
           h("button", { class: "btn ghost", type: "button", onclick: () => invoke("open_link", { url: "https://portwatch-vi.xyz/" }).catch(() => {}) }, Hp.portwatch))));
   }
 
+  // OdysseyVI 1.1.3B52: the player's launcher profile name is their multiplayer name (kept in the engine's
+  // settings for the trainer); rooms are gone. Whether that changed anything.
+  function syncMpName() {
+    if (!st.profile) return false;
+    let me = null;
+    try { me = players.current(); } catch { return false; }
+    const name = me && me.name ? me.name.trim().slice(0, 24) : "";
+    st.profile.extra_env = st.profile.extra_env || {};
+    const env = st.profile.extra_env;
+    const before = JSON.stringify([env.VICTORY_MP_NAME || "", env.VICTORY_MP_ROOM || ""]);
+    if (name) env.VICTORY_MP_NAME = name; else delete env.VICTORY_MP_NAME;
+    delete env.VICTORY_MP_ROOM;
+    return before !== JSON.stringify([env.VICTORY_MP_NAME || "", ""]);
+  }
+
+  // OdysseyVI 1.1.3B52: the multiplayer page: every OdysseyVI server on the server list and the home
+  // network, each with its name, players and delay, joined with one click.
+  const mpStore = {
+    extra() { try { const v = JSON.parse(rawGet("mpExtra") || "[]"); return Array.isArray(v) ? v.slice(0, 16) : []; } catch { return []; } },
+    setExtra(list) { rawSet("mpExtra", JSON.stringify(list.slice(0, 16))); },
+    joinedName() { return rawGet("mpJoinedName") || ""; },
+    setJoinedName(n) { rawSet("mpJoinedName", n || ""); },
+  };
+
+  async function refreshServers() {
+    if (st.servers && st.servers.busy) return;
+    st.servers = Object.assign(st.servers || { list: [] }, { busy: true, error: "" });
+    render();
+    try {
+      const joined = (st.profile.extra_env || {}).VICTORY_MP_SERVER;
+      const extra = mpStore.extra();
+      if (joined && !extra.includes(joined)) extra.push(joined);
+      st.servers.list = await invoke("mp_servers", { extra });
+      st.servers.at = Date.now();
+    } catch (e) {
+      st.servers.error = errText(e);
+    }
+    st.servers.busy = false;
+    render();
+  }
+
+  function pageMultiplayer() {
+    const M = S.multiplayer;
+    const p = st.profile;
+    p.extra_env = p.extra_env || {};
+    if (!st.servers) refreshServers();
+    const sv = st.servers || { list: [], busy: true };
+    const joined = p.extra_env.VICTORY_MP_SERVER || "";
+    const me = players.current();
+    const trainerOn = !!(p.community && p.community.trainer);
+    const join = (address, name) => {
+      p.extra_env.VICTORY_MP_SERVER = address;
+      mpStore.setJoinedName(name || address);
+      syncMpName();
+      changed(true, true);
+      toast(fmt(M.joinedToast, { name: name || address }));
+    };
+    const leave = () => {
+      delete p.extra_env.VICTORY_MP_SERVER;
+      mpStore.setJoinedName("");
+      changed(true, true);
+      toast(M.leftToast);
+    };
+    const row = (srv) => {
+      const on = srv.address === joined;
+      const full = srv.players >= srv.max;
+      const ping = srv.ping == null ? M.noAnswer : fmt(M.ms, { n: srv.ping });
+      return h("div", { class: "srv" + (on ? " on" : "") },
+        h("div", { class: "srv-main" },
+          h("div", { class: "srv-name" }, srv.name, srv.lan ? h("span", { class: "badge later" }, M.lan) : null, on ? h("span", { class: "badge ok" }, M.yours) : null),
+          h("div", { class: "srv-addr mono" }, srv.address)),
+        h("div", { class: "srv-players" + (full ? " full" : "") }, fmt(M.players, { n: srv.players, max: srv.max })),
+        h("div", { class: "srv-ping" + (srv.ping == null ? " none" : srv.ping > 150 ? " slow" : "") }, ping),
+        on
+          ? h("button", { class: "btn small", type: "button", onclick: leave }, M.leave)
+          : h("button", { class: "btn small primary", type: "button", disabled: full, onclick: () => join(srv.address, srv.name) }, full ? M.full : M.join));
+    };
+    // A joined server that isn't in the list (not answering, or added by hand) still shows, to leave it.
+    const list = sv.list.slice();
+    if (joined && !list.some((x) => x.address === joined)) {
+      list.unshift({ name: mpStore.joinedName() || joined, address: joined, players: 0, max: 32, ping: null, lan: false });
+    }
+    const addIn = h("input", { class: "mk-input", type: "text", maxlength: "64", placeholder: M.addPlaceholder, "aria-label": M.addLabel });
+    const add = () => {
+      const v = addIn.value.trim();
+      if (!v) return;
+      const extra = mpStore.extra().filter((x) => x !== v);
+      extra.unshift(v);
+      mpStore.setExtra(extra);
+      join(v, v);
+      addIn.value = "";
+      refreshServers();
+    };
+    addIn.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+    const status = sv.busy ? M.looking : sv.error ? fmt(M.failed, { why: sv.error }) : fmt(list.length === 1 ? M.foundOne : M.found, { n: list.length });
+    return h("div", null,
+      head(M.title, M.lead),
+      !trainerOn ? notice("warn", M.needTrainer) : null,
+      card(M.serversCard, M.serversTip,
+        h("div", { class: "row" },
+          h("button", { class: "btn", type: "button", disabled: sv.busy, onclick: refreshServers }, icon("refresh"), sv.busy ? M.refreshing : M.refresh),
+          h("span", { class: "muted small" }, status),
+          h("span", { class: "spacer" }),
+          joined ? h("span", { class: "muted small" }, fmt(M.playingOn, { name: mpStore.joinedName() || joined })) : h("span", { class: "muted small" }, M.off),
+          restartBadge()),
+        list.length
+          ? h("div", { class: "srv-list" }, ...list.map(row))
+          : !sv.busy ? h("p", { class: "faint" }, M.none) : null),
+      card(M.youCard, null,
+        h("div", { class: "setting" },
+          h("div", null, h("div", { class: "setting-label" }, M.nameLabel), h("div", { class: "setting-desc" }, M.nameDesc)),
+          h("div", { class: "setting-control" },
+            h("div", { class: "row" }, avatarEl(me, 28), h("strong", null, (me && me.name) || "Player"),
+              h("span", { class: "spacer" }),
+              h("button", { class: "link-btn", type: "button", onclick: () => go("profile") }, M.nameChange)))),
+        h("div", { class: "setting" },
+          h("div", null, h("div", { class: "setting-label" }, M.addLabel), h("div", { class: "setting-desc" }, M.addDesc)),
+          h("div", { class: "setting-control" },
+            h("div", { class: "row" }, addIn, h("button", { class: "btn small", type: "button", onclick: add }, M.add))))),
+      card(M.hostCard, null, ...M.host.map((line) => h("p", { class: "faint" }, line))),
+      card(M.aboutCard, null, ...S.trainer.mpNotes.map((line) => h("p", { class: "faint" }, line))));
+  }
+
   // OdysseyVI 1.1.3B23: the trainer: its engine downloaded from this build's release, switched
   // on and off, with its keys and how to use the script hook.
   function pageTrainer() {
@@ -4204,17 +4332,6 @@
       invoke("trainer_info").then((i) => { Object.assign(st.trainer, i); render(); }).catch(() => { st.trainer.none = true; render(); });
     }
     const t = st.trainer;
-    // A multiplayer setting, kept in the profile's extra switches (saved when the box is left).
-    const mpInput = (key, ph) => {
-      p.extra_env = p.extra_env || {};
-      const el = h("input", { class: "mk-input", type: "text", maxlength: "64", placeholder: ph, value: p.extra_env[key] || "", "aria-label": key });
-      el.addEventListener("change", () => {
-        const v = el.value.trim();
-        if (v) p.extra_env[key] = v; else delete p.extra_env[key];
-        changed(false, true);
-      });
-      return el;
-    };
     const get = async () => {
       t.busy = true; render();
       try {
@@ -4252,12 +4369,11 @@
         h("p", { class: "faint" }, T.menuLead),
         ...T.menuKeys.map(keyRow),
         h("p", { class: "faint" }, T.menuWhat)),
-      // OdysseyVI 1.1.3B46: multiplayer (the trainer joins a room on the players' own server).
+      // OdysseyVI 1.1.3B52: multiplayer has its own page, with the server list.
       card(T.mpCard, null,
-        h("p", { class: "faint" }, T.mpLead),
-        ...[["VICTORY_MP_SERVER", T.mpServer, "play.example.com or 203.0.113.7"], ["VICTORY_MP_NAME", T.mpName, "Jamie"], ["VICTORY_MP_ROOM", T.mpRoom, "beach-party"]]
-          .map(([key, triple, ph]) => settingRow(triple, restartBadge(), mpInput(key, ph))),
-        ...T.mpNotes.map((line) => h("p", { class: "faint" }, line))),
+        h("p", { class: "faint" }, T.mpMoved),
+        h("div", { class: "row spacer-top" },
+          h("button", { class: "btn", type: "button", onclick: () => go("multiplayer") }, icon("multiplayer"), T.mpOpen))),
       card(T.moneyCard, null, ...T.money.map((line) => h("p", { class: "faint" }, line))),
       card(T.keysCard, null,
         h("p", { class: "faint" }, T.keysLead),
@@ -4271,6 +4387,7 @@
 
   const PAGES = {
     trainer: pageTrainer,
+    multiplayer: pageMultiplayer,
     easy: pageEasy,
     graphics: pageGraphics,
     controls: pageControls,
@@ -4353,7 +4470,7 @@
     $("#settings-title").textContent = S.settings.title;
 
     const nav = $("#nav");
-    const GROUPS = [["game", ["easy", "graphics", "controls", "trainer", "bench", "help", "changelog"]], ["library", ["profile", "portwatch", "market", "captures", "activity"]], ["advanced", ["community", "engine", "cache", "advanced"]]];
+    const GROUPS = [["game", ["easy", "graphics", "controls", "trainer", "multiplayer", "bench", "help", "changelog"]], ["library", ["profile", "portwatch", "market", "captures", "activity"]], ["advanced", ["community", "engine", "cache", "advanced"]]];
     for (const [group, pages] of GROUPS) {
       nav.append(h("div", { class: "nav-group" }, S.navGroups[group]));
       for (const page of pages) {
@@ -4389,6 +4506,9 @@
       $("#home").replaceChildren(notice("bad", errText(e)));
       return;
     }
+
+    // OdysseyVI 1.1.3B52: the multiplayer name is the profile's (saved now if it wasn't).
+    if (syncMpName()) saveNow(false).catch(() => {});
 
     sound.init();
     renderAudio();

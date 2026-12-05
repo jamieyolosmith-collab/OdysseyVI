@@ -1,3 +1,20 @@
+# OdysseyVI 1.1.3B52 (beta)
+
+- **Server list.** The launcher has a new **Multiplayer** page listing every OdysseyVI server running,
+  each with its name, how many are playing (out of 32) and the delay to it. Click **Join** and that's
+  where you play next time the game starts. Servers on your home network show too, and a private server
+  can be added by its address.
+  - Every OdysseyVI server tells the OdysseyVI server list (141.98.157.46) it's running, every 20
+    seconds. It shows on the list within 20 seconds and drops off a minute after it stops.
+  - Name a server in `server-name.txt` in its folder. `--private` keeps one off the list.
+- **One game of 32 per server.** Rooms and room codes are gone: everyone on a server plays together,
+  up to 32 players (was 16 a room).
+- **Your name is your launcher profile's name.** The name box is gone from the launcher; rename your
+  profile to change what others see. The Trainer page's multiplayer box is replaced by a button to the
+  new page.
+- **Update everyone and the server:** multiplayer messages are now version 5. The list host
+  (141.98.157.46) must run B52 too for the list to fill.
+
 # OdysseyVI 1.1.3B51 (beta)
 
 - **Smoother players.** Each other player is drawn a tenth of a second behind, gliding between their

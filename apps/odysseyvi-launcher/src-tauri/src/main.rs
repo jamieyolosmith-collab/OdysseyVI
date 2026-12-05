@@ -7,6 +7,13 @@
 
 mod best;
 mod captures;
+// OdysseyVI 1.1.3B52: the multiplayer messages (shared with the trainer and the server) and the server
+// finder, for the server list.
+#[path = "../../../../crates/victory-loader/src/mp_proto.rs"]
+#[allow(dead_code)]
+mod proto;
+#[path = "../../../../crates/victory-loader/src/mp_find.rs"]
+mod mp_find;
 mod cli;
 mod discord;
 mod health;
@@ -422,6 +429,27 @@ async fn pick_exe(window: tauri::Window, label: String) -> Option<String> {
         .blocking_pick_file()
         .and_then(|f| f.into_path().ok())
         .map(|p| p.display().to_string())
+}
+
+/// OdysseyVI 1.1.3B52: the multiplayer servers: those on the OdysseyVI server list, those on the home
+/// network, and the addresses the player added; each with its name, players and delay.
+#[tauri::command]
+async fn mp_servers(extra: Vec<String>) -> R<Vec<serde_json::Value>> {
+    let search = mp_find::Search { extra: extra.into_iter().take(16).collect(), ..mp_find::Search::default() };
+    let found = tauri::async_runtime::spawn_blocking(move || mp_find::find(&search)).await.map_err(|e| e.to_string())?;
+    Ok(found
+        .into_iter()
+        .map(|f| {
+            serde_json::json!({
+                "name": f.name,
+                "address": f.address,
+                "players": f.players,
+                "max": f.max,
+                "ping": f.ping_ms,
+                "lan": f.lan,
+            })
+        })
+        .collect())
 }
 
 #[tauri::command]
@@ -1005,7 +1033,7 @@ fn lossless_start() -> R<()> {
 
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.1.3B51";
+const BUILD_NAME: &str = "OdysseyVI 1.1.3B52";
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -1463,6 +1491,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            mp_servers,
             trainer_info,
             trainer_download,
             pick_zip,

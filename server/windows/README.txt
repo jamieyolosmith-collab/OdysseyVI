@@ -1,12 +1,17 @@
 OdysseyVI multiplayer server for Windows
 ========================================
 
-Play together: everyone runs OdysseyVI with the trainer on, and in the launcher (Trainer page ->
-Multiplayer) puts this server's address and the same room code.
+Play together: everyone runs OdysseyVI with the trainer on, opens the launcher's Multiplayer page and
+joins this server from the list. Up to 32 players play together on one server.
+
+NAME IT
+  Put its name in server-name.txt in this folder (the first line; up to 32 letters), then start or
+  restart it. It shows in everyone's server list within 20 seconds. To keep it off the list, add
+  --private after odysseyvi-server.exe in Start-Server.cmd; friends then add it by its address.
 
 HOST ON YOUR OWN PC (easiest)
   1. Double-click Start-Server.cmd. Say Yes when Windows asks about the firewall (the first time only).
-  2. It shows the address to give out:
+  2. It shows on the list, and the addresses to give out if a friend can't see it:
        - you, playing on this same PC:   127.0.0.1
        - friends on your home network:   the 192.168... address it shows
        - friends anywhere else:          the internet address it shows. Your router must forward
@@ -29,11 +34,12 @@ ON A PC OR RENTED WINDOWS SERVER THAT STAYS ON
   Uninstall-Server.cmd (as administrator) removes either.
 
 Notes
-  - Up to 16 players a room; any room code works, and whoever types the same one plays together.
+  - Up to 32 players on a server. Everyone on it plays together.
   - Everyone needs the same OdysseyVI version.
   - It uses almost no CPU, and about 0.3 Mbit/s per player each way.
-  - The window also shows the room chat as it happens ("[room] Name: line") and when someone spawns
-    something.
-  - It only passes players' positions, chat and spawns between their trainers; it never talks to the
+  - The window also shows the chat as it happens ("Name: line"), when someone spawns something, and
+    when the server list sees a server.
+  - It only passes players' positions, chat and spawns between their trainers, and tells the
+    OdysseyVI server list (141.98.157.46) its name and how many are playing; it never talks to the
     game's own online services.
   - Another port: Start-Server.cmd 7800 (and put address:7800 in the launcher).

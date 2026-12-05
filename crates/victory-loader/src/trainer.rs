@@ -2326,11 +2326,11 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             }
         }
         Page::Multiplayer => {
-            let (status, room, server) = script::spawn::net::summary();
+            let (status, name, server) = script::spawn::net::summary();
             add("Status", (status, Pick::Nothing));
             if !server.is_empty() {
-                add("Room", (room, Pick::Nothing));
                 add("Server", (server, Pick::Nothing));
+                add("Playing as", (name, Pick::Nothing));
             }
             add("Connect again", (String::new(), Pick::Reconnect));
             add("Names over players", (on(script::spawn::net::show_names()), Pick::ShowNames));

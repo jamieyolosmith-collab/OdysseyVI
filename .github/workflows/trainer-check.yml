@@ -10,6 +10,10 @@ jobs:
       - uses: actions/checkout@v5
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            apps/odysseyvi-launcher/src-tauri -> target
       - name: Build the trainer engine
         run: cargo build --locked -p victory --features trainer
       - name: Test the trainer
@@ -18,3 +22,5 @@ jobs:
         run: cargo test --locked --manifest-path server/Cargo.toml
       - name: Test the menu card
         run: cargo test --locked -p victory-gpu menu
+      - name: Check the launcher (1.1.3B52: it now shares the multiplayer code)
+        run: cargo check --locked --manifest-path apps/odysseyvi-launcher/src-tauri/Cargo.toml

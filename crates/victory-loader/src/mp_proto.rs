@@ -10,12 +10,19 @@
 //! A text is a length byte and that many bytes (printable ASCII only, cut to its limit). Nothing here
 //! talks to any of the game's own online services: only to the server the players chose.
 //!
-//! How a session goes: the trainer sends [`Msg::Hello`] (room code, name) about once a second until the
+//! How a session goes: the trainer sends [`Msg::Hello`] (its player's name) about once a second until the
 //! server answers [`Msg::Welcome`] (its player number) or [`Msg::Refused`]. Then it sends its player's
-//! [`State`] 20 times a second; the server passes each one on at once to everyone else in the room
-//! ([`Msg::Other`]), and sends the room's [`Msg::Roster`] (numbers and names) every second and whenever
-//! someone comes or goes. [`Msg::Ping`] / [`Msg::Pong`] keep the line open and measure the delay. A
+//! [`State`] 20 times a second; the server passes each one on at once to everyone else on the server
+//! ([`Msg::Other`]), and sends its [`Msg::Roster`] (numbers and names) every second and whenever
+//! someone comes or goes. Since version 5 (1.1.3B52) a server is one game of up to [`MAX_PLAYERS`]; there
+//! are no rooms. [`Msg::Ping`] / [`Msg::Pong`] keep the line open and measure the delay. A
 //! player the server hasn't heard from for [`TIMEOUT_SECS`] is dropped; [`Msg::Bye`] leaves at once.
+//!
+//! The server list (version 5): anyone may ask a server about itself ([`Msg::InfoQuery`], answered with
+//! [`Msg::Info`]: its name and how many are playing). Each server tells the list host ([`LIST_HOST`]) about
+//! itself every 20 seconds ([`Msg::Announce`]); the launcher asks the list host for every server it knows
+//! ([`Msg::ListQuery`], answered with [`Msg::List`], 16 servers to a datagram), then asks each one about
+//! itself, which gives the delay too.
 //!
 //! Version 4 (1.1.3B51) adds room events ([`Event`]: chat lines, things spawned, spawns cleared): a trainer
 //! sends [`Msg::Event`] (three times, to get through a lost datagram) and the server passes it on to the rest
@@ -27,20 +34,43 @@ pub const MAGIC: [u8; 4] = *b"OVMP";
 /// The protocol's version: a server and trainer of different versions refuse each other. 2 (1.1.3B47):
 /// states carry velocity and the vehicle's tilt, so the others' walking and driving can be drawn. 3
 /// (1.1.3B49): states carry the game clock and weather, so the room shares one time of day. 4 (1.1.3B51):
-/// states carry the weapon, where it's aimed, shots fired and the vehicle's condition; room events.
-pub const VERSION: u8 = 4;
+/// states carry the weapon, where it's aimed, shots fired and the vehicle's condition; room events. 5
+/// (1.1.3B52): one game of 32 a server (no rooms), and the server list.
+pub const VERSION: u8 = 5;
 /// The server's port unless set otherwise.
 pub const PORT: u16 = 7788;
-/// The most players in one room.
-pub const ROOM_MAX: usize = 16;
-/// The longest name and room code.
+/// The most players on one server.
+pub const MAX_PLAYERS: usize = 32;
+/// Where every server tells the server list about itself, and where the launcher asks for it (the
+/// OdysseyVI project's own list host).
+pub const LIST_HOST: &str = "141.98.157.46:7788";
+/// Seconds between a server's announcements, and how long the list keeps a server it hasn't heard from.
+pub const ANNOUNCE_SECS: u64 = 20;
+pub const LISTED_SECS: u64 = 70;
+/// The most servers in one list datagram, and the longest server name.
+pub const LIST_CHUNK: usize = 16;
+pub const SERVER_NAME_MAX: usize = 32;
+/// The longest player name.
 pub const NAME_MAX: usize = 24;
 /// The longest chat line.
 pub const CHAT_MAX: usize = 120;
 /// Seconds without a word before a player is dropped.
 pub const TIMEOUT_SECS: u64 = 10;
-/// The biggest message: a full roster.
-pub const MAX_DATAGRAM: usize = 6 + 1 + ROOM_MAX * (2 + 1 + NAME_MAX);
+/// The biggest message: a full roster or a full list datagram, whichever is bigger.
+const ROSTER_LEN: usize = 6 + 1 + MAX_PLAYERS * (2 + 1 + NAME_MAX);
+const LIST_LEN: usize = 6 + 8 + 1 + LIST_CHUNK * (4 + 2 + 1 + SERVER_NAME_MAX + 1 + 1);
+pub const MAX_DATAGRAM: usize = if ROSTER_LEN > LIST_LEN { ROSTER_LEN } else { LIST_LEN };
+
+/// A server in the list: where (its IPv4 address and port; 0.0.0.0 is the list host itself), its name,
+/// and how many are playing of how many it takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub ip: [u8; 4],
+    pub port: u16,
+    pub name: String,
+    pub players: u8,
+    pub max: u8,
+}
 
 /// One player's character as the others draw it. In a vehicle, the position, heading, velocity and
 /// rotation are the vehicle's.
@@ -133,8 +163,8 @@ pub fn clean_chat(text: &str) -> String {
 /// One message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
-    /// Trainer -> server: join this room as this name. `game` is the game's build stamp (0: unknown).
-    Hello { room: String, name: String, game: u32 },
+    /// Trainer -> server: join as this name. `game` is the game's build stamp (0: unknown).
+    Hello { name: String, game: u32 },
     /// Server -> trainer: joined, as this player number; how many are in the room.
     Welcome { id: u16, players: u8 },
     /// Server -> trainer: not joined, and why.
@@ -154,6 +184,16 @@ pub enum Msg {
     Event(Event),
     /// Server -> trainer: something happened to another player (version 4).
     Relay(Event),
+    /// Anyone -> server: tell me about yourself (answered with the same number) (version 5).
+    InfoQuery(u64),
+    /// Server -> anyone: its name and players (version 5).
+    Info { t: u64, name: String, players: u8, max: u8 },
+    /// Server -> list host: I'm here, on this port (version 5).
+    Announce { name: String, port: u16, players: u8, max: u8 },
+    /// Launcher -> list host: every server you know (version 5).
+    ListQuery(u64),
+    /// List host -> launcher: some of them (up to [`LIST_CHUNK`]; several datagrams for more).
+    List { t: u64, servers: Vec<Listed> },
 }
 
 const HELLO: u8 = 1;
@@ -167,6 +207,24 @@ const PING: u8 = 8;
 const PONG: u8 = 9;
 const EVENT: u8 = 10;
 const RELAY: u8 = 11;
+const INFO_QUERY: u8 = 12;
+const INFO: u8 = 13;
+const ANNOUNCE: u8 = 14;
+const LIST_QUERY: u8 = 15;
+const LIST: u8 = 16;
+
+/// A server's name as it is sent: printable ASCII and spaces, trimmed, at most [`SERVER_NAME_MAX`] bytes;
+/// "OdysseyVI server" when that leaves nothing.
+pub fn clean_server_name(text: &str) -> String {
+    let t = text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(SERVER_NAME_MAX).collect::<String>().trim().to_string();
+    if t.is_empty() { "OdysseyVI server".to_string() } else { t }
+}
+
+fn put_server_name(out: &mut Vec<u8>, text: &str) {
+    let t = clean_server_name(text);
+    out.push(t.len() as u8);
+    out.extend_from_slice(t.as_bytes());
+}
 const WHAT_CHAT: u8 = 1;
 const WHAT_SPAWN: u8 = 2;
 const WHAT_UNSPAWN: u8 = 3;
@@ -232,9 +290,8 @@ impl Msg {
         out.extend_from_slice(&MAGIC);
         out.push(VERSION);
         match self {
-            Msg::Hello { room, name, game } => {
+            Msg::Hello { name, game } => {
                 out.push(HELLO);
-                put_text(&mut out, room);
                 put_text(&mut out, name);
                 out.extend_from_slice(&game.to_le_bytes());
             }
@@ -259,7 +316,7 @@ impl Msg {
             }
             Msg::Roster(players) => {
                 out.push(ROSTER);
-                let n = players.len().min(ROOM_MAX);
+                let n = players.len().min(MAX_PLAYERS);
                 out.push(n as u8);
                 for (id, name) in &players[..n] {
                     out.extend_from_slice(&id.to_le_bytes());
@@ -283,6 +340,41 @@ impl Msg {
                 out.push(RELAY);
                 put_event(&mut out, e);
             }
+            Msg::InfoQuery(t) => {
+                out.push(INFO_QUERY);
+                out.extend_from_slice(&t.to_le_bytes());
+            }
+            Msg::Info { t, name, players, max } => {
+                out.push(INFO);
+                out.extend_from_slice(&t.to_le_bytes());
+                put_server_name(&mut out, name);
+                out.push(*players);
+                out.push(*max);
+            }
+            Msg::Announce { name, port, players, max } => {
+                out.push(ANNOUNCE);
+                put_server_name(&mut out, name);
+                out.extend_from_slice(&port.to_le_bytes());
+                out.push(*players);
+                out.push(*max);
+            }
+            Msg::ListQuery(t) => {
+                out.push(LIST_QUERY);
+                out.extend_from_slice(&t.to_le_bytes());
+            }
+            Msg::List { t, servers } => {
+                out.push(LIST);
+                out.extend_from_slice(&t.to_le_bytes());
+                let n = servers.len().min(LIST_CHUNK);
+                out.push(n as u8);
+                for s in &servers[..n] {
+                    out.extend_from_slice(&s.ip);
+                    out.extend_from_slice(&s.port.to_le_bytes());
+                    put_server_name(&mut out, &s.name);
+                    out.push(s.players);
+                    out.push(s.max);
+                }
+            }
         }
         out
     }
@@ -294,14 +386,14 @@ impl Msg {
             return None;
         }
         let msg = match r.u8()? {
-            HELLO => Msg::Hello { room: r.text()?, name: r.text()?, game: r.u32()? },
+            HELLO => Msg::Hello { name: r.text()?, game: r.u32()? },
             WELCOME => Msg::Welcome { id: r.u16()?, players: r.u8()? },
             REFUSED => Msg::Refused { reason: r.text()? },
             STATE => Msg::State(r.state()?),
             OTHER => Msg::Other(r.state()?),
             ROSTER => {
                 let n = usize::from(r.u8()?);
-                if n > ROOM_MAX {
+                if n > MAX_PLAYERS {
                     return None;
                 }
                 let mut players = Vec::with_capacity(n);
@@ -315,6 +407,23 @@ impl Msg {
             PONG => Msg::Pong(r.u64()?),
             EVENT => Msg::Event(r.event()?),
             RELAY => Msg::Relay(r.event()?),
+            INFO_QUERY => Msg::InfoQuery(r.u64()?),
+            INFO => Msg::Info { t: r.u64()?, name: r.server_name()?, players: r.u8()?, max: r.u8()? },
+            ANNOUNCE => Msg::Announce { name: r.server_name()?, port: r.u16()?, players: r.u8()?, max: r.u8()? },
+            LIST_QUERY => Msg::ListQuery(r.u64()?),
+            LIST => {
+                let t = r.u64()?;
+                let n = usize::from(r.u8()?);
+                if n > LIST_CHUNK {
+                    return None;
+                }
+                let mut servers = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let ip: [u8; 4] = r.take(4)?.try_into().ok()?;
+                    servers.push(Listed { ip, port: r.u16()?, name: r.server_name()?, players: r.u8()?, max: r.u8()? });
+                }
+                Msg::List { t, servers }
+            }
             _ => return None,
         };
         // Nothing left over: a datagram is one message.
@@ -355,6 +464,10 @@ impl<'a> Reader<'a> {
         let raw = self.take(n)?;
         let t = std::str::from_utf8(raw).ok()?;
         t.chars().all(|c| c.is_ascii_graphic() || c == ' ').then(|| t.to_string())
+    }
+    fn server_name(&mut self) -> Option<String> {
+        let t = self.text()?;
+        (!t.is_empty() && t.len() <= SERVER_NAME_MAX).then_some(t)
     }
     fn state(&mut self) -> Option<State> {
         let start = self.at;
@@ -450,7 +563,7 @@ mod tests {
     #[test]
     fn every_message_goes_and_comes_back_the_same() {
         let all = [
-            Msg::Hello { room: "beach-party".into(), name: "Jamie".into(), game: 1_794_606_036 },
+            Msg::Hello { name: "Jamie".into(), game: 1_794_606_036 },
             Msg::Welcome { id: 9, players: 2 },
             Msg::Refused { reason: "The room is full".into() },
             Msg::State(sample()),
@@ -467,6 +580,17 @@ mod tests {
                 what: What::Spawn { kind: SPAWN_VEHICLE, model: 0x1234_5678_9ABC_DEF0, x: 1.0, y: 2.0, z: 3.0, heading: 0.5 },
             }),
             Msg::Event(Event { from: 0, n: u32::MAX, what: What::Unspawn }),
+            Msg::InfoQuery(5),
+            Msg::Info { t: 5, name: "Jamie's server".into(), players: 3, max: 32 },
+            Msg::Announce { name: "x".repeat(SERVER_NAME_MAX), port: 7788, players: 0, max: 32 },
+            Msg::ListQuery(9),
+            Msg::List {
+                t: 9,
+                servers: (0..LIST_CHUNK as u8)
+                    .map(|n| Listed { ip: [10, 0, 0, n], port: 7788, name: "y".repeat(SERVER_NAME_MAX), players: n, max: 32 })
+                    .collect(),
+            },
+            Msg::Roster((0..MAX_PLAYERS as u16).map(|n| (n, "z".repeat(NAME_MAX))).collect()),
         ];
         for m in all {
             let bytes = m.encode();
@@ -498,6 +622,13 @@ mod tests {
         let long = Msg::Event(Event { from: 0, n: 1, what: What::Chat("z".repeat(500)) }).encode();
         assert!(long.len() <= MAX_DATAGRAM);
         assert!(matches!(Msg::decode(&long), Some(Msg::Event(Event { what: What::Chat(t), .. })) if t.len() == CHAT_MAX));
+    }
+
+    #[test]
+    fn server_names_are_plain_short_and_never_empty() {
+        assert_eq!(clean_server_name("  Jamie's \u{1}server "), "Jamie's server");
+        assert_eq!(clean_server_name("").as_str(), "OdysseyVI server");
+        assert_eq!(clean_server_name(&"s".repeat(80)).len(), SERVER_NAME_MAX);
     }
 
     #[test]

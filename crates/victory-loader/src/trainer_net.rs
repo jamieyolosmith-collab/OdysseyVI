@@ -1,8 +1,8 @@
 //! OdysseyVI 1.1.3B46-B47: multiplayer, the trainer's side.
 //!
-//! Off unless the launcher sets a server (`VICTORY_MP_SERVER=host` or `host:port`, with
-//! `VICTORY_MP_NAME` and `VICTORY_MP_ROOM`). Then a thread of ours talks to that server (and nothing else)
-//! over UDP ([`proto`]): it joins the room, sends this player's character 20 times a second, and keeps the
+//! Off unless the launcher sets a server (`VICTORY_MP_SERVER=host` or `host:port`, picked from its server
+//! list, and `VICTORY_MP_NAME`, the launcher profile's name). Then a thread of ours talks to that server
+//! (and nothing else) over UDP ([`proto`]): it joins (1.1.3B52: one game of up to 32 a server), sends this player's character 20 times a second, and keeps the
 //! latest of everyone else's. Each script frame ([`frame`]) hands it this player's character, and draws
 //! each other player as a person of their model where they are: made once (a job), then moved there every
 //! frame, smoothly when near, at once when far.
@@ -34,7 +34,6 @@ use super::{JOBS, Job, exists, heading, id, load_model, make_person, model_done}
 pub(crate) struct Config {
     pub server: String,
     pub name: String,
-    pub room: String,
 }
 
 /// The server's address with its port (the default one if none is given).
@@ -51,8 +50,7 @@ pub(crate) fn with_port(server: &str) -> String {
 fn config() -> Option<Config> {
     let server = std::env::var("VICTORY_MP_SERVER").ok().filter(|s| !s.trim().is_empty())?;
     let name = std::env::var("VICTORY_MP_NAME").map(|n| proto::clean(&n)).ok().filter(|n| !n.is_empty()).unwrap_or_else(|| "Player".into());
-    let room = std::env::var("VICTORY_MP_ROOM").map(|r| proto::clean(&r)).ok().filter(|r| !r.is_empty()).unwrap_or_else(|| "odyssey".into());
-    Some(Config { server: with_port(&server), name, room })
+    Some(Config { server: with_port(&server), name })
 }
 
 /// How the connection stands.
@@ -125,7 +123,7 @@ fn shared() -> std::sync::MutexGuard<'static, Shared> {
 /// At install: with a server set, the network thread starts.
 pub(crate) fn start() {
     let Some(cfg) = config() else { return };
-    log(&format!("multiplayer: {} in room {} on {}", cfg.name, cfg.room, cfg.server));
+    log(&format!("multiplayer: {} on {}", cfg.name, cfg.server));
     {
         let mut s = shared();
         s.status = Status::Connecting;
@@ -144,7 +142,7 @@ pub(crate) fn reconnect() -> String {
     "Connecting again…".into()
 }
 
-/// For the menu: status, room and server, this player's number, the delay.
+/// For the menu: status, this player's name, and the server.
 pub(crate) fn summary() -> (String, String, String) {
     let s = shared();
     let status = match &s.status {
@@ -157,8 +155,8 @@ pub(crate) fn summary() -> (String, String, String) {
         Status::Refused(why) => format!("Refused: {why}"),
         Status::Lost => "Lost the server: trying again".to_string(),
     };
-    let (room, server) = s.config.as_ref().map_or((String::new(), String::new()), |c| (c.room.clone(), c.server.clone()));
-    (status, room, server)
+    let (name, server) = s.config.as_ref().map_or((String::new(), String::new()), |c| (c.name.clone(), c.server.clone()));
+    (status, name, server)
 }
 
 /// For the menu: the other players (number, name, where they are, if known).
@@ -194,7 +192,7 @@ pub(crate) fn world_host() -> String {
     }
     let host = host_of(s.my_id, s.remotes.keys().copied());
     if host == s.my_id {
-        "You (first in the room)".into()
+        "You (first to join)".into()
     } else {
         s.remotes.get(&host).map_or_else(|| format!("Player {host}"), |r| r.name.clone())
     }
@@ -339,7 +337,7 @@ fn net_main(cfg: Config) {
         };
         if !joined && now >= wait_until && last_hello.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1)) {
             last_hello = Some(now);
-            let hello = Msg::Hello { room: cfg.room.clone(), name: cfg.name.clone(), game: 0 };
+            let hello = Msg::Hello { name: cfg.name.clone(), game: 0 };
             let _ = socket.send_to(&hello.encode(), at);
         }
         if joined {
@@ -405,10 +403,10 @@ fn net_main(cfg: Config) {
             match msg {
                 Msg::Welcome { id, players } => {
                     if !joined {
-                        log(&format!("multiplayer: joined room {} as player {id} ({players} in the room)", cfg.room));
+                        log(&format!("multiplayer: joined as player {id} ({players} of {} playing)", proto::MAX_PLAYERS));
                         if !victory_core::chat::enabled() {
                             victory_core::chat::set_enabled(true);
-                            victory_core::chat::push("", &format!("In room {}: press T to chat", cfg.room), false);
+                            victory_core::chat::push("", "Joined: press T to chat", false);
                         }
                     }
                     joined = true;
@@ -465,7 +463,15 @@ fn net_main(cfg: Config) {
                     let _ = socket.send_to(&Msg::Pong(t).encode(), at);
                 }
                 Msg::Relay(e) => take_event(e),
-                Msg::Hello { .. } | Msg::State(_) | Msg::Bye | Msg::Event(_) => {}
+                Msg::Hello { .. }
+                | Msg::State(_)
+                | Msg::Bye
+                | Msg::Event(_)
+                | Msg::InfoQuery(_)
+                | Msg::Info { .. }
+                | Msg::Announce { .. }
+                | Msg::ListQuery(_)
+                | Msg::List { .. } => {}
             }
         }
     }
@@ -1724,7 +1730,7 @@ mod tests {
         // A stand-in server on this machine: answers the hello, then passes on a state as another player's.
         let server = UdpSocket::bind("127.0.0.1:0").unwrap();
         server.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        let cfg = Config { server: server.local_addr().unwrap().to_string(), name: "Test".into(), room: "r".into() };
+        let cfg = Config { server: server.local_addr().unwrap().to_string(), name: "Test".into() };
         ACTIVE.store(true, Ordering::Relaxed);
         std::thread::spawn(move || net_main(cfg));
         let mut buf = [0u8; 2048];
