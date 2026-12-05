@@ -1317,6 +1317,7 @@ pub(crate) fn frame(me: Thing) {
             if !a.dead {
                 a.dead = true;
                 super::super::set(super::super::id::INVINCIBLE, a.person, false);
+                super::super::set(super::super::id::CAN_BE_HURT, a.person, true);
                 call(SET_HEALTH, &with(a.person, &[i(0), 0, 0, b(false), b(false)]));
                 log(&format!("multiplayer: player {id} died"));
             }
