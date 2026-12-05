@@ -1,3 +1,15 @@
+# OdysseyVI 1.1.3B45 (beta)
+
+- **Far-away cars.**
+  - World → **"Remove cars that appear far away"**: every second, cars found 40 to 400 m from you are
+    removed with their drivers. It leaves alone your own car, your bodyguards', anything a mission or
+    script keeps, and anything a player drives.
+  - With the launcher's **No traffic** on, the parked-car makers across the whole map are now also turned
+    off every two seconds (the game's own "vehicle makers in an area" command).
+  - Experimental → **"Count the cars around me (to 400 m)"** says how many real cars there are at each
+    distance (and puts each in log.txt). If far-away cars show on screen but this finds none, they're only
+    drawn, not real cars, and that tells us where to look next.
+
 # OdysseyVI 1.1.3B44 (beta)
 
 More from the community's trainers, mostly Kerosene's (credits below). Untested in the running game

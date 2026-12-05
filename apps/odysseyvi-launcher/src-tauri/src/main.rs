@@ -1005,7 +1005,7 @@ fn lossless_start() -> R<()> {
 
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.1.3B44";
+const BUILD_NAME: &str = "OdysseyVI 1.1.3B45";
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)

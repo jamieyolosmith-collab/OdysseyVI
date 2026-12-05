@@ -2428,6 +2428,8 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Everyone runs away", hold(script::Held::EveryoneFlees));
             add("Gravity", next(script::Choice::Gravity));
             add("Clear the area (50 m)", act(script::Act::ClearArea));
+            // OdysseyVI 1.1.3B45.
+            add("Remove cars that appear far away", hold(script::Held::ClearFarCars));
         }
         Page::Hook => {
             let n = NATIVES.get().map_or(0, |m| m.len());
@@ -2441,6 +2443,8 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
                 add(&format!("Game cheat {n} (unknown: save first)"), ("Run".to_string(), Pick::Ask(Request::Cheat(n))));
             }
             add("Traffic test switches (distant cars)", go(Page::PopTest));
+            // OdysseyVI 1.1.3B45: are the far-away cars real cars? (counts, and each in the log)
+            add("Count the cars around me (to 400 m)", (String::new(), Pick::Job(script::spawn::Job::FindFarCars)));
         }
     }
     out

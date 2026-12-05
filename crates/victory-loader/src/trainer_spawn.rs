@@ -94,16 +94,19 @@ mod id {
     pub const RUNNING: u64 = 0xE890_D75D_3AD7_9003; // (person) -> bool
     pub const WALKING: u64 = 0xD464_F8E5_21B3_E7B4; // (person) -> bool
     pub const PUSH: u64 = 0xCCC0_F63B_0EA1_70A2; // (entity, int, vector, vector, int, bool x5)
+    /// OdysseyVI 1.1.3B45: the parked-car makers in a box on or off.
+    pub const CAR_MAKERS_IN_AREA: u64 = 0x62AF_3F33_444E_CB04; // (corner, corner, bool, bool)
+    pub const CLOSEST_VEHICLE: u64 = 0xC9BA_E7E4_AD0B_A2FC; // (position, float, model, int) -> vehicle
 
     /// Every number above, for the check that they are all in the executable.
-    pub const ALL: [u64; 56] = [
+    pub const ALL: [u64; 58] = [
         CREATE_PERSON, GIVE_ITEM, BECOME, REQUEST_MODEL, MODEL_LOADED, MODEL_DONE, IS_PERSON_MODEL, EXISTS,
         IS_A_PERSON, IS_A_VEHICLE, IS_A_PLAYER, HEADING, SET_HEADING, HEALTH, SET_MAX_HEALTH, MAX_HEALTH, KEEP,
         DELETE_PERSON, DELETE_VEHICLE, DELETE_ENTITY, IN_SEAT, IS_VISIBLE, IS_DEAD, SET_POSITION_EXACT,
         CLOSEST_PERSON, IS_MISSION_ENTITY, IS_HUMAN, IS_WEAPON, HAS_WEAPON, AMMO_TYPE, MAX_AMMO, SET_AMMO,
         HOLD_WEAPON, WEAPON_GROUP, REFILL, WEAPON_SET, SIDE, SET_SIDE, GROUP_OF, JOIN_GROUP, GROUP_TELEPORT,
         ACCURACY, SEAT_FREE, INTO_VEHICLE, SCENARIO, CLEAR_TASKS, ON_FOOT, IN_AIR, RAGDOLL, SWIMMING, CLIMBING,
-        FALLING, SPRINTING, RUNNING, WALKING, PUSH,
+        FALLING, SPRINTING, RUNNING, WALKING, PUSH, CAR_MAKERS_IN_AREA, CLOSEST_VEHICLE,
     ];
 }
 
@@ -137,6 +140,9 @@ pub(crate) enum Job {
     /// Play the animation of this number in [`anims::ANIMATIONS`].
     Animate(u16),
     StopAnimation,
+    /// OdysseyVI 1.1.3B45: count the cars around the player out to 400 m (to tell whether the far-away
+    /// ones are real cars or only drawn).
+    FindFarCars,
 }
 
 static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
@@ -1136,6 +1142,112 @@ fn stop_animation() -> String {
 }
 
 // ---------------------------------------------------------------------------------------------------------
+// Far-away cars (OdysseyVI 1.1.3B45).
+
+/// The distances the cars around the player are looked for at, and the directions (eight each).
+const FAR_RINGS: [f32; 5] = [60.0, 120.0, 200.0, 300.0, 400.0];
+
+/// The cars around the player found by asking for the closest car to points on rings around them: each
+/// with how far it is.
+fn cars_around(me: Thing) -> Vec<(Thing, f32)> {
+    let here = position(me);
+    let mut out: Vec<(Thing, f32)> = Vec::new();
+    for r in FAR_RINGS {
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            let [p0, p1] = cells(v3(here.x + r * a.cos(), here.y + r * a.sin(), here.z));
+            let v = thing(call(id::CLOSEST_VEHICLE, &[p0, p1, f(r * 0.45), 0, i(70)]));
+            if !exists(v) || out.iter().any(|o| o.0 == v) {
+                continue;
+            }
+            let at = position(v);
+            let d = ((at.x - here.x).powi(2) + (at.y - here.y).powi(2) + (at.z - here.z).powi(2)).sqrt();
+            out.push((v, d));
+        }
+    }
+    out
+}
+
+/// Whether a car is one to leave alone: the player's, a bodyguard's ride, one a mission or script keeps,
+/// one a player drives.
+fn keep_car(v: Thing, mine: Thing) -> bool {
+    if v == mine || yes(call(id::IS_MISSION_ENTITY, &with(v, &[]))) {
+        return true;
+    }
+    let driver = thing(call(id::IN_SEAT, &with(v, &[i(-1)])));
+    exists(driver) && (yes(call(id::IS_A_PLAYER, &with(driver, &[]))) || GUARDS.lock().unwrap_or_else(|e| e.into_inner()).contains(&driver))
+}
+
+fn find_far_cars() -> String {
+    let me = me();
+    let mine = vehicle_of(me);
+    let cars = cars_around(me);
+    let kept = cars.iter().filter(|c| keep_car(c.0, mine)).count();
+    let mut bands = [0usize; 5];
+    for (_, d) in &cars {
+        let band = FAR_RINGS.iter().position(|r| *d <= *r + 50.0).unwrap_or(FAR_RINGS.len() - 1);
+        bands[band] += 1;
+    }
+    let line = format!(
+        "{} cars found ({kept} kept by a mission or you): within 110 m {}, 170 m {}, 250 m {}, 350 m {}, further {}",
+        cars.len(),
+        bands[0],
+        bands[1],
+        bands[2],
+        bands[3],
+        bands[4]
+    );
+    for (v, d) in &cars {
+        log(&format!("far cars: {:.0} m, model {:#018x}", d, call(super::id::MODEL, &with(*v, &[]))[0]));
+    }
+    line
+}
+
+/// Every frame (not a job): with "Remove cars that appear far away" on, every second, the cars found beyond
+/// 40 m that nothing needs are removed (with their drivers); with the launcher's No traffic on, every two
+/// seconds the parked-car makers across the whole map are turned off too.
+pub(super) fn far_cars_frame(me: Thing) {
+    static NEXT: Mutex<Option<Instant>> = Mutex::new(None);
+    static MAKERS: Mutex<Option<Instant>> = Mutex::new(None);
+    let now = Instant::now();
+    if super::pop_off_traffic() {
+        let mut next = MAKERS.lock().unwrap_or_else(|e| e.into_inner());
+        if next.is_none_or(|t| now >= t) {
+            *next = Some(now + Duration::from_secs(2));
+            let [a0, a1] = cells(v3(-20_000.0, -20_000.0, -1_000.0));
+            let [b0, b1] = cells(v3(20_000.0, 20_000.0, 3_000.0));
+            call(id::CAR_MAKERS_IN_AREA, &[a0, a1, b0, b1, b(false), b(false)]);
+        }
+    }
+    if !super::held(super::Held::ClearFarCars) || BUSY.load(Ordering::Relaxed) {
+        return;
+    }
+    let mut next = NEXT.lock().unwrap_or_else(|e| e.into_inner());
+    if next.is_some_and(|t| now < t) {
+        return;
+    }
+    *next = Some(now + Duration::from_secs(1));
+    drop(next);
+    let mine = vehicle_of(me);
+    let mut removed = 0;
+    for (v, d) in cars_around(me) {
+        if d < 40.0 || keep_car(v, mine) {
+            continue;
+        }
+        let driver = thing(call(id::IN_SEAT, &with(v, &[i(-1)])));
+        if exists(driver) && !yes(call(id::IS_MISSION_ENTITY, &with(driver, &[]))) {
+            delete(driver);
+        }
+        if delete(v) {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        log(&format!("far cars: removed {removed}"));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------
 // Run speed (Kerosene's: the move rate is capped at 1.15 by the game; a small forward push does the rest).
 
 /// Every frame with a run speed above normal.
@@ -1206,6 +1318,7 @@ fn run(job: Job) -> String {
         Job::Dismiss => dismiss(),
         Job::Animate(n) => animate(n),
         Job::StopAnimation => stop_animation(),
+        Job::FindFarCars => find_far_cars(),
     }
 }
 
@@ -1248,10 +1361,10 @@ mod tests {
         assert!(people::PEOPLE.iter().all(|p| super::super::model_key(p.1) == p.0));
         assert!(weapons::WEAPONS.len() > 200 && weapons::WEAPONS.iter().all(|w| w.0 != 0x5595_784F));
         assert!(anims::ANIMATIONS.iter().all(|a| usize::from(a.1) < anims::GROUPS.len()));
-        assert_eq!(id::ALL.len(), 56);
+        assert_eq!(id::ALL.len(), 58);
         let mut ids = id::ALL.to_vec();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), 56);
+        assert_eq!(ids.len(), 58);
     }
 }

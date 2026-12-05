@@ -447,10 +447,12 @@ pub(super) enum Held {
     FreeCam,
     /// OdysseyVI 1.1.3B44: position and speed on screen while the menu is closed (the menu's own card).
     ShowHud,
+    /// OdysseyVI 1.1.3B45: cars that turn up away from the player removed (ones nobody's mission needs).
+    ClearFarCars,
     GetInSpawned,
 }
 
-const HELD: usize = 23;
+const HELD: usize = 24;
 static HOLDS: [AtomicBool; HELD] = [const { AtomicBool::new(false) }; HELD];
 /// "Get in after spawning" is on to start with (Kerosene's default), so it has its own.
 static GET_IN: AtomicBool = AtomicBool::new(true);
@@ -846,6 +848,7 @@ fn frame_work() {
     // OdysseyVI 1.1.3B44: the weapons read once, the borrowed person kept up with, and the jobs.
     spawn::validate_weapons();
     spawn::transform_frame(me);
+    spawn::far_cars_frame(me);
     spawn::run_jobs();
 }
 
@@ -1172,6 +1175,11 @@ fn every_half_second(me: Thing) {
 }
 
 /// A switch turned off: what it held is let go.
+/// Whether the launcher's No traffic is on (OdysseyVI 1.1.3B45).
+fn pop_off_traffic() -> bool {
+    super::POP_OFF.load(Ordering::Relaxed) & super::POP_TRAFFIC != 0
+}
+
 fn turned_off(n: usize, me: Thing) {
     let is_it = |h: Held| h as usize == n;
     if is_it(Held::PoliceIgnore) {
