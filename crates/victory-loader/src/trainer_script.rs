@@ -25,6 +25,10 @@ use std::time::{Duration, Instant};
 
 use super::{Context, log, out_dir, read_bytes, read_u32, set_status};
 
+// OdysseyVI 1.1.3B44: making people, becoming them, weapons, bodyguards, animations (jobs over frames).
+#[path = "trainer_spawn.rs"]
+pub(crate) mod spawn;
+
 /// The switch that turns these features off (`=0`).
 pub(super) const ENV: &str = "VICTORY_TRAINER_SCRIPT";
 
@@ -336,6 +340,49 @@ pub(super) fn joaat(name: &str) -> u32 {
     h.wrapping_add(h << 15)
 }
 
+/// A model's 64-bit key: the low 64 bits of MurmurHash3 x64-128 (seed 0) of its lower-case name (as MandyMenu
+/// and Kerosene work it out; the title's own cheat models check it).
+pub(super) fn model_key(name: &str) -> u64 {
+    const C1: u64 = 0x87c3_7b91_1142_53d5;
+    const C2: u64 = 0x4cf5_ad43_2745_937f;
+    let fmix = |mut k: u64| {
+        k ^= k >> 33;
+        k = k.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        k ^= k >> 33;
+        k = k.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+        k ^ (k >> 33)
+    };
+    let data = name.to_ascii_lowercase().into_bytes();
+    let (mut h1, mut h2) = (0u64, 0u64);
+    let mut blocks = data.chunks_exact(16);
+    for block in &mut blocks {
+        let k1 = u64::from_le_bytes(block[..8].try_into().unwrap_or_default());
+        let k2 = u64::from_le_bytes(block[8..].try_into().unwrap_or_default());
+        h1 ^= k1.wrapping_mul(C1).rotate_left(31).wrapping_mul(C2);
+        h1 = h1.rotate_left(27).wrapping_add(h2).wrapping_mul(5).wrapping_add(0x52dc_e729);
+        h2 ^= k2.wrapping_mul(C2).rotate_left(33).wrapping_mul(C1);
+        h2 = h2.rotate_left(31).wrapping_add(h1).wrapping_mul(5).wrapping_add(0x3849_5ab5);
+    }
+    let tail = blocks.remainder();
+    let mut padded = [0u8; 16];
+    padded[..tail.len()].copy_from_slice(tail);
+    let k1 = u64::from_le_bytes(padded[..8].try_into().unwrap_or_default());
+    let k2 = u64::from_le_bytes(padded[8..].try_into().unwrap_or_default());
+    if tail.len() > 8 {
+        h2 ^= k2.wrapping_mul(C2).rotate_left(33).wrapping_mul(C1);
+    }
+    if !tail.is_empty() {
+        h1 ^= k1.wrapping_mul(C1).rotate_left(31).wrapping_mul(C2);
+    }
+    h1 ^= data.len() as u64;
+    h2 ^= data.len() as u64;
+    h1 = h1.wrapping_add(h2);
+    h2 = h2.wrapping_add(h1);
+    h1 = fmix(h1);
+    h2 = fmix(h2);
+    h1.wrapping_add(h2)
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // What the menu asks for, what the switches hold, and the choices.
 
@@ -395,10 +442,15 @@ pub(super) enum Held {
     EveryoneFlees,
     PcClock,
     KeepWeather,
+    /// OdysseyVI 1.1.3B44: a free camera (Kerosene's no-clip one: you're hidden while it flies, and put back
+    /// where you started when it's turned off).
+    FreeCam,
+    /// OdysseyVI 1.1.3B44: position and speed on screen while the menu is closed (the menu's own card).
+    ShowHud,
     GetInSpawned,
 }
 
-const HELD: usize = 21;
+const HELD: usize = 23;
 static HOLDS: [AtomicBool; HELD] = [const { AtomicBool::new(false) }; HELD];
 /// "Get in after spawning" is on to start with (Kerosene's default), so it has its own.
 static GET_IN: AtomicBool = AtomicBool::new(true);
@@ -435,7 +487,9 @@ pub(super) enum Choice {
 const CHOICES: usize = 9;
 static CHOSEN: [AtomicU8; CHOICES] = [const { AtomicU8::new(0) }; CHOICES];
 
-const RUN: [(&str, f32); 6] = [("Normal", 1.0), ("x1.25", 1.25), ("x1.5", 1.5), ("x2", 2.0), ("x2.5", 2.5), ("x3", 3.0)];
+/// OdysseyVI 1.1.3B44: up to x1.5 (Kerosene found the game drops a move rate above 1.15, which B43's x1.25
+/// to x3 asked for; the rest is a small push, [`spawn::run_boost`]).
+const RUN: [(&str, f32); 6] = [("Normal", 1.0), ("x1.1", 1.1), ("x1.2", 1.2), ("x1.3", 1.3), ("x1.4", 1.4), ("x1.5", 1.5)];
 const POWER: [(&str, f32); 6] = [("Normal", 1.0), ("x2", 2.0), ("x5", 5.0), ("x10", 10.0), ("x25", 25.0), ("x50", 50.0)];
 const AMOUNT: [(&str, f32); 7] =
     [("Normal", 1.0), ("None", 0.0), ("x0.25", 0.25), ("x0.5", 0.5), ("x0.75", 0.75), ("x1.5", 1.5), ("x2", 2.0)];
@@ -574,7 +628,7 @@ pub(super) unsafe fn hook(base: usize, checks: &HashMap<u64, usize>) -> Result<(
     use windows_sys::Win32::System::Diagnostics::Debug::FlushInstructionCache;
     use windows_sys::Win32::System::Memory::{PAGE_EXECUTE_READWRITE, VirtualProtect};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
-    for needed in id::ALL {
+    for &needed in id::ALL.iter().chain(spawn::all_ids()) {
         if entry(needed).is_none() {
             log(&format!("script: command {needed:#018x} not found (what uses it does nothing)"));
         }
@@ -716,6 +770,8 @@ struct Work {
     /// A spawned vehicle to get into: its model and the frames left to find it.
     get_in: Option<(u64, u32)>,
     jumping: bool,
+    /// Where the free camera started (1.1.3B44).
+    cam_start: Option<V3>,
 }
 
 static WORK: Mutex<Work> = Mutex::new(Work {
@@ -726,6 +782,7 @@ static WORK: Mutex<Work> = Mutex::new(Work {
     waypoint: None,
     get_in: None,
     jumping: false,
+    cam_start: None,
 });
 
 fn frame_work() {
@@ -757,6 +814,12 @@ fn frame_work() {
             turned_off(n, me);
         }
     }
+    // OdysseyVI 1.1.3B44: the free camera off: back where it started.
+    if !now[Held::FreeCam as usize]
+        && let Some(start) = w.cam_start.take()
+    {
+        put(mover(me), start);
+    }
     w.was = now;
     let god = super::GOD.load(Ordering::Relaxed);
     if w.god_was && !god {
@@ -779,6 +842,11 @@ fn frame_work() {
         call(id::GAME_SPEED, &[f(1.0)]);
     }
     w.was_chosen = chosen_now;
+    drop(w);
+    // OdysseyVI 1.1.3B44: the weapons read once, the borrowed person kept up with, and the jobs.
+    spawn::validate_weapons();
+    spawn::transform_frame(me);
+    spawn::run_jobs();
 }
 
 fn run(act: Act, me: Thing, w: &mut Work) -> String {
@@ -950,10 +1018,17 @@ fn apply(c: Choice) {
 fn every_frame(me: Thing, w: &mut Work) {
     let run = chosen(Choice::Run);
     if run > 0 {
-        set_f(id::MOVE_RATE, me, RUN[run].1);
+        spawn::run_boost(me, RUN[run].1);
     }
-    if held(Held::NoClip) {
+    if held(Held::NoClip) || held(Held::FreeCam) {
         no_clip(me);
+    }
+    // OdysseyVI 1.1.3B44: the free camera: hidden while it flies; where it started kept.
+    if held(Held::FreeCam) {
+        if w.cam_start.is_none() {
+            w.cam_start = Some(position(mover(me)));
+        }
+        set(id::VISIBLE, me, false);
     }
     // Traffic and people: the choice, or none at all with the launcher's No traffic / No pedestrians.
     let off = super::POP_OFF.load(Ordering::Relaxed);
@@ -1120,10 +1195,13 @@ fn turned_off(n: usize, me: Thing) {
             set(id::SHOWS_DAMAGE, v, true);
             set(id::TYRES_BURST, v, true);
         }
-    } else if is_it(Held::NoClip) {
+    } else if is_it(Held::NoClip) || is_it(Held::FreeCam) {
         let m = mover(me);
         set(id::FREEZE, m, false);
         call(id::COLLISION, &with(m, &[b(true), b(true), b(false)]));
+        if is_it(Held::FreeCam) {
+            set(id::VISIBLE, me, true);
+        }
     } else if is_it(Held::NoPolice) {
         call(id::RANDOM_POLICE, &[b(true)]);
     } else if is_it(Held::NoTrains) {

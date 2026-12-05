@@ -165,6 +165,12 @@ and `crates/victory-loader/src/trainer_vehicles.rs`.
 - **Kerosene** by the Kerosene authors (ACDevkit), <https://github.com/ACDevkit/Kerosene>, MIT
   License, Copyright (c) 2026 the Kerosene authors: the vehicle classes (its best guess from the
   names) and getting into a spawned vehicle.
+- **Kerosene, more (OdysseyVI 1.1.3B44)**: its people list (`data/peds.txt`), weapon names
+  (`src/weapons_default.inc`, from the game's text) and animations (`src/animations_data.inc`, from the
+  game's scenario data), kept as data in `trainer_people.rs`, `trainer_weapons.rs`, `trainer_anims.rs`;
+  and how its model changer, weapon giving, bodyguards and run speed work (`trainer_spawn.rs`).
+- **ViceHook, more (OdysseyVI 1.1.3B44)**: making people through the game's async tasks (its
+  `src/spawn.cpp` and `docs/SPAWNING.md`), and running jobs on a fiber.
 - **MandyMenu** by Tsuremen, <https://github.com/tsuremen2/MandyMenu>, GPL-3.0-or-later: the model
   name hash (MurmurHash3 x64-128), used to check every vehicle's key.
 

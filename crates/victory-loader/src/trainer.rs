@@ -59,6 +59,13 @@ use std::sync::{Mutex, OnceLock};
 mod script;
 #[path = "trainer_vehicles.rs"]
 mod vehicles;
+// OdysseyVI 1.1.3B44: people, weapons and animations, built in (from Kerosene's lists).
+#[path = "trainer_people.rs"]
+mod people;
+#[path = "trainer_weapons.rs"]
+mod weapons;
+#[path = "trainer_anims.rs"]
+mod anims;
 
 /// The switch that turns the trainer on (`=1`).
 pub const ENV: &str = "VICTORY_TRAINER";
@@ -2066,6 +2073,19 @@ enum Page {
     /// OdysseyVI 1.1.3B43: every named vehicle by class (Super, Sports, Muscle…), and one class's.
     Classes,
     Class(usize),
+    /// OdysseyVI 1.1.3B44: people: spawn or become (0 spawn, 1 become), by category; bodyguards.
+    People,
+    PeopleKinds(u8),
+    PeopleIn(u8, usize),
+    Bodyguards,
+    /// OdysseyVI 1.1.3B44: the weapons to give, by group.
+    WeaponGroups,
+    WeaponGroup(usize),
+    /// OdysseyVI 1.1.3B44: animations, by group.
+    Animations,
+    AnimGroup(usize),
+    /// OdysseyVI 1.1.3B44: one category of saved spots ("Category|Name" in saved-spots.txt).
+    SpotGroup(usize),
 }
 
 /// What a menu row does when picked.
@@ -2093,6 +2113,12 @@ enum Pick {
     Hold(script::Held),
     /// OdysseyVI 1.1.3B43: a choice's next option.
     Next(script::Choice),
+    /// OdysseyVI 1.1.3B44: something that takes frames (making people, giving weapons...).
+    Job(script::spawn::Job),
+    /// OdysseyVI 1.1.3B44: a bodyguard setting's next option (0 kind, 1 weapons, 2 health).
+    Guard(u8),
+    /// OdysseyVI 1.1.3B44: animations on you or on the nearest person.
+    AnimTarget,
     /// A row that only shows something.
     Nothing,
 }
@@ -2113,6 +2139,8 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Teleport", go(Page::Teleport));
             add("Vehicles", go(Page::Vehicles));
             add("Weapons", go(Page::Weapons));
+            add("People and bodyguards", go(Page::People));
+            add("Animations", go(Page::Animations));
             add("World", go(Page::World));
             add("Money", go(Page::Money));
             add("Script hook", go(Page::Hook));
@@ -2137,6 +2165,7 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Freeze in place", hold(script::Held::Freeze));
             add("Launch up", act(script::Act::LaunchUp));
             add("Bring the other character here", act(script::Act::BringOther));
+            add("Show position and speed (menu closed)", hold(script::Held::ShowHud));
             add("Save this spot (saved-spots.txt)", (String::new(), Pick::SaveSpot));
         }
         Page::Teleport => {
@@ -2147,6 +2176,7 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Up 5 m", act(script::Act::Step(0, 5)));
             add("Down 5 m", act(script::Act::Step(0, -5)));
             add("Fly through anything (W S, Space Ctrl, Shift)", hold(script::Held::NoClip));
+            add("Free camera (hidden; back where you were after)", hold(script::Held::FreeCam));
             add("Save this spot (saved-spots.txt)", (String::new(), Pick::SaveSpot));
             add("Saved spots", go(Page::Spots));
         }
@@ -2155,11 +2185,39 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             if spots.is_empty() {
                 add("None saved yet: pick \"Save this spot\" somewhere", (String::new(), Pick::Nothing));
             }
+            // 1.1.3B44: "Category|Name" spots under their category, the others as they are.
+            for (n, group) in spot_groups(&spots).into_iter().enumerate() {
+                let count = spots.iter().filter(|s| spot_group(&s.0) == Some(group.as_str())).count();
+                add(&group, (format!("{count}  ›"), Pick::Open(Page::SpotGroup(n))));
+            }
             for (n, (name, at)) in spots.into_iter().enumerate().take(usize::from(u16::MAX)) {
-                add(&name, (format!("{:.0}, {:.0}, {:.0}", at.x, at.y, at.z), Pick::Script(script::Act::GoSpot(n as u16))));
+                if spot_group(&name).is_none() {
+                    add(&name, (format!("{:.0}, {:.0}, {:.0}", at.x, at.y, at.z), Pick::Script(script::Act::GoSpot(n as u16))));
+                }
+            }
+        }
+        Page::SpotGroup(g) => {
+            let spots = script::spots();
+            let group = spot_groups(&spots).into_iter().nth(g).unwrap_or_default();
+            let these: Vec<(usize, String, script::V3)> = spots
+                .into_iter()
+                .enumerate()
+                .take(usize::from(u16::MAX))
+                .filter(|(_, (name, _))| spot_group(name) == Some(group.as_str()))
+                .map(|(n, (name, at))| (n, name.split_once('|').map_or(name.as_str(), |(_, rest)| rest).trim().to_string(), at))
+                .collect();
+            if these.is_empty() {
+                add("None", (String::new(), Pick::Nothing));
+            }
+            for (n, shown, at) in these {
+                add(&shown, (format!("{:.0}, {:.0}, {:.0}", at.x, at.y, at.z), Pick::Script(script::Act::GoSpot(n as u16))));
             }
         }
         Page::Weapons => {
+            // 1.1.3B44 (Kerosene's): weapons given as inventory items, which the story characters keep.
+            add("Give a weapon", go(Page::WeaponGroups));
+            add("Give every weapon", (String::new(), Pick::Job(script::spawn::Job::GiveAll)));
+            add("Fill my ammo", (String::new(), Pick::Job(script::spawn::Job::Refill)));
             add("Endless ammo (no reloading)", hold(script::Held::EndlessClip));
             add("Explosive bullets (what you aim at)", hold(script::Held::ExplosiveAim));
             add("One-shot kills (who you aim at)", hold(script::Held::OneShot));
@@ -2196,6 +2254,91 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             }
             for v in these {
                 add(v.2, ("Spawn".to_string(), Pick::Ask(Request::Model(v.0))));
+            }
+        }
+        Page::WeaponGroups => {
+            let groups = script::spawn::weapon_groups();
+            if groups.is_empty() {
+                add("Not read yet: load into the game first", (String::new(), Pick::Nothing));
+            }
+            for (n, (group, count)) in groups.into_iter().enumerate() {
+                add(group, (format!("{count}  ›"), Pick::Open(Page::WeaponGroup(n))));
+            }
+        }
+        Page::WeaponGroup(n) => {
+            let group = script::spawn::weapon_groups().get(n).map_or("", |g| g.0);
+            let these = script::spawn::weapons_in(group);
+            if these.is_empty() {
+                add("None", (String::new(), Pick::Nothing));
+            }
+            for (hash, name) in these {
+                add(name, ("Give".to_string(), Pick::Job(script::spawn::Job::Give(hash))));
+            }
+        }
+        Page::People => {
+            let job = |j: script::spawn::Job| (String::new(), Pick::Job(j));
+            add("Spawn a person", go(Page::PeopleKinds(0)));
+            add("Become a person", go(Page::PeopleKinds(1)));
+            add("Back to my character", job(script::spawn::Job::Restore));
+            add("Become the nearest person (save first)", job(script::spawn::Job::BecomeNearest));
+            add("Switch to the other character (save first)", job(script::spawn::Job::SwitchOther));
+            add("Remove the people I spawned", job(script::spawn::Job::DeleteSpawned));
+            add("Bodyguards", go(Page::Bodyguards));
+        }
+        Page::PeopleKinds(mode) => {
+            for (n, kind) in people::CATEGORIES.iter().enumerate() {
+                let count = people::PEOPLE.iter().filter(|p| p.2 == *kind).count();
+                add(kind, (format!("{count}  ›"), Pick::Open(Page::PeopleIn(mode, n))));
+            }
+        }
+        Page::PeopleIn(mode, kind) => {
+            let kind = people::CATEGORIES.get(kind).copied().unwrap_or("");
+            let mut these: Vec<(String, u16)> = people::PEOPLE
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.2 == kind)
+                .map(|(n, p)| (script::spawn::pretty(p.1), n as u16))
+                .collect();
+            these.sort();
+            if these.is_empty() {
+                add("None", (String::new(), Pick::Nothing));
+            }
+            for (name, n) in these {
+                let (value, job) = if mode == 0 {
+                    ("Spawn", script::spawn::Job::Spawn(n))
+                } else {
+                    ("Become", script::spawn::Job::Become(n))
+                };
+                add(&name, (value.to_string(), Pick::Job(job)));
+            }
+        }
+        Page::Bodyguards => {
+            add("Hire a bodyguard", (String::new(), Pick::Job(script::spawn::Job::Hire(1))));
+            add("Hire three", (String::new(), Pick::Job(script::spawn::Job::Hire(3))));
+            add("Kind", (script::spawn::guard_setting(0), Pick::Guard(0)));
+            add("Their weapons", (script::spawn::guard_setting(1), Pick::Guard(1)));
+            add("Their health", (script::spawn::guard_setting(2), Pick::Guard(2)));
+            add("With you now", (script::spawn::guards().to_string(), Pick::Nothing));
+            add("Dismiss them all", (String::new(), Pick::Job(script::spawn::Job::Dismiss)));
+        }
+        Page::Animations => {
+            add("Play on", (script::spawn::anim_target().to_string(), Pick::AnimTarget));
+            add("Stop the animation", (String::new(), Pick::Job(script::spawn::Job::StopAnimation)));
+            for (n, group) in anims::GROUPS.iter().enumerate() {
+                let count = anims::ANIMATIONS.iter().filter(|a| usize::from(a.1) == n).count();
+                if count > 0 {
+                    add(group, (format!("{count}  ›"), Pick::Open(Page::AnimGroup(n))));
+                }
+            }
+        }
+        Page::AnimGroup(g) => {
+            let these: Vec<(usize, &str)> =
+                anims::ANIMATIONS.iter().enumerate().filter(|(_, a)| usize::from(a.1) == g).map(|(n, a)| (n, a.2)).collect();
+            if these.is_empty() {
+                add("None", (String::new(), Pick::Nothing));
+            }
+            for (n, name) in these {
+                add(name, ("Play".to_string(), Pick::Job(script::spawn::Job::Animate(n as u16))));
             }
         }
         Page::Vehicles => {
@@ -2303,6 +2446,24 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
     out
 }
 
+/// OdysseyVI 1.1.3B44: a saved spot's category, for one named "Category|Name".
+fn spot_group(name: &str) -> Option<&str> {
+    name.split_once('|').map(|(group, _)| group.trim()).filter(|g| !g.is_empty())
+}
+
+/// The saved spots' categories, in the order they first come.
+fn spot_groups(spots: &[(String, script::V3)]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (name, _) in spots {
+        if let Some(g) = spot_group(name)
+            && !out.iter().any(|o| o == g)
+        {
+            out.push(g.to_string());
+        }
+    }
+    out
+}
+
 fn title(page: Page) -> String {
     match page {
         Page::Main => "Txcizware".into(),
@@ -2322,6 +2483,16 @@ fn title(page: Page) -> String {
         Page::ThisVehicle => "This vehicle".into(),
         Page::Classes => "Vehicles by class".into(),
         Page::Class(n) => vehicles::CLASSES.get(n).copied().unwrap_or("Vehicles").into(),
+        Page::People => "People".into(),
+        Page::PeopleKinds(0) => "Spawn a person".into(),
+        Page::PeopleKinds(_) => "Become a person".into(),
+        Page::PeopleIn(_, n) => people::CATEGORIES.get(n).copied().unwrap_or("People").into(),
+        Page::Bodyguards => "Bodyguards".into(),
+        Page::WeaponGroups => "Give a weapon".into(),
+        Page::WeaponGroup(n) => script::spawn::weapon_groups().get(n).map_or("Weapons", |g| g.0).into(),
+        Page::Animations => "Animations".into(),
+        Page::AnimGroup(n) => anims::GROUPS.get(n).copied().unwrap_or("Animations").into(),
+        Page::SpotGroup(n) => spot_groups(&script::spots()).into_iter().nth(n).unwrap_or_else(|| "Saved spots".into()),
     }
 }
 
@@ -2342,6 +2513,10 @@ struct Menu {
     typing: Option<(Typing, String)>,
     /// Typing keys down at the last look: Num 0-9, +, -, . .
     typing_was: [bool; 13],
+    /// OdysseyVI 1.1.3B44: the position card is up (menu closed), and the last position read for the speed.
+    hud_shown: bool,
+    hud_last: Option<(std::time::Instant, (f32, f32, f32))>,
+    hud_speed: f32,
 }
 
 impl Menu {
@@ -2422,6 +2597,19 @@ impl Menu {
             Pick::Next(c) => {
                 let now = script::next(c);
                 set_status(&format!("{label}: {now}"));
+            }
+            Pick::Job(job) => {
+                log(&format!("menu: {label}: {job:?}"));
+                let said = script::spawn::post(job);
+                set_status(&format!("{label}: {said}"));
+            }
+            Pick::Guard(which) => {
+                let now = script::spawn::next_guard_setting(which);
+                set_status(&format!("{label}: {now}"));
+            }
+            Pick::AnimTarget => {
+                let now = script::spawn::next_anim_target();
+                set_status(&format!("Animations play on: {now}"));
             }
         }
     }
@@ -2538,6 +2726,49 @@ impl Menu {
             }
         }
         self.was = now;
+        if !self.open {
+            self.hud();
+        }
+    }
+
+    /// OdysseyVI 1.1.3B44: with "Show position and speed" on and the menu closed, the menu's card shows the
+    /// player's position on the map and their speed (from how far they went since the last look).
+    fn hud(&mut self) {
+        if !script::held(script::Held::ShowHud) {
+            if self.hud_shown {
+                self.hud_shown = false;
+                self.hud_last = None;
+                victory_core::menu::hide();
+            }
+            return;
+        }
+        let at = GAME.get().and_then(Game::position);
+        let now = std::time::Instant::now();
+        if let Some(p) = at {
+            match self.hud_last {
+                Some((then, q)) if now.duration_since(then) >= std::time::Duration::from_millis(250) => {
+                    let metres = ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2) + (p.2 - q.2).powi(2)).sqrt();
+                    let speed = metres / now.duration_since(then).as_secs_f32();
+                    // A teleport isn't speed.
+                    self.hud_speed = if speed.is_finite() && speed < 300.0 { speed } else { 0.0 };
+                    self.hud_last = Some((now, p));
+                }
+                None => self.hud_last = Some((now, p)),
+                _ => {}
+            }
+        }
+        let status = match at {
+            Some((x, y, z)) => format!("X {x:.1}   Y {y:.1}   Z {z:.1}   {:.0} km/h", self.hud_speed * 3.6),
+            None => "Position not readable yet".to_string(),
+        };
+        victory_core::menu::show(victory_core::menu::View {
+            title: "Position and speed".into(),
+            rows: Vec::new(),
+            selected: 0,
+            status,
+            hint: String::new(),
+        });
+        self.hud_shown = true;
     }
 }
 

@@ -1,3 +1,41 @@
+# OdysseyVI 1.1.3B44 (beta)
+
+More from the community's trainers, mostly Kerosene's (credits below). Untested in the running game
+by us: save first and report what works.
+
+- **People and bodyguards (new page).**
+  - **Spawn a person:** about 2,300 people in 9 categories (story characters, police, gangs, animals,
+    ambient men and women, workers, mission people). Each is checked to be a person in this game first.
+    "Remove the people I spawned" clears them.
+  - **Become a person:** you turn into any of them where you stand (in your seat if you're driving).
+    Your story character is kept hidden under you, never deleted. **Back to my character** brings them
+    back, and it happens by itself if the person you became dies.
+  - **Become the nearest person** (not story or mission characters), and **switch to the other
+    character** (Jason / Lucia). Save first for both.
+  - **Bodyguards:** hire one or three (up to 7), choosing the kind (private security, SWAT, coast guard,
+    bouncers, hitman...), their weapons and their health (up to invincible). They join your group, follow
+    you, get in your vehicle and fight with you. "Dismiss them all" sends them away.
+- **Weapons:** give any weapon by the game's own name, by group (pistols, rifles, shotguns...), give every
+  weapon, and fill your ammo. They're given as inventory items, which is what the story characters keep.
+- **Animations (new page):** the game's own 1,400 scenario animations in 19 groups (sit, lean, dance,
+  smoke and drink, phone, workout...), on you or on the nearest person; "Stop the animation".
+- **Free camera** (Teleport): fly anywhere while hidden; turning it off puts you back where you started.
+- **Position and speed on screen** (Player): with the menu closed, the menu's card shows your map
+  position and speed.
+- **Saved spots by category:** name a line in `saved-spots.txt` "Category|Name X ... Y ... Z ..." and it
+  goes under that category in Teleport → Saved spots. (No community menu has a built-in list of places
+  yet, so this is how to build one.)
+- **Run speed fixed:** B43's x1.25 to x3 did nothing (the game ignores a move rate above 1.15, as Kerosene
+  found). It now goes up to x1.5, the game's own rate plus a small push, as Kerosene does.
+- **How:** these run as jobs over several frames, on a fiber of the trainer's switched to from the game's
+  script frame (ViceHook's and Kerosene's way). People are made with the game's own "make a person" task,
+  held until it's done (ViceHook's research), with Kerosene's way of finding the game's thread block on
+  VIctory layers. Only for the 1.0.2.1 game: anything else and these rows say why they did nothing.
+
+Credits: Kerosene by ACDevkit (MIT): people and weapon lists, animations, the model changer, weapon
+giving, bodyguard kinds, run speed; ViceHook by 0x000NULL (MIT): making people (tasks, tokens, holds);
+command IDs from ScriptHook VI's NativeDB (CC BY 4.0).
+
 # OdysseyVI 1.1.3B43 (beta)
 
 The best parts of the community's trainers, brought into Txcizware (credits below).
