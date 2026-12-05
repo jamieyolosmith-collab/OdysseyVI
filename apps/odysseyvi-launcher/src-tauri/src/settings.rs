@@ -1959,6 +1959,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     ("trainer_no_people", "VICTORY_TRAINER_NO_PEOPLE", "1"),
     // OdysseyVI 1.1.3B39: the script-command recorder (Trainer page).
     ("trainer_record", "VICTORY_TRAINER_RECORD", "1"),
+    // OdysseyVI 1.1.3B43: the trainer's features inside the game's scripts are on unless this is (Trainer page).
+    ("trainer_script_off", "VICTORY_TRAINER_SCRIPT", "0"),
 ];
 
 pub fn launcher_dir() -> PathBuf {

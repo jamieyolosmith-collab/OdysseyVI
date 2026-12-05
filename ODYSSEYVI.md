@@ -1,3 +1,46 @@
+# OdysseyVI 1.1.3B43 (beta)
+
+The best parts of the community's trainers, brought into Txcizware (credits below).
+
+- **Every vehicle by its name.** All 325 vehicles the game has a name for are built in, with the
+  name the game shows ("'90 Annis Elegy", "Ubermacht Rebla GTS"...). Vehicles → "Every vehicle by
+  class" lists them under Super, Sports, Sports Classics, Muscle, Coupes & Sedans, SUVs & Pickups,
+  Off-Road, Vans & Buses, Motorcycles & Bicycles, Industrial & Utility, Emergency & Military, Boats,
+  Helicopters, Planes, Trailers & Trains and Unsorted. "All vehicles in the game" now shows names too,
+  named ones first. Each model's ID was checked against its name's hash.
+- **Get in after spawning** (Vehicles, on by default): a vehicle you spawn puts you in its driver's
+  seat once it appears.
+- **Teleport page:** to the map waypoint (waits for the ground to load, then sets you on it), into the
+  nearest vehicle, to the other character, forward / up / down 5 m, fly through anything (W/S along
+  the camera, Space/Ctrl up and down, Shift faster), Save this spot, and **Saved spots**: every spot
+  in `saved-spots.txt`, picked to go there. Rename a spot by editing the text before " X " in the file.
+  In a vehicle, the vehicle goes with you.
+- **Player:** god mode now also makes you truly invincible (not just healed every second); police
+  ignore you, everyone ignores you, never fall over, invisible, unlimited stamina, run speed (up to
+  x3), super jump, freeze in place, launch up, bring the other character here.
+- **This vehicle** (Vehicles): repair and clean, indestructible, keep it repaired, engine power (up to
+  x50), speed boost, stop, jump, fix the tyres, flip upright, open / shut / lock / unlock the doors,
+  engine on, never fall off a bike.
+- **Weapons page:** endless ammo, explosive bullets (what you aim at), one-shot kills.
+- **World:** time -1 hour, morning / noon / evening / midnight, follow the PC's clock, game speed
+  (slow motion), weather (11 kinds) and keep it, rain, wind, traffic and pedestrian amounts (none to
+  x2), no random police / trains / boats, everyone runs away, gravity, clear the area (50 m).
+- **No traffic / No pedestrians (launcher) work harder:** with either on, the game's own "this
+  frame's traffic / pedestrian amount" commands are also set to none every frame.
+- **Script hook fix:** call.txt now calls each command from its real start. Earlier builds jumped in
+  a few bytes late, past the command's first pushes, which could crash the game on the way back.
+- **How it works:** once a frame, inside the script command the game's scripts ask for most ("the
+  player's character"), on one script thread, the trainer runs its own commands (ViceHook's way).
+  Script hook → "Features in the game's scripts" says Running once you're in the game. Launcher:
+  Trainer → "Turn off the menu's teleport, player, vehicle and world extras" turns all this off
+  (`VICTORY_TRAINER_SCRIPT=0`) if it ever causes trouble.
+
+Credits: features and command use from ViceMenu / ViceHook by 0x000NULL (MIT); command IDs and the
+vehicle names table from ScriptHook VI's NativeDB by modpapi (CC BY 4.0); display names from GHST
+Trainer by yrndeen (GPL-3.0-or-later); vehicle classes, spawn-and-get-in from Kerosene by ACDevkit
+(MIT); the model-name hash from MandyMenu by Tsuremen (GPL-3.0-or-later). Untested in the running game
+by us: please report what works.
+
 # OdysseyVI 1.1.3B42 (beta)
 
 - **Beach sand drawn.** The terrain asks for its beach pieces as "n wide, 0 high"; the Xbox runs

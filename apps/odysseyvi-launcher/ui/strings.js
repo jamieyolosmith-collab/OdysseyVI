@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B42",
+    version: "1.1.3B43",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -152,10 +152,11 @@ window.STR = {
       ["Num 5 or Num 6", "Pick"],
       ["Num 0 or Num 4", "Back (closes the menu on the first page)"],
     ],
-    menuWhat: "In it: Player (your position, god mode, heal, never wanted, wanted level), Vehicles (the motorcycle: the only one of the game's cheat vehicles in this build), World (weather, time, freeze the clock), Money (set your cash, below), Script hook, and Experimental (three of the game's cheats nobody has named yet: save first).",
+    menuWhat: "In it: Player (position, god mode, heal, never wanted, police or everyone ignore you, invisible, stamina, run speed, super jump), Teleport (map waypoint, nearest vehicle, the other character, forward/up/down, fly through anything, saved spots), Vehicles (every vehicle by its name and class, get in after spawning, and This vehicle: repair, indestructible, engine power, boost, flip, doors), Weapons (endless ammo, explosive bullets, one-shot kills), World (weather, rain, wind, time, game speed, traffic and pedestrians, gravity, clear the area), Money (set your cash, below), Script hook, and Experimental.",
     noTraffic: ["No traffic", "No new cars driving around, from the moment the game starts (needs the trainer on).", "The trainer stops the game's vehicle maker for everything but its own spawns, so no new traffic or parked cars appear (cars already there stay until they're out of sight). A mission that needs a car may not get one while this is on: turn it off for missions. Takes effect the next time the game starts."],
     noPeople: ["No pedestrians", "Not working yet: the game's pedestrian maker hasn't been found (the next betas are on it).", "The game doesn't use the people density this switch answers, so pedestrians still spawn. Takes effect the next time the game starts."],
     record: ["Record script commands", "Logs which script commands the game calls and with what values (script-calls.txt in the trainer folder), so their names can be worked out. Ctrl+F10 in game drops a numbered marker: note what just happened. For test sessions only.", "Adds a small check to every script command call, so leave it off for normal play. Takes effect the next time the game starts."],
+    scriptOff: ["Turn off the menu's teleport, player, vehicle and world extras", "B43 runs the menu's Teleport, Weapons, This vehicle and the new Player and World rows inside the game's own scripts. On by default; turn this on only if the game crashes with the trainer and not without it.", "Once a frame, inside the script command the game's scripts ask for most (\"the player's character\"), the trainer runs its own commands: teleports, god mode, vehicle repair, traffic and so on. Ported from ViceMenu (ViceHook) and checked against the game's code. With this on, those rows say \"Off\" and do nothing; the rest of the trainer works as before. Takes effect the next time the game starts."],
     empty: ["Empty streets (everything)", "No traffic, no pedestrians, and the game's seven other spawn groups held empty too, from the moment the game starts (needs the trainer on).", "Everything the trainer can hold empty: traffic, pedestrians, and seven more spawn groups the game keeps (what each of those is isn't known yet). Takes effect the next time the game starts."],
     moneyCard: "Money",
     money: [
@@ -182,7 +183,7 @@ window.STR = {
     hook: [
       "The game has 6,867 script commands (\"natives\"): what its own scripts use to spawn things, move the player, give money and so on. The trainer engine finds them all when the game starts and lists them in natives.txt in the trainer folder (each one's ID and where it is).",
       "To call some: write them in call.txt in the same folder, one per line, as the ID then the arguments: whole numbers, numbers with a point for decimals, text in quotes. For example: 0x73ecafc5b85fcebb 1 2.5 \"text\". Press Ctrl + F11 in the game and each one runs; what it gave back is written to log.txt.",
-      "Which ID does what isn't known yet: GTA VI's IDs aren't GTA V's. That's the next step, and what money, teleport and the like will be built on. Calling a command with the wrong arguments can crash the game, so save first.",
+      "B43 calls each command from its real start (earlier builds jumped in a few bytes late, which could crash on the way back). The menu's Teleport, Weapons, This vehicle and the new Player and World rows use 73 of these commands, their IDs and arguments from the community's ViceHook NativeDB and checked against the game's code. Calling a command with the wrong arguments can crash the game, so save first.",
     ],
     openFolder: "Open the trainer folder",
     safeCard: "Good to know",

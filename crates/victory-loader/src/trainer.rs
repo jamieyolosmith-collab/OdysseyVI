@@ -54,6 +54,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+// OdysseyVI 1.1.3B43: features run inside the game's scripts, and every vehicle's name built in.
+#[path = "trainer_script.rs"]
+mod script;
+#[path = "trainer_vehicles.rs"]
+mod vehicles;
+
 /// The switch that turns the trainer on (`=1`).
 pub const ENV: &str = "VICTORY_TRAINER";
 
@@ -731,11 +737,14 @@ fn seen_models() -> Vec<u64> {
     models.clone()
 }
 
-/// OdysseyVI 1.1.3B36: names found for models in the game, built in (`vehicle-names.txt` wins).
-const VEHICLE_NAMES: &[(u64, &str)] = &[];
+/// OdysseyVI 1.1.3B43: a model's built-in entry ([`vehicles::VEHICLES`]): model name, name shown, class.
+fn vehicle_entry(model: u64) -> Option<(&'static str, &'static str, &'static str)> {
+    vehicles::VEHICLES.iter().find(|v| v.0 == model).map(|v| (v.1, v.2, v.3))
+}
 
-/// A model's name from `vehicle-names.txt` (lines of `0x<hash> <name>`, beside the log), else
-/// "Vehicle" and the hash's last four digits.
+/// A model's name from `vehicle-names.txt` (lines of `0x<hash> <name>`, beside the log), else the
+/// built-in name (1.1.3B43: every vehicle's, from the community's tables), else "Vehicle" and the
+/// hash's last four digits.
 fn vehicle_name(model: u64) -> String {
     static NAMES: OnceLock<Vec<(u64, String)>> = OnceLock::new();
     let names = NAMES.get_or_init(|| {
@@ -754,7 +763,7 @@ fn vehicle_name(model: u64) -> String {
         .iter()
         .find(|(h, _)| *h == model)
         .map(|(_, n)| n.clone())
-        .or_else(|| VEHICLE_NAMES.iter().find(|(h, _)| *h == model).map(|(_, n)| n.to_string()))
+        .or_else(|| vehicle_entry(model).map(|(_, shown, _)| shown.to_string()))
         .unwrap_or_else(|| format!("Vehicle {:04X}", model & 0xFFFF))
 }
 
@@ -1201,6 +1210,14 @@ fn record_writer() {
 /// The recorder's stub for native number `what` whose first check is at `at`: `orig` its replaced bytes
 /// (7: the check and a `mov r64, rcx`; or 6: the check and a short `js`, rewritten as a long one).
 fn record_stub(stub: usize, what: u32, at: usize, orig: &[u8]) -> Option<Vec<u8>> {
+    stub_code(stub, record_call as extern "win64" fn(u32, usize) as usize, what, at, orig)
+}
+
+/// A stub at `stub` that calls `func(what, call context)` (an `extern "win64" fn(u32, usize)`), keeping
+/// the registers a command's code may still need, then runs `orig` (the command's first check and the
+/// instruction after it, taken from `at`) and goes on after them (OdysseyVI 1.1.3B43: split out of
+/// [`record_stub`] for the script features' hook).
+fn stub_code(stub: usize, func: usize, what: u32, at: usize, orig: &[u8]) -> Option<Vec<u8>> {
     let mut c = vec![
         0x50, // push rax
         0x51, // push rcx
@@ -1217,8 +1234,8 @@ fn record_stub(stub: usize, what: u32, at: usize, orig: &[u8]) -> Option<Vec<u8>
         0xB9, // mov ecx, what
     ];
     c.extend(what.to_le_bytes());
-    c.extend([0x48, 0xB8]); // mov rax, record_call
-    c.extend((record_call as extern "win64" fn(u32, usize) as usize as u64).to_le_bytes());
+    c.extend([0x48, 0xB8]); // mov rax, func
+    c.extend((func as u64).to_le_bytes());
     c.extend([
         0xFF, 0xD0, // call rax
         0x48, 0x8B, 0x64, 0x24, 0x28, // mov rsp, [rsp+0x28]
@@ -1528,6 +1545,8 @@ impl Game {
         // Every spawn named in the log with its whole model hash, so names found in the game can be
         // added (vehicle-names.txt now, built into later versions).
         log(&format!("spawned {} = model {model:#018x}", vehicle_name(model)));
+        // OdysseyVI 1.1.3B43: into its driver's seat, with "Get in after spawning" on (Kerosene's way).
+        script::spawned(model);
         Ok(())
     }
 
@@ -1602,7 +1621,9 @@ impl Game {
                 Ok(format!("clock {}", if paused { "stopped" } else { "running" }))
             }
             Request::Calls => {
-                let natives = NATIVES.get().ok_or("no natives were found")?;
+                // OdysseyVI 1.1.3B43: each command called at its function's start (it was called at its
+                // check, past the start's pushes, which its return then took off the stack).
+                let natives = script::ENTRIES.get().ok_or("the commands' functions were not found")?;
                 let text = std::fs::read_to_string(out_dir().join("call.txt")).map_err(|e| format!("call.txt: {e}"))?;
                 let mut done = 0;
                 for line in text.lines() {
@@ -2035,6 +2056,16 @@ enum Page {
     VehicleKind(u32),
     /// OdysseyVI 1.1.3B39: the population's switches and multipliers, to hold one by one (Experimental).
     PopTest,
+    /// OdysseyVI 1.1.3B43: going places, and the saved spots.
+    Teleport,
+    Spots,
+    /// OdysseyVI 1.1.3B43: the weapon switches.
+    Weapons,
+    /// OdysseyVI 1.1.3B43: the vehicle the player is in.
+    ThisVehicle,
+    /// OdysseyVI 1.1.3B43: every named vehicle by class (Super, Sports, Muscle…), and one class's.
+    Classes,
+    Class(usize),
 }
 
 /// What a menu row does when picked.
@@ -2056,6 +2087,12 @@ enum Pick {
     PopSweep,
     /// OdysseyVI 1.1.3B39: the next hold for a population test row (not held, 0, 1).
     PopHold(usize),
+    /// OdysseyVI 1.1.3B43: something done once inside the game's scripts.
+    Script(script::Act),
+    /// OdysseyVI 1.1.3B43: a switch held inside the game's scripts, on or off.
+    Hold(script::Held),
+    /// OdysseyVI 1.1.3B43: a choice's next option.
+    Next(script::Choice),
     /// A row that only shows something.
     Nothing,
 }
@@ -2066,10 +2103,16 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
     let go = |p: Page| ("›".to_string(), Pick::Open(p));
     let mut out: Vec<(String, String, Pick)> = Vec::new();
     let mut add = |label: &str, (value, pick): (String, Pick)| out.push((label.to_string(), value, pick));
+    // OdysseyVI 1.1.3B43: the script features' rows.
+    let hold = |h: script::Held| (on(script::held(h)), Pick::Hold(h));
+    let next = |c: script::Choice| (script::choice_text(c), Pick::Next(c));
+    let act = |a: script::Act| (String::new(), Pick::Script(a));
     match page {
         Page::Main => {
             add("Player", go(Page::Player));
+            add("Teleport", go(Page::Teleport));
             add("Vehicles", go(Page::Vehicles));
+            add("Weapons", go(Page::Weapons));
             add("World", go(Page::World));
             add("Money", go(Page::Money));
             add("Script hook", go(Page::Hook));
@@ -2083,9 +2126,83 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Never wanted", (on(NEVER_WANTED.load(Ordering::Relaxed)), Pick::NeverWanted));
             add("Clear wanted level", (String::new(), Pick::Ask(Request::Wanted(0))));
             add("Wanted level +1", (String::new(), Pick::Ask(Request::WantedUp)));
+            // OdysseyVI 1.1.3B43, from ViceMenu (ViceHook).
+            add("Police ignore you", hold(script::Held::PoliceIgnore));
+            add("Everyone ignores you", hold(script::Held::EveryoneIgnore));
+            add("Never fall over (no ragdoll)", hold(script::Held::NoRagdoll));
+            add("Invisible", hold(script::Held::Invisible));
+            add("Unlimited stamina", hold(script::Held::Stamina));
+            add("Run speed", next(script::Choice::Run));
+            add("Super jump", hold(script::Held::SuperJump));
+            add("Freeze in place", hold(script::Held::Freeze));
+            add("Launch up", act(script::Act::LaunchUp));
+            add("Bring the other character here", act(script::Act::BringOther));
             add("Save this spot (saved-spots.txt)", (String::new(), Pick::SaveSpot));
         }
+        Page::Teleport => {
+            add("To the map waypoint", act(script::Act::Waypoint));
+            add("Into the nearest vehicle", act(script::Act::NearestVehicle));
+            add("To the other character", act(script::Act::ToOther));
+            add("Forward 5 m", act(script::Act::Step(5, 0)));
+            add("Up 5 m", act(script::Act::Step(0, 5)));
+            add("Down 5 m", act(script::Act::Step(0, -5)));
+            add("Fly through anything (W S, Space Ctrl, Shift)", hold(script::Held::NoClip));
+            add("Save this spot (saved-spots.txt)", (String::new(), Pick::SaveSpot));
+            add("Saved spots", go(Page::Spots));
+        }
+        Page::Spots => {
+            let spots = script::spots();
+            if spots.is_empty() {
+                add("None saved yet: pick \"Save this spot\" somewhere", (String::new(), Pick::Nothing));
+            }
+            for (n, (name, at)) in spots.into_iter().enumerate().take(usize::from(u16::MAX)) {
+                add(&name, (format!("{:.0}, {:.0}, {:.0}", at.x, at.y, at.z), Pick::Script(script::Act::GoSpot(n as u16))));
+            }
+        }
+        Page::Weapons => {
+            add("Endless ammo (no reloading)", hold(script::Held::EndlessClip));
+            add("Explosive bullets (what you aim at)", hold(script::Held::ExplosiveAim));
+            add("One-shot kills (who you aim at)", hold(script::Held::OneShot));
+        }
+        Page::ThisVehicle => {
+            add("Repair and clean", act(script::Act::Repair));
+            add("Indestructible", hold(script::Held::VehicleGod));
+            add("Keep it repaired", hold(script::Held::VehicleRepair));
+            add("Engine power", next(script::Choice::Power));
+            add("Speed boost", act(script::Act::Boost));
+            add("Stop", act(script::Act::Stop));
+            add("Jump", act(script::Act::Jump));
+            add("Fix the tyres", act(script::Act::FixTyres));
+            add("Flip upright", act(script::Act::Flip));
+            add("Open all doors", act(script::Act::DoorsOpen));
+            add("Shut all doors", act(script::Act::DoorsShut));
+            add("Lock the doors", act(script::Act::Lock));
+            add("Unlock the doors", act(script::Act::Unlock));
+            add("Engine on", act(script::Act::EngineOn));
+            add("Never fall off a bike", hold(script::Held::StayOn));
+        }
+        Page::Classes => {
+            for (n, class) in vehicles::CLASSES.iter().enumerate() {
+                let count = vehicles::VEHICLES.iter().filter(|v| v.3 == *class).count();
+                add(*class, (format!("{count}  ›"), Pick::Open(Page::Class(n))));
+            }
+        }
+        Page::Class(n) => {
+            let class = vehicles::CLASSES.get(n).copied().unwrap_or("");
+            let mut these: Vec<&(u64, &str, &str, &str)> = vehicles::VEHICLES.iter().filter(|v| v.3 == class).collect();
+            these.sort_by_key(|v| v.2.trim_start_matches('\'').to_ascii_lowercase());
+            if these.is_empty() {
+                add("None", (String::new(), Pick::Nothing));
+            }
+            for v in these {
+                add(v.2, ("Spawn".to_string(), Pick::Ask(Request::Model(v.0))));
+            }
+        }
         Page::Vehicles => {
+            // OdysseyVI 1.1.3B43: the vehicle the player is in, every named vehicle by class, and getting in.
+            add("This vehicle", go(Page::ThisVehicle));
+            add("Every vehicle by class (by name)", go(Page::Classes));
+            add("Get in after spawning", hold(script::Held::GetInSpawned));
             // Of the title's nine vehicle cheats only the last one's model is in this build (the other eight's
             // aren't registered, so the title's own cheat can't make them either).
             add("Motorcycle", ("Spawn".to_string(), Pick::Ask(Request::Vehicle(CHEAT_VEHICLES + VEHICLE_CHEATS - 1))));
@@ -2113,8 +2230,12 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             if these.is_empty() {
                 add("None found", (String::new(), Pick::Nothing));
             }
-            for v in these {
-                add(&vehicle_name(v.hash), ("Spawn".to_string(), Pick::Ask(Request::Model(v.hash))));
+            // OdysseyVI 1.1.3B43: by name, the named ones first.
+            let mut named: Vec<(bool, String, u64)> =
+                these.iter().map(|v| (vehicle_entry(v.hash).is_none(), vehicle_name(v.hash), v.hash)).collect();
+            named.sort_by(|a, b| (a.0, a.1.trim_start_matches('\'').to_ascii_lowercase()).cmp(&(b.0, b.1.trim_start_matches('\'').to_ascii_lowercase())));
+            for (_, name, hash) in named {
+                add(&name, ("Spawn".to_string(), Pick::Ask(Request::Model(hash))));
             }
         }
         Page::PopTest => {
@@ -2144,10 +2265,32 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Weather back to normal", (String::new(), Pick::Ask(Request::WeatherFree)));
             add("Time +1 hour", (String::new(), Pick::Ask(Request::Hours(1))));
             add("Freeze the clock", (on(CLOCK_STOPPED.load(Ordering::Relaxed)), Pick::Ask(Request::ClockPausedFlip)));
+            // OdysseyVI 1.1.3B43, from ViceMenu (ViceHook).
+            add("Time -1 hour", act(script::Act::HourBack));
+            add("Morning (07:00)", act(script::Act::ClockTo(7)));
+            add("Noon (12:00)", act(script::Act::ClockTo(12)));
+            add("Evening (19:00)", act(script::Act::ClockTo(19)));
+            add("Midnight (00:00)", act(script::Act::ClockTo(0)));
+            add("Follow the PC's clock", hold(script::Held::PcClock));
+            add("Game speed", next(script::Choice::Speed));
+            add("Weather (pick for the next)", next(script::Choice::Weather));
+            add("Keep this weather", hold(script::Held::KeepWeather));
+            add("Rain", next(script::Choice::Rain));
+            add("Wind", next(script::Choice::Wind));
+            add("Traffic", next(script::Choice::Traffic));
+            add("Pedestrians", next(script::Choice::People));
+            add("No random police", hold(script::Held::NoPolice));
+            add("No random trains", hold(script::Held::NoTrains));
+            add("No random boats", hold(script::Held::NoBoats));
+            add("Everyone runs away", hold(script::Held::EveryoneFlees));
+            add("Gravity", next(script::Choice::Gravity));
+            add("Clear the area (50 m)", act(script::Act::ClearArea));
         }
         Page::Hook => {
             let n = NATIVES.get().map_or(0, |m| m.len());
             add("Run call.txt", (format!("{n} commands found"), Pick::Ask(Request::Calls)));
+            // OdysseyVI 1.1.3B43.
+            add("Features in the game's scripts", (script::state_text().to_string(), Pick::Nothing));
         }
         Page::Experimental => {
             // (0 and 1 are the same code.)
@@ -2173,6 +2316,12 @@ fn title(page: Page) -> String {
         Page::AllVehicles => "All vehicles".into(),
         Page::VehicleKind(kind) => vehicle_kind_name(kind).map_or_else(|| format!("Vehicles of type {kind}"), str::to_string),
         Page::PopTest => "Traffic test switches".into(),
+        Page::Teleport => "Teleport".into(),
+        Page::Spots => "Saved spots".into(),
+        Page::Weapons => "Weapons".into(),
+        Page::ThisVehicle => "This vehicle".into(),
+        Page::Classes => "Vehicles by class".into(),
+        Page::Class(n) => vehicles::CLASSES.get(n).copied().unwrap_or("Vehicles").into(),
     }
 }
 
@@ -2258,6 +2407,20 @@ impl Menu {
             Pick::PopHold(row) => {
                 let now = pop_test_next(row);
                 log(&format!("traffic test: {label}: {now}"));
+                set_status(&format!("{label}: {now}"));
+            }
+            Pick::Script(act) => {
+                log(&format!("menu: {label}: {act:?}"));
+                let said = script::ask(act);
+                set_status(&format!("{label}: {said}"));
+            }
+            Pick::Hold(h) => {
+                let on = script::flip(h);
+                let note = if script::state_text() == "Running" { "" } else { " (works once you're in the game)" };
+                set_status(&format!("{label} {}{note}", if on { "on" } else { "off" }));
+            }
+            Pick::Next(c) => {
+                let now = script::next(c);
                 set_status(&format!("{label}: {now}"));
             }
         }
@@ -3028,6 +3191,26 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
             list.iter().map(|(rva, h)| format!("{h:#018x} {rva:#x}\n")).collect::<String>(),
         );
         println!("trainer        script hook: {} natives (natives.txt; Ctrl+F11 runs call.txt)", natives.len());
+        // OdysseyVI 1.1.3B43: each command's function start (a few bytes before its check, where it is
+        // called from), from the image's table of functions; then the script features' hook, before the
+        // recorder (which then leaves that one command as it finds it).
+        match script::functions(base) {
+            Some(functions) => {
+                let entries = script::entries_of(&functions, &natives);
+                log(&format!("script hook: {} of {} commands' functions found", entries.len(), natives.len()));
+                script::set_entries(base, entries);
+            }
+            None => log("script hook: the image's table of functions wasn't readable; call.txt and the script features are off"),
+        }
+        if script::wanted() && script::ENTRIES.get().is_some() {
+            // SAFETY: at install, before any title code runs.
+            match unsafe { script::hook(base, &natives) } {
+                Ok(()) => log("script features: on (they start once the game's scripts run)"),
+                Err(why) => log(&format!("script features: off ({why})")),
+            }
+        } else if !script::wanted() {
+            log("script features: turned off in the launcher");
+        }
         // OdysseyVI 1.1.3B39: the recorder, when the launcher asks for it.
         if std::env::var_os("VICTORY_TRAINER_RECORD").is_some_and(|v| v == "1") {
             // SAFETY: at install, before any title code runs.
@@ -3199,9 +3382,85 @@ mod tests {
             Page::AllVehicles,
             Page::VehicleKind(0),
             Page::PopTest,
+            Page::Teleport,
+            Page::Spots,
+            Page::Weapons,
+            Page::ThisVehicle,
+            Page::Classes,
+            Page::Class(0),
+            Page::Class(99),
         ] {
             assert!(!rows(p).is_empty(), "{p:?}");
         }
+        // 1.1.3B43: every class has its vehicles, and a class page spawns them by their model keys.
+        for (n, class) in vehicles::CLASSES.iter().enumerate() {
+            let r = rows(Page::Class(n));
+            assert_eq!(r.len(), vehicles::VEHICLES.iter().filter(|v| v.3 == *class).count(), "{class}");
+            assert!(r.iter().all(|(_, _, pick)| matches!(pick, Pick::Ask(Request::Model(_)))));
+        }
+        assert_eq!(rows(Page::Main)[1].0, "Teleport");
+    }
+
+    #[test]
+    fn every_built_in_vehicle_key_is_its_names_hash() {
+        // The key is the low 64 bits of MurmurHash3 x64-128 (seed 0) of the lower-case model name; the
+        // title's own two vehicle cheats load these two.
+        assert_eq!(model_key("jetmax"), 0x71C4_65A1_4056_5342);
+        assert_eq!(model_key("Annihilator"), 0x1D27_91CE_E56C_976B);
+        for (key, model, shown, class) in vehicles::VEHICLES {
+            assert_eq!(model_key(model), key, "{model}");
+            assert!(!shown.is_empty() && shown.is_ascii(), "{model}");
+            assert!(vehicles::CLASSES.contains(&class), "{model}");
+        }
+        let mut keys: Vec<u64> = vehicles::VEHICLES.iter().map(|v| v.0).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), vehicles::VEHICLES.len());
+        let elegy = model_key("elegy");
+        assert_eq!(vehicle_entry(elegy).map(|e| e.0), Some("elegy"));
+        assert_eq!(vehicle_name(elegy), vehicle_entry(elegy).map_or("?", |e| e.1));
+    }
+
+    /// MurmurHash3 x64-128, seed 0, low 64 bits of the lower-case name (MandyMenu's `model_hash`).
+    fn model_key(name: &str) -> u64 {
+        const C1: u64 = 0x87c3_7b91_1142_53d5;
+        const C2: u64 = 0x4cf5_ad43_2745_937f;
+        let fmix = |mut k: u64| {
+            k ^= k >> 33;
+            k = k.wrapping_mul(0xff51_afd7_ed55_8ccd);
+            k ^= k >> 33;
+            k = k.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+            k ^ (k >> 33)
+        };
+        let data = name.to_ascii_lowercase().into_bytes();
+        let (mut h1, mut h2) = (0u64, 0u64);
+        let mut blocks = data.chunks_exact(16);
+        for block in &mut blocks {
+            let k1 = u64::from_le_bytes(block[..8].try_into().unwrap());
+            let k2 = u64::from_le_bytes(block[8..].try_into().unwrap());
+            h1 ^= k1.wrapping_mul(C1).rotate_left(31).wrapping_mul(C2);
+            h1 = h1.rotate_left(27).wrapping_add(h2).wrapping_mul(5).wrapping_add(0x52dc_e729);
+            h2 ^= k2.wrapping_mul(C2).rotate_left(33).wrapping_mul(C1);
+            h2 = h2.rotate_left(31).wrapping_add(h1).wrapping_mul(5).wrapping_add(0x3849_5ab5);
+        }
+        let tail = blocks.remainder();
+        let mut padded = [0u8; 16];
+        padded[..tail.len()].copy_from_slice(tail);
+        let k1 = u64::from_le_bytes(padded[..8].try_into().unwrap());
+        let k2 = u64::from_le_bytes(padded[8..].try_into().unwrap());
+        if tail.len() > 8 {
+            h2 ^= k2.wrapping_mul(C2).rotate_left(33).wrapping_mul(C1);
+        }
+        if !tail.is_empty() {
+            h1 ^= k1.wrapping_mul(C1).rotate_left(31).wrapping_mul(C2);
+        }
+        h1 ^= data.len() as u64;
+        h2 ^= data.len() as u64;
+        h1 = h1.wrapping_add(h2);
+        h2 = h2.wrapping_add(h1);
+        h1 = fmix(h1);
+        h2 = fmix(h2);
+        h1.wrapping_add(h2)
     }
 
     #[test]

@@ -144,3 +144,38 @@ left out; `git shortlog -sn --no-merges` gives it for any revision):
 - shh (1)
 - slatefield (1)
 - warmooff-ops (1)
+
+## Trainer: community menus (OdysseyVI 1.1.3B43)
+
+The Txcizware trainer's script features and vehicle names draw on these projects. Nothing of them is
+copied as files; what was taken, and from where, is noted in `crates/victory-loader/src/trainer_script.rs`
+and `crates/victory-loader/src/trainer_vehicles.rs`.
+
+- **ViceHook / ViceMenu** by Ethan Aldrich (0x000NULL), <https://github.com/0x000NULL/vicehook>, MIT
+  License, Copyright (c) 2026 Ethan Aldrich: which features, the commands each uses and how (the
+  script-thread tick on "the player's character", the thread choice, waypoint teleport, no-clip...),
+  and finding each command's start through the image's function table.
+- **GTA VI NativeDB** from ScriptHook VI by modpapi, <https://github.com/modpapi/scripthook-vi>,
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): the commands' IDs and argument layouts
+  (through ViceHook's `natives.h`), and the vehicle model names and keys (`names/vehicles.tsv`).
+  Changed: only the commands used are kept, under plain names of ours; only the vehicles are kept.
+  The licence covers only the rights its contributors hold in the database, nothing of GTA VI.
+- **GHST Trainer** by yrndeen, <https://github.com/yrndeen/ghst-trainer>, GPL-3.0-or-later: the
+  vehicles' shown names (its catalogue), accents dropped.
+- **Kerosene** by the Kerosene authors (ACDevkit), <https://github.com/ACDevkit/Kerosene>, MIT
+  License, Copyright (c) 2026 the Kerosene authors: the vehicle classes (its best guess from the
+  names) and getting into a spawned vehicle.
+- **MandyMenu** by Tsuremen, <https://github.com/tsuremen2/MandyMenu>, GPL-3.0-or-later: the model
+  name hash (MurmurHash3 x64-128), used to check every vehicle's key.
+
+The MIT licences' text: Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions: The above copyright notice and this
+permission notice shall be included in all copies or substantial portions of the Software. THE
+SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
