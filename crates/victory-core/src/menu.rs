@@ -93,6 +93,8 @@ pub struct Dot {
     pub ahead: f32,
     /// In a vehicle.
     pub driving: bool,
+    /// OdysseyVI 1.1.3B55: a ping or shared waypoint, not a player.
+    pub marker: bool,
 }
 
 /// The radar: the others around this player (empty: no one else yet), up while it's being set.
@@ -259,7 +261,7 @@ mod tests {
 
     #[test]
     fn the_radar_is_up_while_set() {
-        set_radar(Some(vec![Dot { label: "Ann".into(), right: 3.0, ahead: -4.0, driving: false }]));
+        set_radar(Some(vec![Dot { label: "Ann".into(), right: 3.0, ahead: -4.0, driving: false, marker: false }]));
         assert_eq!(radar().map(|d| d.len()), Some(1));
         set_radar(Some(Vec::new()));
         assert_eq!(radar(), Some(Vec::new()));

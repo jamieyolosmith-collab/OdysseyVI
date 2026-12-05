@@ -2148,6 +2148,8 @@ enum Pick {
     ShareWorld,
     /// OdysseyVI 1.1.3B49: names over the other players, on or off.
     ShowNames,
+    /// OdysseyVI 1.1.3B55: share this player's map waypoint with everyone.
+    ShareWaypoint,
     /// OdysseyVI 1.1.3B53: search this page (type to filter), or show it all again.
     Search,
     ClearSearch,
@@ -2480,6 +2482,13 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Radar", (on(script::spawn::net::show_radar()), Pick::ShowRadar));
             add("Their shots can hurt me", (on(script::spawn::net::can_be_hurt()), Pick::CanBeHurt));
             add("Share what we spawn", (on(script::spawn::net::share_spawns()), Pick::ShareSpawns));
+            // OdysseyVI 1.1.3B55: markers.
+            add("Share my map waypoint", (String::new(), Pick::ShareWaypoint));
+            match script::spawn::net::sync::last_waypoint() {
+                Some(m) => add(&format!("Go to {}'s waypoint", m.name), act(script::Act::GoMarker)),
+                None => add("No shared waypoint yet", (String::new(), Pick::Nothing)),
+            }
+            add("Ping where I point", ("Num /".to_string(), Pick::Nothing));
             add("Chat", ("Press T in the game".to_string(), Pick::Nothing));
             add("Share time and weather", (on(script::spawn::net::share_world()), Pick::ShareWorld));
             add("Time and weather from", (script::spawn::net::world_host(), Pick::Nothing));
@@ -2754,6 +2763,11 @@ fn wardrobe_owned() -> Vec<(u32, bool, usize, String)> {
     out
 }
 
+/// OdysseyVI 1.1.3B55: god mode, for the multiplayer room.
+pub(crate) fn god_on() -> bool {
+    GOD.load(Ordering::Relaxed)
+}
+
 fn title(page: Page) -> String {
     match page {
         Page::Main => "Txcizware".into(),
@@ -2825,6 +2839,8 @@ struct Menu {
     /// OdysseyVI 1.1.3B53: the controller's buttons at the last look, and how long up or down is held.
     pad_was: u32,
     pad_held: u32,
+    /// OdysseyVI 1.1.3B55: Num / (a multiplayer ping) down at the last look.
+    ping_was: bool,
 }
 
 impl Menu {
@@ -2876,6 +2892,10 @@ impl Menu {
                 if let Some(top) = self.stack.last_mut() {
                     top.1 = 0;
                 }
+            }
+            Pick::ShareWaypoint => {
+                script::spawn::net::sync::ask_share_waypoint();
+                set_status("Sharing your waypoint…");
             }
             Pick::Relationship => {
                 let now = script::spawn::story::next_relationship();
@@ -3095,6 +3115,12 @@ impl Menu {
             }
         }
         self.pad(front);
+        // OdysseyVI 1.1.3B55: Num / pings where the player points (multiplayer), when not typing.
+        let ping = front && down(0x6F) && !victory_core::menu::search_is_typing() && !victory_core::chat::is_typing();
+        if ping && !self.ping_was {
+            script::spawn::net::sync::ask_ping();
+        }
+        self.ping_was = ping;
         const STAR: u16 = 0x6A;
         const NUM: [u16; 6] = [0x68, 0x62, 0x65, 0x66, 0x64, 0x60]; // 8, 2, 5, 6, 4, 0
         let now = [

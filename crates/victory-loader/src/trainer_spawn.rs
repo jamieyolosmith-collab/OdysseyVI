@@ -159,6 +159,8 @@ pub(crate) enum Job {
     AvatarWeapon(u16),
     /// OdysseyVI 1.1.3B51: make the next thing another player spawned.
     RemoteSpawn,
+    /// OdysseyVI 1.1.3B55: make one of the bodyguards of the other player of this number.
+    AvatarGuard(u16),
     /// OdysseyVI 1.1.3B53: the wardrobe: read it, put a piece on (true) or off, take everything off, save
     /// what's worn as outfit 1-3, change into outfit 0-3, back to the story outfit.
     WardrobeRead,
@@ -1186,13 +1188,44 @@ fn animate(n: u16) -> String {
     let Some(p) = anim_person(me()) else { return "No one near enough".into() };
     call(id::CLEAR_TASKS, &with(p, &[b(true), b(false)]));
     call(id::SCENARIO, &with(p, &[u64::from(scenario), i(-1), b(true), 0, f(-1.0), b(false)]));
+    // OdysseyVI 1.1.3B55: the animation on the player, for the multiplayer room.
+    if p == me() {
+        MY_ANIM.store(n, Ordering::Relaxed);
+    }
     format!("Playing: {name}")
 }
 
 fn stop_animation() -> String {
     let Some(p) = anim_person(me()) else { return "No one near enough".into() };
     call(id::CLEAR_TASKS, &with(p, &[b(true), b(false)]));
+    if p == me() {
+        MY_ANIM.store(net::proto::NO_ANIM, Ordering::Relaxed);
+    }
     "Animation stopped".into()
+}
+
+/// OdysseyVI 1.1.3B55: the trainer animation the player was last set playing (cleared when they move off).
+static MY_ANIM: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(u16::MAX);
+
+/// The animation the player is playing, for the room: none once they've moved (the animation is over).
+pub(crate) fn my_animation(moving: bool) -> u16 {
+    if moving {
+        MY_ANIM.store(net::proto::NO_ANIM, Ordering::Relaxed);
+    }
+    MY_ANIM.load(Ordering::Relaxed)
+}
+
+/// Starts animation `n` (a scenario of [`anims::ANIMATIONS`]) on `p`, or stops whatever's playing.
+pub(crate) fn play_on(p: Thing, n: u16) {
+    call(id::CLEAR_TASKS, &with(p, &[b(true), b(false)]));
+    if let Some(&(scenario, _, _)) = anims::ANIMATIONS.get(usize::from(n)) {
+        call(id::SCENARIO, &with(p, &[u64::from(scenario), i(-1), b(true), 0, f(-1.0), b(false)]));
+    }
+}
+
+/// OdysseyVI 1.1.3B55: the player's living bodyguards.
+pub(crate) fn guard_people() -> Vec<Thing> {
+    GUARDS.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().filter(|&p| exists(p) && !yes(call(id::IS_DEAD, &with(p, &[])))).collect()
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1377,6 +1410,7 @@ fn run(job: Job) -> String {
         Job::AvatarVehicle(n) => net::make_avatar_vehicle(n),
         Job::AvatarWeapon(n) => net::arm_avatar(n),
         Job::RemoteSpawn => net::make_remote_spawn(),
+        Job::AvatarGuard(n) => net::sync::make_guard(n),
         Job::WardrobeRead => story::read_job(),
         Job::Wear(item, on) => story::wear_job(item, on),
         Job::TakeOffAll => story::take_off_all_job(),
@@ -1388,7 +1422,7 @@ fn run(job: Job) -> String {
 
 /// Every command number here is a known one (for the hook's check).
 pub(super) fn all_ids() -> Vec<u64> {
-    id::ALL.iter().chain(net::IDS.iter()).chain(story::ids().iter()).copied().collect()
+    id::ALL.iter().chain(net::IDS.iter()).chain(net::sync::IDS.iter()).chain(story::ids().iter()).copied().collect()
 }
 
 #[cfg(test)]

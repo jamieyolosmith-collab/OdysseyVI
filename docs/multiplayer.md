@@ -98,6 +98,23 @@ It only links OdysseyVI players to a server you run. The game's own online servi
   and announced with its place and heading. People are announced as they're made. Each other player
   makes theirs (the same "make a vehicle/person" tasks), keeps at most 20 per player, and removes them
   when that player clears theirs or leaves.
+- **More shared (1.1.3B55, `trainer_sync.rs`):** each state also carries health (0-100), wanted level,
+  moves (jumping, climbing, swimming, diving, ragdoll, freefall, getting in, melee, invisible, god, explosive
+  bullets, vehicle wrecked), the trainer animation playing, and bodyguards (count and model).
+  - *Moves and aiming:* a move's start replays the game's own task (jump, climb, skydive). Aiming uses
+    "go to while aiming" towards their aim point. Getting in uses the enter-vehicle task when within 6 m
+    (3.5 s before they're put in anyway). Getting out uses the leave-vehicle task, and the vehicle stays
+    parked: it's reused when they get back in, and removed when they're 200 m from it.
+  - *Wrecks, explosions, steering:* a wrecked vehicle runs `EXPLODE_VEHICLE` once. An explosive shot runs
+    `ADD_EXPLOSION` at the aim point. Steering is worked out from how fast their heading turns
+    (`SET_VEHICLE_STEER_BIAS`), since there's no steering reading.
+  - *Hits:* other players' people now take damage, with 10,000 health topped up each frame. Damage from
+    this player or their vehicle that isn't a bullet (no shot in the last 0.6 s, or driving) is sent as
+    `Hit { target, amount }`. The target takes it with `APPLY_DAMAGE_TO_PED`, from the hitter's person, if
+    "Their shots can hurt me" is on.
+  - *Markers:* `Ping { kind, x, y, z }` events. A ping is Num /, at the aimed entity, the aim point, or 40 m
+    along the camera, and lasts 12 s. A waypoint is shared from the Multiplayer page and lasts 3 minutes.
+    Each shows as a tag over the spot and a white diamond on the radar.
 - **Log:** every 10 seconds, log.txt gets a "multiplayer:" line with the send rate and, for each player,
   updates a second, how far they're drawn from where they are, and whether their legs move or their
   vehicle is there.
@@ -176,8 +193,8 @@ odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--name "My server"] [--private]
 `--rooms` (before 1.1.3B52) is still accepted and does nothing.
 
 The server and the trainers must be from versions with the same protocol: 1.1.3B47 moved to protocol
-2, 1.1.3B49 to 3, 1.1.3B51 to 4 and 1.1.3B52 to 5, so update the server along with everyone's
-OdysseyVI.
+2, 1.1.3B49 to 3, 1.1.3B51 to 4, 1.1.3B52 to 5 and 1.1.3B55 to 6, so update the server along with
+everyone's OdysseyVI.
 
 ## What comes next
 

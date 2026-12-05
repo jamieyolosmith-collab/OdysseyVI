@@ -35,8 +35,9 @@ pub const MAGIC: [u8; 4] = *b"OVMP";
 /// states carry velocity and the vehicle's tilt, so the others' walking and driving can be drawn. 3
 /// (1.1.3B49): states carry the game clock and weather, so the room shares one time of day. 4 (1.1.3B51):
 /// states carry the weapon, where it's aimed, shots fired and the vehicle's condition; room events. 5
-/// (1.1.3B52): one game of 32 a server (no rooms), and the server list.
-pub const VERSION: u8 = 5;
+/// (1.1.3B52): one game of 32 a server (no rooms), and the server list. 6 (1.1.3B55): states carry health,
+/// wanted level, moves, the animation playing and bodyguards; hits and pings as events.
+pub const VERSION: u8 = 6;
 /// The server's port unless set otherwise.
 pub const PORT: u16 = 7788;
 /// The most players on one server.
@@ -121,7 +122,32 @@ pub struct State {
     /// (version 4).
     pub body: f32,
     pub engine: f32,
+    /// Health, 0-100 (version 6).
+    pub health: u8,
+    /// Wanted level, 0-5 (version 6).
+    pub wanted: u8,
+    /// What they're doing ([`MOVE_JUMPING`] and the rest) (version 6).
+    pub moves: u16,
+    /// The trainer animation playing on them (its number), [`NO_ANIM`] for none (version 6).
+    pub anim: u16,
+    /// Their bodyguards: how many, and their model (version 6).
+    pub guards: u8,
+    pub guard_model: u64,
 }
+
+pub const NO_ANIM: u16 = u16::MAX;
+pub const MOVE_JUMPING: u16 = 1;
+pub const MOVE_CLIMBING: u16 = 2;
+pub const MOVE_SWIMMING: u16 = 4;
+pub const MOVE_DIVING: u16 = 8;
+pub const MOVE_RAGDOLL: u16 = 16;
+pub const MOVE_FREEFALL: u16 = 32;
+pub const MOVE_ENTERING: u16 = 64;
+pub const MOVE_MELEE: u16 = 128;
+pub const MOVE_INVISIBLE: u16 = 256;
+pub const MOVE_GOD: u16 = 512;
+pub const MOVE_EXPLOSIVE: u16 = 1024;
+pub const MOVE_WRECKED: u16 = 2048;
 
 /// No clock in a state.
 pub const NO_CLOCK: u32 = u32::MAX;
@@ -130,7 +156,7 @@ pub const FLAG_DEAD: u8 = 1;
 pub const FLAG_AIMING: u8 = 2;
 pub const FLAG_SHOOTING: u8 = 4;
 
-const STATE_LEN: usize = 2 + 4 + 4 * 11 + 8 + 8 + 1 + 1 + 4 + 4 + 4 + 4 * 3 + 2 + 4 * 2;
+const STATE_LEN: usize = 2 + 4 + 4 * 11 + 8 + 8 + 1 + 1 + 4 + 4 + 4 + 4 * 3 + 2 + 4 * 2 + 1 + 1 + 2 + 2 + 1 + 8;
 
 /// Something that happens once in a room (version 4).
 #[derive(Clone, Debug, PartialEq)]
@@ -141,7 +167,15 @@ pub enum What {
     Spawn { kind: u8, model: u64, x: f32, y: f32, z: f32, heading: f32 },
     /// Everything this player spawned is gone.
     Unspawn,
+    /// This player hurt player `target` (melee, a vehicle, anything but a bullet) by `amount` (version 6).
+    Hit { target: u16, amount: u16 },
+    /// A marker: a ping where they pointed ([`PING_HERE`]) or their map waypoint ([`PING_WAYPOINT`])
+    /// (version 6).
+    Ping { kind: u8, x: f32, y: f32, z: f32 },
 }
+
+pub const PING_HERE: u8 = 0;
+pub const PING_WAYPOINT: u8 = 1;
 
 pub const SPAWN_VEHICLE: u8 = 1;
 pub const SPAWN_PERSON: u8 = 2;
@@ -228,6 +262,8 @@ fn put_server_name(out: &mut Vec<u8>, text: &str) {
 const WHAT_CHAT: u8 = 1;
 const WHAT_SPAWN: u8 = 2;
 const WHAT_UNSPAWN: u8 = 3;
+const WHAT_HIT: u8 = 4;
+const WHAT_PING: u8 = 5;
 
 fn put_event(out: &mut Vec<u8>, e: &Event) {
     out.extend_from_slice(&e.from.to_le_bytes());
@@ -248,6 +284,18 @@ fn put_event(out: &mut Vec<u8>, e: &Event) {
             }
         }
         What::Unspawn => out.push(WHAT_UNSPAWN),
+        What::Hit { target, amount } => {
+            out.push(WHAT_HIT);
+            out.extend_from_slice(&target.to_le_bytes());
+            out.extend_from_slice(&amount.to_le_bytes());
+        }
+        What::Ping { kind, x, y, z } => {
+            out.push(WHAT_PING);
+            out.push(*kind);
+            for v in [*x, *y, *z] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
     }
 }
 
@@ -281,6 +329,12 @@ fn put_state(out: &mut Vec<u8>, s: &State) {
     out.extend_from_slice(&s.shots.to_le_bytes());
     out.extend_from_slice(&s.body.to_le_bytes());
     out.extend_from_slice(&s.engine.to_le_bytes());
+    out.push(s.health);
+    out.push(s.wanted);
+    out.extend_from_slice(&s.moves.to_le_bytes());
+    out.extend_from_slice(&s.anim.to_le_bytes());
+    out.push(s.guards);
+    out.extend_from_slice(&s.guard_model.to_le_bytes());
 }
 
 impl Msg {
@@ -498,6 +552,12 @@ impl<'a> Reader<'a> {
             shots: self.u16()?,
             body: self.f32()?,
             engine: self.f32()?,
+            health: self.u8()?,
+            wanted: self.u8()?,
+            moves: self.u16()?,
+            anim: self.u16()?,
+            guards: self.u8()?,
+            guard_model: self.u64()?,
         };
         debug_assert_eq!(self.at - start, STATE_LEN);
         Some(s)
@@ -519,6 +579,8 @@ impl<'a> Reader<'a> {
                 heading: self.f32()?,
             },
             WHAT_UNSPAWN => What::Unspawn,
+            WHAT_HIT => What::Hit { target: self.u16()?, amount: self.u16()? },
+            WHAT_PING => What::Ping { kind: self.u8()?, x: self.f32()?, y: self.f32()?, z: self.f32()? },
             _ => return None,
         };
         Some(Event { from, n, what })
@@ -557,6 +619,12 @@ mod tests {
             shots: 65_535,
             body: 812.5,
             engine: 990.0,
+            health: 73,
+            wanted: 3,
+            moves: MOVE_JUMPING | MOVE_WRECKED,
+            anim: 1234,
+            guards: 2,
+            guard_model: 0x0123_4567_89AB_CDEF,
         }
     }
 
@@ -580,6 +648,8 @@ mod tests {
                 what: What::Spawn { kind: SPAWN_VEHICLE, model: 0x1234_5678_9ABC_DEF0, x: 1.0, y: 2.0, z: 3.0, heading: 0.5 },
             }),
             Msg::Event(Event { from: 0, n: u32::MAX, what: What::Unspawn }),
+            Msg::Event(Event { from: 0, n: 7, what: What::Hit { target: 3, amount: 45 } }),
+            Msg::Relay(Event { from: 2, n: 8, what: What::Ping { kind: PING_WAYPOINT, x: 1.5, y: -2.0, z: 30.0 } }),
             Msg::InfoQuery(5),
             Msg::Info { t: 5, name: "Jamie's server".into(), players: 3, max: 32 },
             Msg::Announce { name: "x".repeat(SERVER_NAME_MAX), port: 7788, players: 0, max: 32 },

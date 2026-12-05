@@ -1085,9 +1085,23 @@ pub(crate) fn render_radar(dots: &[victory_core::menu::Dot], frame_h: usize) -> 
     for dot in dots {
         let (x, y, beyond) = radar_spot(dot, size as f32);
         let colour = if dot.driving { ACCENT[1] } else { ACCENT[0] };
-        let d = (dot_r * 2.0).round() as usize;
-        let (x0, y0) = ((x - dot_r).max(0.0) as usize, (y - dot_r).max(0.0) as usize);
-        bm.fill_round((x0, y0, d, d), dot_r, colour, if beyond { 150 } else { 255 });
+        if dot.marker {
+            // 1.1.3B55: a ping or waypoint: a white diamond.
+            let r = dot_r * 1.3;
+            for py in (y - r) as i32..=(y + r) as i32 {
+                for px in (x - r) as i32..=(x + r) as i32 {
+                    let d = (px as f32 + 0.5 - x).abs() + (py as f32 + 0.5 - y).abs();
+                    let cover = (r - d + 0.5).clamp(0.0, 1.0);
+                    if cover > 0.0 && px >= 0 && py >= 0 {
+                        bm.over(px as usize, py as usize, WHITE, (cover * if beyond { 160.0 } else { 255.0 }) as u32);
+                    }
+                }
+            }
+        } else {
+            let d = (dot_r * 2.0).round() as usize;
+            let (x0, y0) = ((x - dot_r).max(0.0) as usize, (y - dot_r).max(0.0) as usize);
+            bm.fill_round((x0, y0, d, d), dot_r, colour, if beyond { 150 } else { 255 });
+        }
         let (tw, _) = g.measure(SMALL, &dot.label);
         let lx = (x as i32 - tw / 2).clamp(0, (size as i32 - tw).max(0));
         let ly = (y + dot_r) as i32 + 1;
@@ -1630,7 +1644,7 @@ mod tests {
 
     #[test]
     fn the_radar_puts_players_round_the_middle_and_far_ones_on_the_edge() {
-        let dot = |right: f32, ahead: f32| victory_core::menu::Dot { label: String::new(), right, ahead, driving: false };
+        let dot = |right: f32, ahead: f32| victory_core::menu::Dot { label: String::new(), right, ahead, driving: false, marker: false };
         let (x, y, beyond) = radar_spot(&dot(0.0, 0.0), 200.0);
         assert_eq!((x, y, beyond), (100.0, 100.0, false));
         // Ahead is up, right is right.

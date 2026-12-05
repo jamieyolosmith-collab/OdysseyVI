@@ -397,6 +397,8 @@ pub(super) enum Act {
     Step(i8, i8),
     /// OdysseyVI 1.1.3B53: the named place of that number in [`super::locations::PLACES`].
     GoPlace(u16),
+    /// OdysseyVI 1.1.3B55: the newest waypoint another player shared.
+    GoMarker,
     /// The saved spot of that number (from 0) in `saved-spots.txt`.
     GoSpot(u16),
     LaunchUp,
@@ -881,6 +883,15 @@ fn run(act: Act, me: Thing, w: &mut Work) -> String {
         }
         // OdysseyVI 1.1.3B53: a named place: as the waypoint, onto the ground once it's in (its height
         // when known and the ground doesn't load).
+        // OdysseyVI 1.1.3B55: the newest waypoint another player shared.
+        Act::GoMarker => match spawn::net::sync::last_waypoint() {
+            Some(m) => {
+                w.waypoint = Some((m.at, Instant::now() + Duration::from_secs(5), format!("{}'s waypoint", m.name)));
+                put(mover(me), v3(m.at.x, m.at.y, 800.0));
+                format!("Going to {}'s waypoint…", m.name)
+            }
+            None => "No one has shared a waypoint".into(),
+        },
         Act::GoPlace(n) => match super::locations::PLACES.get(usize::from(n)) {
             Some(&(name, _, _, _, x, y, z, _)) => {
                 let to = v3(x, y, z);

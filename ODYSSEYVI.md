@@ -1,3 +1,31 @@
+# OdysseyVI 1.1.3B55 (beta)
+
+Much more of each player is now shared, so you can properly interact.
+
+- **Fighting:** punches, kicks, rams with a vehicle, and anything else that isn't a bullet now hurt the
+  other player for real. The damage you do to their person is sent to them and they take it. Bullets
+  already worked. Their god mode still protects them, and "Their shots can hurt me" off keeps you safe.
+- **Their moves:** when they jump, climb or skydive, their person does too. When they get in a vehicle,
+  their person walks up and gets in the game's own way, doors and all (if close enough). When they get
+  out, they climb out and the vehicle stays parked where they left it.
+- **Aiming:** when they aim, their person raises the gun and points it where they're aiming, standing
+  or walking.
+- **Health and wanted level:** shown with their name, for example "Jamie  45%  ★★". Their wanted stars
+  also show on the radar.
+- **Wrecks and explosions:** when their vehicle is wrecked, it blows up for everyone. Their explosive
+  bullets explode for everyone too.
+- **Steering:** their vehicle's front wheels turn as they turn.
+- **Animations:** any trainer animation they play on themselves plays on their person for everyone. It
+  stops when they move off.
+- **Bodyguards:** their hired bodyguards appear for everyone and walk after them (up to 7).
+- **Invisible:** when they turn invisible, they're invisible for you too, with no name tag or radar dot.
+- **Pings and waypoints:** press **Num /** to ping where you're pointing. Everyone sees it over the spot
+  and on the radar (a white diamond) for 12 seconds. On the Multiplayer page, "Share my map waypoint"
+  shows yours to everyone for 3 minutes, and "Go to …'s waypoint" teleports you to the latest one shared.
+- **Not shared, because the game has no command for it:** falling over (ragdoll), car doors outside
+  getting in and out, paint, horn and siren. A shared waypoint is a marker, not a waypoint on the map.
+- **Update everyone and the server:** multiplayer messages are now version 6.
+
 # OdysseyVI 1.1.3B54 (beta)
 
 - **Join starts the game.** On the launcher's Multiplayer page, Join (on a listed server, or on one added

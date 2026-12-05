@@ -193,6 +193,8 @@ impl Server {
                             say(&format!("{} spawned a {}", p.name, if *kind == proto::SPAWN_PERSON { "person" } else { "vehicle" }))
                         }
                         What::Unspawn => say(&format!("{} cleared what they spawned", p.name)),
+                        // 1.1.3B55: hits and markers pass quietly (they come often).
+                        What::Hit { .. } | What::Ping { .. } => {}
                     }
                 }
                 let relay = Msg::Relay(Event { from: p.id, n: e.n, what: e.what });

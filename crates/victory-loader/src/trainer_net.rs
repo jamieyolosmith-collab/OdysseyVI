@@ -16,6 +16,9 @@
 #[path = "mp_proto.rs"]
 #[allow(dead_code)] // the server's side of it too
 pub(crate) mod proto;
+// OdysseyVI 1.1.3B55: moves, hits, aiming, wrecks, animations, bodyguards and markers shared.
+#[path = "trainer_sync.rs"]
+pub(crate) mod sync;
 
 use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -232,6 +235,17 @@ fn take_event(e: Event) {
             }
         }
         What::Unspawn => s.unspawns.push(e.from),
+        What::Hit { target, amount } => {
+            if target == s.my_id {
+                drop(s);
+                sync::hit_taken(e.from, amount);
+            }
+        }
+        What::Ping { kind, x, y, z } => {
+            drop(s);
+            sync::marker(e.from, &name, kind, v3(x, y, z));
+            log(&format!("multiplayer: {name} {}", if kind == proto::PING_WAYPOINT { "shared their waypoint" } else { "pinged" }));
+        }
     }
 }
 
@@ -481,6 +495,7 @@ fn net_main(cfg: Config) {
 // In the game: this player's character out, the others drawn (1.1.3B47: walking and driving).
 
 /// Another player's person (and their vehicle) in this game.
+#[derive(Default)]
 struct Avatar {
     person: Thing,
     model: u64,
@@ -508,6 +523,24 @@ struct Avatar {
     /// 1.1.3B51: when their vehicle's condition was last matched, and whether its lights were last put on.
     matched: Option<Instant>,
     lights_on: Option<bool>,
+    /// 1.1.3B55: their moves last seen, invisible here, the animation last started, their vehicle blown up.
+    moves_seen: u16,
+    invisible: bool,
+    anim_seen: u16,
+    exploded: bool,
+    /// 1.1.3B55: their bodyguards here, one being made, when they were last pointed on.
+    guards: Vec<Thing>,
+    making_guard: bool,
+    guard_steer: Option<Instant>,
+    /// 1.1.3B55: aiming, and where.
+    aiming: bool,
+    aimed_at: V3,
+    /// 1.1.3B55: their vehicle's heading last seen (for its wheels).
+    last_yaw: Option<(Instant, f32)>,
+    /// 1.1.3B55: the vehicle they got out of, left parked; getting in or out until when.
+    parked: Thing,
+    entering_until: Option<Instant>,
+    leaving_until: Option<Instant>,
 }
 
 static AVATARS: LazyLock<Mutex<HashMap<u16, Avatar>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -749,6 +782,31 @@ fn aim_point() -> V3 {
     best.map_or_else(|| plus(cam, way, 120.0), |b| b.1)
 }
 
+/// Where this player points, for a ping: what they're aiming at, else a spot on the ground-ish 40 m along the
+/// camera (aim_point's other player or 120 m spot while aiming).
+fn point_at(me: Thing) -> V3 {
+    let player = super::super::int(call(super::super::id::PLAYER_NUMBER, &[]));
+    let mut target: Thing = [0, 0];
+    if yes(call(super::super::id::AIMED_AT, &[i(player), target.as_mut_ptr() as u64])) && is(target) {
+        return position(target);
+    }
+    if yes(call(AIM_CAM_ACTIVE, &[])) {
+        return aim_point();
+    }
+    let cam = super::super::from_cells(&call(CAM_COORD, &[]));
+    let way = camera_way(super::super::from_cells(&call(CAM_ROT, &[i(2)])), camera_degrees());
+    let here = position(me);
+    let mut at = plus(cam, way, 40.0);
+    // Never far under or over where the player stands.
+    at.z = at.z.clamp(here.z - 5.0, here.z + 30.0);
+    at
+}
+
+/// When this player last fired (for telling a bullet from a punch).
+fn shot_lately(now: Instant) -> bool {
+    SHOTS.lock().unwrap_or_else(|e| e.into_inner()).1.is_some_and(|t| now.duration_since(t) < Duration::from_millis(600))
+}
+
 /// This player's shots so far: one more for each shot seen (at most one each 80 ms).
 static SHOTS: Mutex<(u16, Option<Instant>)> = Mutex::new((0, None));
 
@@ -831,6 +889,10 @@ fn shoot(a: &mut Avatar, st: &State, me: Thing, now: Instant) {
     let [f0, f1] = cells(from);
     let [t0, t1] = cells(to);
     call(SHOOT_BULLET, &[f0, f1, t0, t1, i(damage), b(true), u64::from(st.weapon), a.person[0], a.person[1], b(true), f(-1.0), b(false)]);
+    // 1.1.3B55: their explosive bullets explode here too, where they aimed (at this player when it was).
+    if length(minus(aim, from)) < 150.0 {
+        sync::explosive_shot(st, if at_me && can_be_hurt() { chest } else { aim }, at_me);
+    }
     // On foot, they face where they shoot.
     if st.vehicle == 0 {
         call(id::SET_HEADING, &with(a.person, &[f((-way.x).atan2(way.y))]));
@@ -978,9 +1040,31 @@ fn on_screen(at: V3) -> Option<(f32, f32)> {
 }
 
 /// The text over a player: their name, and how far they are once they're more than 50 m away.
-pub(crate) fn tag_text(name: &str, metres: f32) -> String {
+pub(crate) fn tag_text(name: &str, metres: f32, health: u8, wanted: u8) -> String {
     let name = if name.trim().is_empty() { "Player" } else { name.trim() };
-    if metres > 50.0 { format!("{name}  {metres:.0} m") } else { name.to_string() }
+    let mut text = name.to_string();
+    // 1.1.3B55: their health when hurt, and their wanted stars.
+    if health < 100 {
+        text += &format!("  {health}%");
+    }
+    if wanted > 0 {
+        text += "  ";
+        text += &"★".repeat(usize::from(wanted.min(5)));
+    }
+    if metres > 50.0 {
+        text += &format!("  {metres:.0} m");
+    }
+    text
+}
+
+/// A player's person and all theirs here removed (they left, or their person is made again).
+fn remove_avatar(a: Avatar) {
+    super::delete(a.person);
+    super::delete(a.vehicle);
+    super::delete(a.parked);
+    for g in a.guards {
+        super::delete(g);
+    }
 }
 
 /// The difference between two clock times, either way round midnight, in seconds.
@@ -1196,6 +1280,8 @@ pub(crate) fn frame(me: Thing) {
     learn_camera_units(me, driving, aiming);
     let aim = if weapon != 0 && (aiming || shooting) { aim_point() } else { at };
     let shots = count_shots(shooting, now);
+    // 1.1.3B55: health, wanted level, moves, animation, bodyguards.
+    let (health, wanted, moves, anim, guards, guard_model) = sync::local(me, if driving { my_vehicle } else { [0, 0] }, length(vel) > 0.6);
     let (body_health, engine_health) = if driving {
         (super::super::float(call(VEHICLE_BODY, &with(my_vehicle, &[]))), super::super::float(call(VEHICLE_ENGINE, &with(my_vehicle, &[]))))
     } else {
@@ -1233,6 +1319,12 @@ pub(crate) fn frame(me: Thing) {
         shots,
         body: if body_health.is_finite() { body_health } else { 0.0 },
         engine: if engine_health.is_finite() { engine_health } else { 0.0 },
+        health,
+        wanted,
+        moves,
+        anim,
+        guards,
+        guard_model,
     };
     let numbers = [state.x, state.y, state.z, state.heading, state.speed, state.vx, state.vy, state.vz, state.pitch, state.roll, state.yaw, state.aim_x, state.aim_y, state.aim_z];
     if numbers.iter().all(|v| v.is_finite()) {
@@ -1248,6 +1340,9 @@ pub(crate) fn frame(me: Thing) {
         let names = s.remotes.iter().map(|(id, r)| (*id, r.name.clone())).collect();
         (list, s.my_id, names, s.status == Status::Connected)
     };
+    // 1.1.3B55: a ping or shared waypoint asked for.
+    let my_name = shared().config.as_ref().map(|c| c.name.clone()).unwrap_or_default();
+    sync::send_markers(me, my_id, &my_name);
     // 1.1.3B49: the room's clock and weather are the host's (the first to join).
     if share_world() && my_id != 0 {
         let host = host_of(my_id, remotes.iter().map(|r| r.0));
@@ -1259,18 +1354,32 @@ pub(crate) fn frame(me: Thing) {
     if show_radar() && connected {
         let h = radians(state.heading);
         let (sin, cos) = h.sin_cos();
-        let dots = remotes
+        let mut dots: Vec<victory_core::menu::Dot> = remotes
             .iter()
+            .filter(|(_, st, _)| st.moves & proto::MOVE_INVISIBLE == 0)
             .map(|(id, st, sm)| {
                 let (dx, dy) = (sm.x - at.x, sm.y - at.y);
+                let name = names.get(id).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| format!("Player {id}"));
                 victory_core::menu::Dot {
-                    label: names.get(id).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| format!("Player {id}")),
+                    label: tag_text(&name, 0.0, st.health, st.wanted),
                     right: dx * cos + dy * sin,
                     ahead: -dx * sin + dy * cos,
                     driving: st.vehicle != 0,
+                    marker: false,
                 }
             })
             .collect();
+        // 1.1.3B55: pings and shared waypoints.
+        for m in sync::markers() {
+            let (dx, dy) = (m.at.x - at.x, m.at.y - at.y);
+            dots.push(victory_core::menu::Dot {
+                label: if m.kind == proto::PING_WAYPOINT { format!("{}'s waypoint", m.name) } else { format!("{}'s ping", m.name) },
+                right: dx * cos + dy * sin,
+                ahead: -dx * sin + dy * cos,
+                driving: false,
+                marker: true,
+            });
+        }
         victory_core::menu::set_radar(Some(dots));
     }
     // 1.1.3B51: things spawned, shared both ways.
@@ -1284,10 +1393,11 @@ pub(crate) fn frame(me: Thing) {
     let gone: Vec<u16> = avatars.keys().filter(|id| !remotes.iter().any(|r| r.0 == **id)).copied().collect();
     for id in gone {
         if let Some(a) = avatars.remove(&id) {
-            super::delete(a.person);
-            super::delete(a.vehicle);
+            remove_avatar(a);
         }
     }
+    // 1.1.3B55: hits on this player from the others, taken.
+    sync::take_hits(me, &avatars);
     // The vehicles other players drive here (a passenger rides in their driver's).
     let driven: Vec<(Thing, u64)> = avatars.values().filter(|a| exists(a.vehicle)).map(|a| (a.vehicle, a.vehicle_model)).collect();
     for (id, st, sm) in remotes {
@@ -1313,9 +1423,9 @@ pub(crate) fn frame(me: Thing) {
                     "it was gone from the game"
                 }
             ));
-            super::delete(a.person);
-            super::delete(a.vehicle);
-            avatars.remove(&id);
+            if let Some(a) = avatars.remove(&id) {
+                remove_avatar(a);
+            }
             continue;
         }
         // 1.1.3B51: when they die, their person dies here too (and lies there until they're back).
@@ -1337,15 +1447,22 @@ pub(crate) fn frame(me: Thing) {
         if a.shown.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(500)) {
             a.shown = Some(now);
             for t in [a.person, a.vehicle] {
+                if a.invisible && t == a.person {
+                    continue;
+                }
                 if exists(t) && !yes(call(id::IS_VISIBLE, &with(t, &[]))) {
                     super::super::set(super::super::id::VISIBLE, t, true);
                     log(&format!("multiplayer: player {id}'s {} was hidden; shown", if t == a.person { "person" } else { "vehicle" }));
                 }
             }
         }
+        // 1.1.3B55: their moves, animation, invisibility, wreck and bodyguards; damage this player did to them.
+        sync::apply(a, id, &st, now);
+        sync::hits(a, id, me, if driving { my_vehicle } else { [0, 0] }, shot_lately(now));
         let off = if st.vehicle != 0 {
             let off = ride(a, id, &sm, should, &driven, (my_vehicle, my_vehicle_model), dt);
             vehicle_details(a, &st, now);
+            sync::steer(a, sm.yaw, sm.speed, now);
             off
         } else {
             walk(a, &sm, should, now, dt)
@@ -1366,9 +1483,10 @@ pub(crate) fn frame(me: Thing) {
     }
     // 1.1.3B49: their names over their heads (drawn by the overlay), the nearest last so it's on top.
     if show_names() {
+        let states: HashMap<u16, State> = shared().remotes.iter().filter_map(|(id, r)| r.state.map(|s| (*id, s))).collect();
         let mut tags: Vec<(f32, victory_core::menu::Tag)> = Vec::new();
         for (id, a) in avatars.iter() {
-            if !exists(a.person) {
+            if !exists(a.person) || a.invisible {
                 continue;
             }
             let body = position(a.person);
@@ -1378,8 +1496,16 @@ pub(crate) fn frame(me: Thing) {
             }
             let lift = if is(vehicle_of(a.person)) { 1.4 } else { 1.1 };
             if let Some((x, y)) = on_screen(v3(body.x, body.y, body.z + lift)) {
-                let text = tag_text(names.get(id).map_or("", |n| n.as_str()), metres);
+                let (health, wanted) = states.get(id).map_or((100, 0), |s| (s.health, s.wanted));
+                let text = tag_text(names.get(id).map_or("", |n| n.as_str()), metres, health, wanted);
                 tags.push((metres, victory_core::menu::Tag { text, x, y }));
+            }
+        }
+        // 1.1.3B55: pings and shared waypoints over their spots.
+        for m in sync::markers() {
+            let metres = length(minus(m.at, at));
+            if let Some((x, y)) = on_screen(v3(m.at.x, m.at.y, m.at.z + 1.0)) {
+                tags.push((metres, victory_core::menu::Tag { text: sync::marker_text(&m, metres), x, y }));
             }
         }
         tags.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -1418,6 +1544,17 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
         }
         return length(minus(should, position(v)));
     }
+    // 1.1.3B55: back into the vehicle they left parked here, when it's theirs again.
+    if !exists(a.vehicle)
+        && exists(a.parked)
+        && call(super::super::id::MODEL, &with(a.parked, &[]))[0] == st.vehicle
+        && length(minus(position(a.parked), should)) < 12.0
+    {
+        a.vehicle = a.parked;
+        a.vehicle_model = st.vehicle;
+        a.parked = [0, 0];
+        a.entering_until = None;
+    }
     if !exists(a.vehicle) || a.vehicle_model != st.vehicle {
         if exists(a.vehicle) {
             super::delete(a.vehicle);
@@ -1435,7 +1572,23 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
     }
     let v = a.vehicle;
     if vehicle_of(a.person) != v {
-        call(super::super::id::INTO_VEHICLE, &[a.person[0], a.person[1], v[0], v[1], i(-1)]);
+        // 1.1.3B55: near it, their person gets in the game's own way (doors and all), given 3.5 s; else (or
+        // after that) put in.
+        let now = Instant::now();
+        let near_it = length(minus(position(a.person), position(v))) < 6.0;
+        match a.entering_until {
+            None if near_it => {
+                call(sync::cmd::ENTER_VEHICLE, &[a.person[0], a.person[1], v[0], v[1], i(3000), i(-1), f(2.0), 0]);
+                a.entering_until = Some(now + Duration::from_millis(3500));
+            }
+            Some(t) if now < t => {}
+            _ => {
+                call(super::super::id::INTO_VEHICLE, &[a.person[0], a.person[1], v[0], v[1], i(-1)]);
+                a.entering_until = None;
+            }
+        }
+    } else {
+        a.entering_until = None;
     }
     let cur = position(v);
     let off = minus(should, cur);
@@ -1459,10 +1612,26 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
 /// lab gives one 0.8 s to get going), so people stood still and then jumped. Now a walk is left to run.
 fn walk(a: &mut Avatar, st: &State, should: V3, now: Instant, dt: f32) -> f32 {
     if exists(a.vehicle) {
-        // They got out.
-        super::delete(a.vehicle);
+        // They got out: 1.1.3B55, their person climbs out (the game's own way, doors and all) and the vehicle
+        // stays parked where they left it.
+        if vehicle_of(a.person) == a.vehicle {
+            let mut any = [0u64; 4];
+            call(sync::cmd::LEAVE_VEHICLE, &[a.person[0], a.person[1], a.vehicle[0], a.vehicle[1], 0, 0, 0, any.as_mut_ptr() as u64, 0]);
+            a.leaving_until = Some(now + Duration::from_millis(1800));
+        }
+        super::delete(a.parked);
+        a.parked = a.vehicle;
         a.vehicle = [0, 0];
+        a.exploded = false;
     }
+    if exists(a.parked) && length(minus(position(a.parked), should)) > 200.0 {
+        super::delete(a.parked);
+        a.parked = [0, 0];
+    }
+    if a.leaving_until.is_some_and(|t| now < t) {
+        return length(minus(should, position(a.person)));
+    }
+    a.leaving_until = None;
     if is(vehicle_of(a.person)) {
         // Out of whoever's vehicle they were in.
         call(id::CLEAR_TASKS, &with(a.person, &[b(true), b(false)]));
@@ -1482,6 +1651,14 @@ fn walk(a: &mut Avatar, st: &State, should: V3, now: Instant, dt: f32) -> f32 {
     }
     let ask = |n: u64| yes(call(n, &with(a.person, &[])));
     a.legs = ask(id::WALKING) || ask(id::RUNNING) || ask(id::SPRINTING);
+    // 1.1.3B55: aiming, standing or walking, at where they aim.
+    if sync::aim(a, st, should, now) {
+        if off_by.x.hypot(off_by.y) > 0.75 {
+            let k = pull(dt);
+            nudge(a.person, v3(cur.x + off_by.x * k, cur.y + off_by.y * k, if off_by.z.abs() > 2.0 { should.z } else { cur.z }));
+        }
+        return off;
+    }
     let moving = st.speed > 0.4;
     if moving || flat_off > 1.5 {
         let vel = if moving { v3(st.vx, st.vy, st.vz) } else { v3(off_by.x, off_by.y, 0.0) };
@@ -1537,33 +1714,17 @@ pub(crate) fn make_avatar(player: u16) -> String {
         Ok(_) => return done(format!("{name} couldn't be drawn")),
         Err(why) => return done(format!("{name} couldn't be drawn: {why}")),
     };
-    // Kept, unhurt, deaf to the world (no fleeing or fighting of its own) and never knocked over; it walks
-    // on the ground like anyone (1.1.3B47: no longer frozen).
+    // Kept, deaf to the world (no fleeing or fighting of its own) and never knocked over; it walks on the
+    // ground like anyone (1.1.3B47: no longer frozen). 1.1.3B55: it can be hurt, with far more health than
+    // anything takes (topped up each frame), so a hit on it is seen and sent to the player.
     call(id::KEEP, &with(person, &[b(true), b(true)]));
-    super::super::set(super::super::id::INVINCIBLE, person, true);
-    super::super::set(super::super::id::CAN_BE_HURT, person, false);
+    super::super::set(super::super::id::INVINCIBLE, person, false);
+    super::super::set(super::super::id::CAN_BE_HURT, person, true);
+    call(id::SET_MAX_HEALTH, &with(person, &[i(sync::AVATAR_HEALTH)]));
+    call(super::super::id::SET_HEALTH, &with(person, &[i(sync::AVATAR_HEALTH), 0, 0, b(false), b(false)]));
     super::super::set(super::super::id::CAN_RAGDOLL, person, false);
     call(BLOCK_EVENTS, &with(person, &[b(true)]));
-    let avatar = Avatar {
-        person,
-        model: st.model,
-        vehicle: [0, 0],
-        vehicle_model: 0,
-        steered: None,
-        aim: V3::default(),
-        aim_pace: 0.0,
-        walking: false,
-        legs: false,
-        shown: None,
-        weapon: 0,
-        arming: false,
-        shots_seen: None,
-        pending_shots: 0,
-        next_shot: None,
-        dead: false,
-        matched: None,
-        lights_on: None,
-    };
+    let avatar = Avatar { person, model: st.model, anim_seen: proto::NO_ANIM, ..Avatar::default() };
     AVATARS.lock().unwrap_or_else(|e| e.into_inner()).insert(player, avatar);
     done(format!("{name} is here"))
 }
@@ -1609,7 +1770,10 @@ pub(crate) fn make_avatar_vehicle(player: u16) -> String {
             a.vehicle = v;
             a.vehicle_model = st.vehicle;
             VEHICLE_RETRY.lock().unwrap_or_else(|e| e.into_inner()).remove(&player);
-            call(super::super::id::INTO_VEHICLE, &[a.person[0], a.person[1], v[0], v[1], i(-1)]);
+            // 1.1.3B55: near it, they get in themselves (in the frame); else they're put in.
+            if length(minus(position(a.person), position(v))) >= 6.0 {
+                call(super::super::id::INTO_VEHICLE, &[a.person[0], a.person[1], v[0], v[1], i(-1)]);
+            }
             log(&format!(
                 "multiplayer: player {player}'s vehicle {:#018x} made ({})",
                 st.vehicle,
@@ -1696,9 +1860,10 @@ mod tests {
 
     #[test]
     fn names_say_how_far_once_far() {
-        assert_eq!(tag_text("Jamie", 12.0), "Jamie");
-        assert_eq!(tag_text(" Jamie ", 120.4), "Jamie  120 m");
-        assert_eq!(tag_text("", 3.0), "Player");
+        assert_eq!(tag_text("Jamie", 12.0, 100, 0), "Jamie");
+        assert_eq!(tag_text(" Jamie ", 120.4, 100, 0), "Jamie  120 m");
+        assert_eq!(tag_text("", 3.0, 100, 0), "Player");
+        assert_eq!(tag_text("Bo", 60.0, 45, 2), "Bo  45%  ★★  60 m");
     }
 
     #[test]
