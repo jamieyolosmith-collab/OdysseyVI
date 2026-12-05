@@ -1,7 +1,8 @@
 @echo off
-rem OdysseyVI multiplayer server: start it with Windows, for a PC or rented Windows server that stays on
-rem (OdysseyVI 1.1.3B47). Right-click this file and choose "Run as administrator".
-rem 1.1.3B48: also a live window (Watch-Server.cmd) that opens whenever you log in, to see it's running.
+rem OdysseyVI multiplayer server: start it in its console window whenever you log in, for a PC or rented
+rem Windows server (OdysseyVI 1.1.3B48). Right-click this file and choose "Run as administrator".
+rem The window shows everything the server does, live; closing it stops the server.
+rem (To run it with no window, through reboots without logging in: Install-Server-Background.cmd instead.)
 setlocal
 cd /d "%~dp0"
 net session >nul 2>&1
@@ -21,25 +22,23 @@ set "PORT=7788"
 if not "%~1"=="" set "PORT=%~1"
 netsh advfirewall firewall delete rule name=OdysseyVI-Server >nul 2>&1
 netsh advfirewall firewall add rule name=OdysseyVI-Server dir=in action=allow protocol=UDP localport=%PORT% >nul
+rem A background server set up before (1.1.3B47) is stopped and removed: this one takes the port.
 schtasks /end /tn "OdysseyVI Server" >nul 2>&1
-schtasks /create /tn "OdysseyVI Server" /tr "\"%~dp0odysseyvi-server.exe\" --port %PORT% --log \"%~dp0server-log.txt\"" /sc onstart /ru SYSTEM /rl HIGHEST /f >nul
+schtasks /delete /tn "OdysseyVI Server" /f >nul 2>&1
+schtasks /delete /tn "OdysseyVI Server Window" /f >nul 2>&1
+taskkill /im odysseyvi-server.exe /f >nul 2>&1
+schtasks /create /tn "OdysseyVI Server" /tr "\"%~dp0Start-Server.cmd\" %PORT%" /sc onlogon /ru "%USERDOMAIN%\%USERNAME%" /it /f >nul
 if errorlevel 1 (
-  echo Couldn't add the start-up task.
+  echo Couldn't add the log-in task.
   pause
   exit /b 1
 )
-rem Wait for the old server (if any) to let go of the port, then start the new one.
 timeout /t 2 /nobreak >nul
-schtasks /run /tn "OdysseyVI Server" >nul
-rem The live window, whenever this user logs in (it only watches: the server runs either way).
-schtasks /create /tn "OdysseyVI Server Window" /tr "\"%~dp0Watch-Server.cmd\"" /sc onlogon /ru "%USERDOMAIN%\%USERNAME%" /it /f >nul 2>&1
+start "" "%~dp0Start-Server.cmd" %PORT%
 echo.
-echo Done: the OdysseyVI server is running now, and starts whenever Windows does.
-echo A live window (Watch-Server.cmd) opens whenever you log in; closing it doesn't stop the server.
-echo Uninstall-Server.cmd removes it all.
-echo.
-echo This machine's internet address (put it in the launcher, Trainer page, Multiplayer, Server):
-powershell -NoProfile -Command "try { '   ' + (Invoke-RestMethod -TimeoutSec 5 https://api.ipify.org) } catch { '   (couldn''t look it up)' }"
+echo Done: the server is running in its own window now, and opens again whenever you log in.
+echo On a rented server, disconnecting Remote Desktop (rather than signing out) keeps it running.
+echo After the server machine restarts, log in once (Remote Desktop) and it starts again.
 echo On a rented server, also allow UDP %PORT% in the hosting company's own firewall, if it has one.
-start "" "%~dp0Watch-Server.cmd"
+echo Uninstall-Server.cmd removes it.
 pause

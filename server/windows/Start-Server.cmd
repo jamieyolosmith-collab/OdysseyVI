@@ -1,6 +1,7 @@
 @echo off
-rem OdysseyVI multiplayer server: start it on this PC (OdysseyVI 1.1.3B47).
+rem OdysseyVI multiplayer server in a console window (OdysseyVI 1.1.3B47; 1.1.3B48: restarts by itself).
 rem Double-click to run. The first time, Windows asks to let it through the firewall (UDP port 7788).
+rem Everything the server does shows here, live. Close the window to stop the server.
 setlocal
 cd /d "%~dp0"
 title OdysseyVI multiplayer server
@@ -27,11 +28,14 @@ echo  Playing on this PC too:          127.0.0.1
 echo  Friends in your home:
 for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4"') do echo                                  %%a
 echo  Friends anywhere else:
-powershell -NoProfile -Command "try { '                                  ' + (Invoke-RestMethod -TimeoutSec 5 https://api.ipify.org) + '   (your router must forward UDP %PORT% to this PC)' } catch { '                                  (couldn''t look it up: search what is my IP)' }"
+powershell -NoProfile -Command "try { '                                  ' + (Invoke-RestMethod -TimeoutSec 5 https://api.ipify.org) + '   (at home, your router must forward UDP %PORT% to this PC)' } catch { '                                  (couldn''t look it up: search what is my IP)' }"
 echo.
 echo  Everyone types the same room code. Close this window to stop the server.
-echo.
+echo  ------------------------------------------------------------------------------------------
+:run
 odysseyvi-server.exe --port %PORT% --log "%~dp0server-log.txt"
 echo.
-echo The server stopped.
-pause
+echo  The server stopped. Starting it again in 10 seconds (close this window to stop it for good)...
+echo  If it says the port is in use, another copy is running: Uninstall-Server.cmd stops the background one.
+timeout /t 10 /nobreak >nul
+goto run

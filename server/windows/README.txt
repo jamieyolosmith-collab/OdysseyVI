@@ -15,14 +15,18 @@ HOST ON YOUR OWN PC (easiest)
   3. Keep the window open while you play. Close it to stop the server.
 
 ON A PC OR RENTED WINDOWS SERVER THAT STAYS ON
-  1. Copy this folder there (for example to C:\OdysseyVI-Server).
-  2. Right-click Install-Server.cmd -> Run as administrator. The server runs now and whenever Windows
-     starts (in the background, logged in or not). A live window, Watch-Server.cmd, opens whenever you
-     log in: it says the server is running, prints a "Running" line every 30 seconds, and shows who
-     joins and leaves (all also kept in server-log.txt). Closing that window doesn't stop the server.
+  1. Copy this folder there (for example to C:\OdysseyVI-Server) and extract it if it's a zip.
+  2. Right-click Install-Server.cmd -> Run as administrator. The server starts in its own console
+     window, showing everything it does live (a "Running" line every 30 seconds, who joins and
+     leaves), and opens again whenever you log in. If it ever stops, it starts again by itself.
+     Closing the window stops the server.
+       - On a rented server: disconnect Remote Desktop (close it with the X) rather than signing out,
+         and the window keeps running. After the machine restarts, log in once and it's back.
   3. On a rented server, also allow UDP 7788 in the hosting company's own firewall panel, if it has one.
-  4. Give everyone the server's internet address (Install-Server shows it).
-  Uninstall-Server.cmd (as administrator) removes it.
+  4. Give everyone the server's internet address (the window shows it).
+  Prefer no window, running through restarts without logging in? Use Install-Server-Background.cmd
+  (as administrator) instead; Watch-Server.cmd then shows what it's doing.
+  Uninstall-Server.cmd (as administrator) removes either.
 
 Notes
   - Up to 16 players a room; any room code works, and whoever types the same one plays together.

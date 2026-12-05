@@ -85,14 +85,17 @@ with three scripts and a README.
   - Your internet address for friends anywhere else. Your router must forward UDP 7788 to this PC.
 
   Close the window to stop the server.
-- **On a PC or rented Windows server that stays on:** copy the folder there, then right-click
-  `Install-Server.cmd` → Run as administrator. It opens the firewall, makes the server start with Windows
-  (as a start-up task, in the background), starts it now, and shows the machine's internet address. Who
-  joins is written to `server-log.txt`. `Uninstall-Server.cmd` removes it.
-- **Seeing it run (1.1.3B48):** `Watch-Server.cmd` opens a live window whenever you log in (Install-Server
-  sets this up). It says whether the server is running, then shows its log as it's written: a "Running:
-  N players in M rooms" line every 30 seconds, and everyone who joins or leaves. Closing it doesn't stop
-  the server. Every line of the log is stamped with the time (UTC).
+- **On a PC or rented Windows server that stays on (1.1.3B48):** copy the folder there, then right-click
+  `Install-Server.cmd` → Run as administrator. It opens the firewall and starts the server in its own
+  console window, like other game servers. The window shows everything live, every line stamped with
+  the time (UTC): a "Running: N players in M rooms" line every 30 seconds, and everyone who joins or
+  leaves. The window opens again whenever you log in, and the server restarts by itself if it ever
+  stops. Closing the window stops it.
+  - On a rented server, disconnect Remote Desktop (close it with the X) rather than signing out, and the
+    window keeps running. After the machine restarts, log in once.
+  - **No window instead:** `Install-Server-Background.cmd` runs it in the background through restarts,
+    logged in or not. `Watch-Server.cmd` then shows its log live (it opens whenever you log in).
+  - `Uninstall-Server.cmd` removes either. Everything is also kept in `server-log.txt`.
 - **Renting a Windows server:** any small Windows Server VPS works (2 GB of RAM; Windows hosting usually
   costs more than Linux). Connect with Remote Desktop, copy the folder over, and run
   `Install-Server.cmd` as above. Also allow UDP 7788 in the hosting company's firewall panel, if there is

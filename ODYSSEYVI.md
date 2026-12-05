@@ -1,9 +1,13 @@
 # OdysseyVI 1.1.3B48 (beta)
 
-- **See the multiplayer server running.** Install-Server.cmd now also opens a live window whenever you log
-  in (**Watch-Server.cmd**). It says whether the server is running, prints a "Running: N players in M
-  rooms (up 1h 05m)" line every 30 seconds, and shows everyone joining and leaving. The server still runs
-  in the background (through reboots, logged in or not), and closing the window doesn't stop it.
+- **The multiplayer server has a console window,** like other game servers. Install-Server.cmd (run as
+  administrator) now starts it in its own window, showing everything live: a "Running: N players in M
+  rooms (up 1h 05m)" line every 30 seconds, and everyone joining and leaving. It opens again whenever you
+  log in, and restarts by itself if it ever stops. On a rented server, close Remote Desktop with the X
+  (don't sign out) and it keeps running.
+  - Installing replaces the B47 background server.
+  - The background version is still there as **Install-Server-Background.cmd**, with
+    **Watch-Server.cmd** to see it live.
 - The server stamps each line with the time (UTC).
 - **Start-Server.cmd and Install-Server.cmd check the server is in their folder,** and say plainly if it
   isn't (an unextracted zip, or Windows Security removed it) instead of "not recognized".
