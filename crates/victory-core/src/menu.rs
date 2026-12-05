@@ -55,9 +55,48 @@ pub fn current() -> (u64, Option<View>) {
     (CHANGES.load(Ordering::Relaxed), now.clone())
 }
 
+/// OdysseyVI 1.1.3B49: a name drawn over someone in the game (another multiplayer player): its text and
+/// where on the game's picture, from 0 to 1 across and down (the bottom middle of the name sits there).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tag {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// The names up now and when they were last set.
+static TAGS: Mutex<Option<(std::time::Instant, Vec<Tag>)>> = Mutex::new(None);
+
+/// How long names last without being set again (so they go when the game stops setting them, paused or
+/// closed).
+const TAGS_LAST: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Puts these names up in place of the ones up (none: takes them all down).
+pub fn set_tags(tags: Vec<Tag>) {
+    *TAGS.lock().unwrap_or_else(|e| e.into_inner()) = if tags.is_empty() { None } else { Some((std::time::Instant::now(), tags)) };
+}
+
+/// The names up now (none once they've gone unset for a moment).
+pub fn tags() -> Vec<Tag> {
+    match TAGS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some((when, tags)) if when.elapsed() < TAGS_LAST => tags.clone(),
+        _ => Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_are_set_replaced_and_go_stale() {
+        set_tags(vec![Tag { text: "Jamie".into(), x: 0.5, y: 0.4 }]);
+        assert_eq!(tags().len(), 1);
+        set_tags(Vec::new());
+        assert!(tags().is_empty());
+        *TAGS.lock().unwrap() = Some((std::time::Instant::now() - TAGS_LAST * 2, vec![Tag::default()]));
+        assert!(tags().is_empty());
+    }
 
     #[test]
     fn showing_hiding_and_changes() {

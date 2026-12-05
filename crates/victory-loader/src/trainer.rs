@@ -2125,6 +2125,8 @@ enum Pick {
     Reconnect,
     /// OdysseyVI 1.1.3B49: the room's shared time and weather, on or off.
     ShareWorld,
+    /// OdysseyVI 1.1.3B49: names over the other players, on or off.
+    ShowNames,
     /// A row that only shows something.
     Nothing,
 }
@@ -2327,6 +2329,7 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
                 add("Server", (server, Pick::Nothing));
             }
             add("Connect again", (String::new(), Pick::Reconnect));
+            add("Names over players", (on(script::spawn::net::show_names()), Pick::ShowNames));
             add("Share time and weather", (on(script::spawn::net::share_world()), Pick::ShareWorld));
             add("Time and weather from", (script::spawn::net::world_host(), Pick::Nothing));
             let rates = script::spawn::net::rates();
@@ -2655,6 +2658,10 @@ impl Menu {
             Pick::Reconnect => {
                 let now = script::spawn::net::reconnect();
                 set_status(&now);
+            }
+            Pick::ShowNames => {
+                let now = script::spawn::net::flip_show_names();
+                set_status(&format!("Names over players: {}", if now { "On" } else { "Off" }));
             }
             Pick::ShareWorld => {
                 let now = script::spawn::net::flip_share_world();

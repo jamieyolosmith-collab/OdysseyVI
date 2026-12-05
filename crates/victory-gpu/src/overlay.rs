@@ -75,6 +75,10 @@ const VK_F10: i32 = 0x79;
 const VK_F12: i32 = 0x7B;
 const REFRESH: usize = 1;
 const KEYS: usize = 2;
+/// OdysseyVI 1.1.3B49: the names over other players, moved with them about 30 times a second.
+const TAGS: usize = 3;
+/// At most this many names are drawn.
+const MAX_TAGS: usize = 16;
 
 /// What the panel shows.
 #[derive(Clone, Default)]
@@ -913,6 +917,33 @@ fn draw_cores(bm: &mut Bitmap, cores: &[f32], (x, y): (i32, i32), (w, h): (i32, 
 ///
 /// # Safety
 /// `window` is a live layered window of this thread.
+/// OdysseyVI 1.1.3B49: a name over another player: the name in white on a small dark pill with the accent
+/// along its foot.
+pub(crate) fn render_tag(text: &str, frame_h: usize) -> Option<Bitmap> {
+    let s = scale(frame_h);
+    let px = |v: f32| (v * s).round().max(1.0) as i32;
+    let g = Gdi::new(s)?;
+    let (tw, th) = g.measure(VALUE, text);
+    let (pad_x, pad_y) = (px(9.0), px(3.0));
+    let (w, h) = (tw + 2 * pad_x, th + 2 * pad_y + px(2.0));
+    let mut bm = Bitmap::new(w as usize, h as usize);
+    bm.fill_round((0, 0, w as usize, h as usize), h as f32 / 2.0, CARD, 200);
+    fill_grad(&mut bm, (px(6.0), h - px(2.0), w - 2 * px(6.0), px(2.0)), 1.0, (ACCENT[0], ACCENT[1]), 255);
+    g.draw(&mut bm, VALUE, text, pad_x, pad_y, WHITE);
+    Some(bm)
+}
+
+/// Where a name's window goes: its bottom middle at the spot on the game's picture (`x`, `y` from 0 to 1),
+/// or None when that's off the picture.
+pub(crate) fn tag_spot(origin: (i32, i32), client: (i32, i32), (x, y): (f32, f32), (w, h): (usize, usize)) -> Option<(i32, i32)> {
+    if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+        return None;
+    }
+    let cx = origin.0 + (x * client.0 as f32).round() as i32;
+    let cy = origin.1 + (y * client.1 as f32).round() as i32;
+    Some((cx - w as i32 / 2, cy - h as i32))
+}
+
 unsafe fn present(window: HWND, bm: &Bitmap, at: POINT) {
     // SAFETY: a 32-bit top-down DIB the size of the bitmap, filled with its premultiplied pixels
     // as BGRA, handed to UpdateLayeredWindow, then freed.
@@ -1056,6 +1087,68 @@ fn run(game: HWND, adapter: Option<IDXGIAdapter3>) {
             present(menu_window, &bm, at);
             SetWindowPos(menu_window, HWND_TOPMOST, at.x, at.y, bm.w as i32, bm.h as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         };
+        // OdysseyVI 1.1.3B49: a small window for each name over another player, made when first needed;
+        // each remembers its name and size so it's only drawn again when they change.
+        let mut tag_windows: Vec<(HWND, String, usize, (usize, usize))> = Vec::new();
+        let tags_refresh = |windows: &mut Vec<(HWND, String, usize, (usize, usize))>| {
+            let tags = victory_core::menu::tags();
+            let mut client = std::mem::zeroed::<RECT>();
+            let mut origin = POINT { x: 0, y: 0 };
+            let up = !tags.is_empty()
+                && IsWindow(game) != 0
+                && IsIconic(game) == 0
+                && IsWindowVisible(game) != 0
+                && ours_in_front()
+                && GetClientRect(game, &mut client) != 0
+                && ClientToScreen(game, &mut origin) != 0;
+            let frame_h = client.bottom.max(1) as usize;
+            let mut used = 0;
+            if up {
+                for tag in tags.iter().take(MAX_TAGS) {
+                    if used == windows.len() {
+                        let made = CreateWindowExW(
+                            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                            menu_class.as_ptr(),
+                            menu_class.as_ptr(),
+                            WS_POPUP,
+                            0,
+                            0,
+                            10,
+                            10,
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                            instance,
+                            std::ptr::null(),
+                        );
+                        if made.is_null() {
+                            break;
+                        }
+                        windows.push((made, String::new(), 0, (0, 0)));
+                    }
+                    let slot = &mut windows[used];
+                    let size = if slot.1 == tag.text && slot.2 == frame_h { Some(slot.3) } else { None };
+                    let size = match size {
+                        Some(size) => size,
+                        None => match render_tag(&tag.text, frame_h) {
+                            Some(bm) => {
+                                present(slot.0, &bm, POINT { x: -10_000, y: -10_000 });
+                                *slot = (slot.0, tag.text.clone(), frame_h, (bm.w, bm.h));
+                                (bm.w, bm.h)
+                            }
+                            None => continue,
+                        },
+                    };
+                    let Some((x, y)) = tag_spot((origin.x, origin.y), (client.right, client.bottom), (tag.x, tag.y), size) else {
+                        continue;
+                    };
+                    SetWindowPos(slot.0, HWND_TOPMOST, x, y, size.0 as i32, size.1 as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    used += 1;
+                }
+            }
+            for slot in windows.iter().skip(used) {
+                ShowWindow(slot.0, SW_HIDE);
+            }
+        };
         let mut cpu = Cpu(0, 0);
         cpu.percent();
         let mut gpu = Gpu3d::new();
@@ -1064,6 +1157,7 @@ fn run(game: HWND, adapter: Option<IDXGIAdapter3>) {
         let (mut f10, mut f12) = (false, false);
         SetTimer(window, REFRESH, 500, None);
         SetTimer(window, KEYS, 40, None);
+        SetTimer(window, TAGS, 33, None);
         let refresh = |cpu: &mut Cpu, cores: &mut CpuMeter, gpu: &mut Option<Gpu3d>| {
             let stats = sample(cpu, cores, gpu.as_mut(), adapter.as_ref(), &names);
             *STATS.lock().unwrap_or_else(|e| e.into_inner()) = Some(stats.clone());
@@ -1109,6 +1203,8 @@ fn run(game: HWND, adapter: Option<IDXGIAdapter3>) {
                         auto_show(crate::pipeline::making());
                     }
                     refresh(&mut cpu, &mut cores, &mut gpu);
+                } else if msg.wParam == TAGS {
+                    tags_refresh(&mut tag_windows);
                 } else {
                     menu_refresh(&mut menu_seen);
                     // Edge-triggered: acts on the press, not the hold.
@@ -1157,6 +1253,14 @@ mod tests {
         let ten = victory_core::menu::View { rows: long.rows[..10].to_vec(), selected: 0, ..view.clone() };
         let (Some(a), Some(b)) = (render_menu(&long, 1080), render_menu(&ten, 1080)) else { return };
         assert_eq!(a.h, b.h);
+    }
+
+    #[test]
+    fn a_name_sits_over_its_spot_and_goes_off_the_picture() {
+        // A 100 x 40 name at the middle of a 1920 x 1080 picture whose corner is at (10, 20).
+        assert_eq!(tag_spot((10, 20), (1920, 1080), (0.5, 0.5), (100, 40)), Some((10 + 960 - 50, 20 + 540 - 40)));
+        assert_eq!(tag_spot((0, 0), (1920, 1080), (1.2, 0.5), (100, 40)), None);
+        assert_eq!(tag_spot((0, 0), (1920, 1080), (0.5, -0.1), (100, 40)), None);
     }
 
     #[test]

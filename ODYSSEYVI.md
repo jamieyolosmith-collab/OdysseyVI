@@ -1,3 +1,10 @@
+# OdysseyVI 1.1.3B50 (beta)
+
+- **Names over the other players.** Each player's name floats over their head, or over their car while
+  they drive. Past 50 m it also says how far away they are, and names further than 400 m aren't shown.
+  The nearest name is drawn on top. "Names over players" on the in-game Multiplayer page turns them off.
+- Same multiplayer protocol as B49: a B49 server works with B50.
+
 # OdysseyVI 1.1.3B49 (beta)
 
 - **Multiplayer: the others really run around.** In B48 they stood still and then jumped to where you

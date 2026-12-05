@@ -372,8 +372,48 @@ const CLOCK_SECONDS: u64 = 0x9D4A_0F7F_49EF_E541;
 /// () -> hash: the weather now (the one being changed from, while it changes).
 const WEATHER_NOW: u64 = 0x4358_CD16_B414_BD51;
 
+/// (position, &x, &y) -> bool: where a place in the world is on the screen, 0 to 1 across and down (as
+/// Kerosene marks the person it inspects); false when it's off the screen.
+const ON_SCREEN: u64 = 0x3374_F139_34AF_2850;
+
 /// Every command number here (for the hook's check).
-pub(crate) const IDS: [u64; 4] = [BLOCK_EVENTS, WALK_TO, CLOCK_SECONDS, WEATHER_NOW];
+pub(crate) const IDS: [u64; 5] = [BLOCK_EVENTS, WALK_TO, CLOCK_SECONDS, WEATHER_NOW, ON_SCREEN];
+
+/// Whether names are shown over the other players (the menu's switch; on to start with).
+static SHOW_NAMES: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn show_names() -> bool {
+    SHOW_NAMES.load(Ordering::Relaxed)
+}
+
+/// Turns names over players on or off; whether they're on now.
+pub(crate) fn flip_show_names() -> bool {
+    let now = !SHOW_NAMES.fetch_xor(true, Ordering::Relaxed);
+    if !now {
+        victory_core::menu::set_tags(Vec::new());
+    }
+    now
+}
+
+/// Names further away than this aren't shown.
+const NAMES_WITHIN: f32 = 400.0;
+
+/// Where a place in the world is on the screen (0 to 1 across and down), if it's on it.
+fn on_screen(at: V3) -> Option<(f32, f32)> {
+    #[repr(C, align(16))]
+    struct Out([f32; 4]);
+    let (mut x, mut y) = (Out([0.0; 4]), Out([0.0; 4]));
+    let [p0, p1] = cells(at);
+    let r = call(ON_SCREEN, &[p0, p1, x.0.as_mut_ptr() as u64, y.0.as_mut_ptr() as u64]);
+    let (sx, sy) = (x.0[0], y.0[0]);
+    (yes(r) && (0.0..=1.0).contains(&sx) && (0.0..=1.0).contains(&sy)).then_some((sx, sy))
+}
+
+/// The text over a player: their name, and how far they are once they're more than 50 m away.
+pub(crate) fn tag_text(name: &str, metres: f32) -> String {
+    let name = if name.trim().is_empty() { "Player" } else { name.trim() };
+    if metres > 50.0 { format!("{name}  {metres:.0} m") } else { name.to_string() }
+}
 
 /// The difference between two clock times, either way round midnight, in seconds.
 pub(crate) fn clock_gap(a: u32, b: u32) -> u32 {
@@ -686,6 +726,28 @@ pub(crate) fn frame(me: Thing) {
         };
         drawn.push((id, off, st.vehicle != 0, how));
     }
+    // 1.1.3B49: their names over their heads (drawn by the overlay), the nearest last so it's on top.
+    if show_names() {
+        let names: HashMap<u16, String> = shared().remotes.iter().map(|(id, r)| (*id, r.name.clone())).collect();
+        let mut tags: Vec<(f32, victory_core::menu::Tag)> = Vec::new();
+        for (id, a) in avatars.iter() {
+            if !exists(a.person) {
+                continue;
+            }
+            let body = position(a.person);
+            let metres = length(minus(body, at));
+            if !metres.is_finite() || metres > NAMES_WITHIN {
+                continue;
+            }
+            let lift = if is(vehicle_of(a.person)) { 1.4 } else { 1.1 };
+            if let Some((x, y)) = on_screen(v3(body.x, body.y, body.z + lift)) {
+                let text = tag_text(names.get(id).map_or("", |n| n.as_str()), metres);
+                tags.push((metres, victory_core::menu::Tag { text, x, y }));
+            }
+        }
+        tags.sort_by(|a, b| b.0.total_cmp(&a.0));
+        victory_core::menu::set_tags(tags.into_iter().map(|t| t.1).collect());
+    }
     drop(avatars);
     diagnose(&drawn);
 }
@@ -938,6 +1000,13 @@ mod tests {
         assert_eq!(drive_velocity(v3(10.0, 0.0, 0.0), v3(0.0, 1.0, 0.0)), v3(10.0, 2.0, 0.0));
         let far = drive_velocity(V3::default(), v3(0.0, 0.0, 100.0));
         assert!((length(far) - 15.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn names_say_how_far_once_far() {
+        assert_eq!(tag_text("Jamie", 12.0), "Jamie");
+        assert_eq!(tag_text(" Jamie ", 120.4), "Jamie  120 m");
+        assert_eq!(tag_text("", 3.0), "Player");
     }
 
     #[test]

@@ -46,6 +46,11 @@ It only links OdysseyVI players to a server you run. The game's own online servi
   join who is still there). Once a second, each other player's clock is set to the host's if it's more
   than 60 seconds off (either way round midnight), and the host's weather is applied each time it
   changes. "Share time and weather" on the Multiplayer page turns this off for you.
+- **Names (1.1.3B50):** each frame, every other player's head (1.1 m over their person, 1.4 m in a
+  vehicle) is put on the screen with the game's own "screen place of a world place" command. The names
+  go to the overlay (`victory_core::menu::set_tags`), which draws each in its own small see-through
+  window, moved about 30 times a second. Names vanish 0.3 s after the game stops updating them. "Names
+  over players" on the Multiplayer page turns them off.
 - **Log:** every 10 seconds, log.txt gets a "multiplayer:" line with the send rate and, for each player,
   updates a second, how far they're drawn from where they are, and whether their legs move or their
   vehicle is there.
