@@ -933,6 +933,281 @@ pub(crate) fn render_tag(text: &str, frame_h: usize) -> Option<Bitmap> {
     Some(bm)
 }
 
+/// OdysseyVI 1.1.3B51: a line of `text` split into lines no wider than `max` (at spaces where it can).
+fn wrap(g: &Gdi, font: usize, text: &str, max: i32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    for word in text.split(' ') {
+        let tried = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+        if g.measure(font, &tried).0 <= max {
+            cur = tried;
+            continue;
+        }
+        if !cur.is_empty() {
+            lines.push(std::mem::take(&mut cur));
+        }
+        // A word wider than the line on its own is cut where it must be.
+        let mut piece = String::new();
+        for ch in word.chars() {
+            piece.push(ch);
+            if g.measure(font, &piece).0 > max && piece.chars().count() > 1 {
+                let last = piece.pop().unwrap_or(' ');
+                lines.push(std::mem::take(&mut piece));
+                piece.push(last);
+            }
+        }
+        cur = piece;
+    }
+    if !cur.is_empty() || lines.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+/// OdysseyVI 1.1.3B51: the chat: the last lines said (each "Name  text", the name in the accent colour,
+/// this player's in amber), and while typing, the line being typed with a caret and the keys.
+pub(crate) fn render_chat(lines: &[victory_core::chat::Line], typing: Option<&str>, frame_h: usize) -> Option<Bitmap> {
+    if lines.is_empty() && typing.is_none() {
+        return None;
+    }
+    let s = scale(frame_h);
+    let px = |v: f32| (v * s).round() as i32;
+    let g = Gdi::new(s)?;
+    let (pad, w) = (px(12.0), px(460.0));
+    let inner = w - 2 * pad;
+    let line_h = g.measure(ROW, "Ag").1 + px(3.0);
+    let small_h = g.measure(SMALL, "Ag").1;
+    // Each said line laid out first: the name, then the text wrapped after it.
+    let mut rows: Vec<(Option<(String, [u8; 3])>, String)> = Vec::new();
+    for l in lines {
+        let (name, colour) = if l.from.is_empty() {
+            (String::new(), DIM)
+        } else {
+            (format!("{}  ", l.from), if l.mine { ACCENT[1] } else { ACCENT[0] })
+        };
+        let name_w = if name.is_empty() { 0 } else { g.measure(ROW, &name).0 };
+        let wrapped = wrap(&g, ROW, &l.text, (inner - name_w).max(px(80.0)));
+        for (k, part) in wrapped.into_iter().enumerate() {
+            rows.push((if k == 0 && !name.is_empty() { Some((name.clone(), colour)) } else { None }, part));
+        }
+    }
+    // At most 10 rows of what was said (the newest).
+    let first = rows.len().saturating_sub(10);
+    let rows = &rows[first..];
+    let typed = typing.map(|t| wrap(&g, ROW, &format!("Say: {t}_"), inner));
+    let typing_h = typed.as_ref().map_or(0, |t| t.len() as i32 * line_h + px(8.0) + small_h + px(4.0));
+    let h = pad + rows.len() as i32 * line_h + if typed.is_some() && !rows.is_empty() { px(6.0) } else { 0 } + typing_h + pad;
+    let mut bm = Bitmap::new(w as usize, h as usize);
+    bm.fill_round((0, 0, w as usize, h as usize), 10.0 * s, CARD, if typing.is_some() { 225 } else { 165 });
+    let mut y = pad;
+    for (name, text) in rows {
+        let mut x = pad;
+        if let Some((name, colour)) = name {
+            g.draw(&mut bm, ROW, name, x, y, *colour);
+            x += g.measure(ROW, name).0;
+        } else if !lines.is_empty() {
+            // A wrapped line continues under the text, not the name.
+            x = pad + px(14.0);
+        }
+        g.draw(&mut bm, ROW, text, x, y, WHITE);
+        y += line_h;
+    }
+    if let Some(typed) = typed {
+        if !rows.is_empty() {
+            y += px(6.0);
+        }
+        fill_grad(&mut bm, (pad, y, inner, px(2.0)), 1.0, (ACCENT[0], ACCENT[1]), 255);
+        y += px(8.0);
+        for part in &typed {
+            g.draw(&mut bm, ROW, part, pad, y, WHITE);
+            y += line_h;
+        }
+        g.draw(&mut bm, SMALL, "Enter sends   Esc cancels", pad, y + px(4.0) - px(2.0), DIMMER);
+    }
+    Some(bm)
+}
+
+/// OdysseyVI 1.1.3B51: how far the radar reaches, in metres, from the middle to its edge.
+pub(crate) const RADAR_RANGE: f32 = 300.0;
+
+/// Where a player is drawn on a radar `size` pixels across: (x, y) from its top-left, and whether they're
+/// beyond its edge (then they're drawn on the edge).
+pub(crate) fn radar_spot(dot: &victory_core::menu::Dot, size: f32) -> (f32, f32, bool) {
+    let r = size / 2.0 - size * 0.07;
+    let (mut x, mut y) = (dot.right / RADAR_RANGE * r, -dot.ahead / RADAR_RANGE * r);
+    let d = (x * x + y * y).sqrt();
+    let beyond = d > r;
+    if beyond {
+        x *= r / d;
+        y *= r / d;
+    }
+    (size / 2.0 + x, size / 2.0 + y, beyond)
+}
+
+/// OdysseyVI 1.1.3B51: the radar: a dark disc, this player in the middle pointing up (the way they face),
+/// rings at half and full range, and each other player as a dot with their name (pink on foot, amber in a
+/// vehicle; on the edge, fainter, when further than its range).
+pub(crate) fn render_radar(dots: &[victory_core::menu::Dot], frame_h: usize) -> Option<Bitmap> {
+    let s = scale(frame_h);
+    let g = Gdi::new(s)?;
+    let size = (190.0 * s).round() as usize;
+    let label_h = g.measure(SMALL, "Ag").1;
+    let mut bm = Bitmap::new(size, size + label_h as usize);
+    let c = size as f32 / 2.0;
+    bm.fill_round((0, 0, size, size), c, CARD, 175);
+    let ring = |bm: &mut Bitmap, r: f32, a: u32| {
+        for y in 0..size {
+            for x in 0..size {
+                let d = ((x as f32 + 0.5 - c).powi(2) + (y as f32 + 0.5 - c).powi(2)).sqrt();
+                let cover = (1.0 - (d - r).abs()).clamp(0.0, 1.0);
+                if cover > 0.0 {
+                    bm.over(x, y, WHITE, (cover * a as f32) as u32);
+                }
+            }
+        }
+    };
+    let edge = c - size as f32 * 0.07;
+    ring(&mut bm, edge, 60);
+    ring(&mut bm, edge / 2.0, 35);
+    // This player: a small arrow pointing up.
+    let arrow = 7.0 * s;
+    for y in 0..size {
+        for x in 0..size {
+            let (dx, dy) = (x as f32 + 0.5 - c, y as f32 + 0.5 - c);
+            // Inside a triangle with its tip `arrow` above the middle and its base `arrow` / 1.5 below.
+            let t = (dy + arrow) / (arrow * 1.66);
+            if (0.0..=1.0).contains(&t) && dx.abs() <= t * arrow * 0.8 {
+                bm.over(x, y, WHITE, 235);
+            }
+        }
+    }
+    let dot_r = (4.5 * s).max(3.0);
+    for dot in dots {
+        let (x, y, beyond) = radar_spot(dot, size as f32);
+        let colour = if dot.driving { ACCENT[1] } else { ACCENT[0] };
+        let d = (dot_r * 2.0).round() as usize;
+        let (x0, y0) = ((x - dot_r).max(0.0) as usize, (y - dot_r).max(0.0) as usize);
+        bm.fill_round((x0, y0, d, d), dot_r, colour, if beyond { 150 } else { 255 });
+        let (tw, _) = g.measure(SMALL, &dot.label);
+        let lx = (x as i32 - tw / 2).clamp(0, (size as i32 - tw).max(0));
+        let ly = (y + dot_r) as i32 + 1;
+        g.draw(&mut bm, SMALL, &dot.label, lx, ly, if beyond { DIM } else { WHITE });
+    }
+    Some(bm)
+}
+
+/// The chat keys (1.1.3B51): while the chat's typing line is open, every key goes to it and none to the
+/// game (or anything else); T opens it while the game is in front and chat is on. A low-level keyboard
+/// hook on the overlay's thread, which runs its message loop.
+mod chat_keys {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ToUnicode, VK_BACK, VK_CAPITAL, VK_ESCAPE, VK_LSHIFT, VK_RETURN, VK_RSHIFT, VK_SHIFT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP};
+
+    /// Keys pressed while typing whose release must be kept from the game too.
+    static HELD: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+    static SHIFT: AtomicBool = AtomicBool::new(false);
+    const VK_T: u32 = 0x54;
+
+    /// What a key does while typing, as decided from its code (for the tests).
+    #[derive(Debug, PartialEq)]
+    pub(crate) enum Key {
+        Send,
+        Cancel,
+        Back,
+        Letter,
+    }
+
+    pub(crate) fn key_of(vk: u32) -> Key {
+        match vk {
+            v if v == u32::from(VK_RETURN) => Key::Send,
+            v if v == u32::from(VK_ESCAPE) => Key::Cancel,
+            v if v == u32::from(VK_BACK) => Key::Back,
+            _ => Key::Letter,
+        }
+    }
+
+    fn is_shift(vk: u32) -> bool {
+        [VK_SHIFT, VK_LSHIFT, VK_RSHIFT].iter().any(|s| u32::from(*s) == vk)
+    }
+
+    /// The hook. SAFETY of its callers: Windows, with a KBDLLHOOKSTRUCT for HC_ACTION.
+    pub(crate) unsafe extern "system" fn hook(code: i32, wparam: usize, lparam: isize) -> isize {
+        // SAFETY: the next hook in the chain, as every hook must call when it doesn't take the key.
+        let pass = || unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) };
+        if code != HC_ACTION as i32 || lparam == 0 {
+            return pass();
+        }
+        // SAFETY: for HC_ACTION, lparam points at the key's KBDLLHOOKSTRUCT.
+        let k = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
+        let down = wparam == WM_KEYDOWN as usize || wparam == WM_SYSKEYDOWN as usize;
+        let up = wparam == WM_KEYUP as usize || wparam == WM_SYSKEYUP as usize;
+        let vk = k.vkCode;
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        if up && let Some(at) = held.iter().position(|h| *h == vk) {
+            held.swap_remove(at);
+            if is_shift(vk) {
+                SHIFT.store(false, Ordering::Relaxed);
+            }
+            return 1;
+        }
+        if !victory_core::chat::is_typing() {
+            // T opens the typing line: only in the game, in a room, with no Alt or Ctrl.
+            if down && vk == VK_T && victory_core::chat::enabled() && super::ours_in_front() && wparam == WM_KEYDOWN as usize {
+                // SAFETY: a plain query.
+                let ctrl = unsafe { GetKeyState(0x11) } < 0;
+                if !ctrl && victory_core::chat::open() {
+                    held.push(vk);
+                    return 1;
+                }
+            }
+            return pass();
+        }
+        // Typing: every key is ours, but only while the game is in front (never anyone else's keys).
+        if !super::ours_in_front() {
+            victory_core::chat::close();
+            return pass();
+        }
+        if down {
+            if !held.contains(&vk) {
+                held.push(vk);
+            }
+            if is_shift(vk) {
+                SHIFT.store(true, Ordering::Relaxed);
+                return 1;
+            }
+            match key_of(vk) {
+                Key::Send => {
+                    victory_core::chat::submit();
+                }
+                Key::Cancel => victory_core::chat::close(),
+                Key::Back => victory_core::chat::backspace(),
+                Key::Letter => {
+                    let mut state = [0u8; 256];
+                    if SHIFT.load(Ordering::Relaxed) {
+                        state[usize::from(VK_SHIFT)] = 0x80;
+                    }
+                    // SAFETY: a plain query.
+                    if unsafe { GetKeyState(i32::from(VK_CAPITAL)) } & 1 != 0 {
+                        state[usize::from(VK_CAPITAL)] = 0x01;
+                    }
+                    let mut out = [0u16; 8];
+                    // SAFETY: the key, a 256-byte state and an 8-wide buffer; flag 4 leaves the keyboard's
+                    // own state (dead keys) as it was.
+                    let n = unsafe { ToUnicode(vk, k.scanCode, state.as_ptr(), out.as_mut_ptr(), out.len() as i32, 4) };
+                    if n > 0 {
+                        for ch in char::decode_utf16(out[..n as usize].iter().copied()).flatten() {
+                            victory_core::chat::type_char(ch);
+                        }
+                    }
+                }
+            }
+        }
+        1
+    }
+}
+
 /// Where a name's window goes: its bottom middle at the spot on the game's picture (`x`, `y` from 0 to 1),
 /// or None when that's off the picture.
 pub(crate) fn tag_spot(origin: (i32, i32), client: (i32, i32), (x, y): (f32, f32), (w, h): (usize, usize)) -> Option<(i32, i32)> {
@@ -1087,6 +1362,85 @@ fn run(game: HWND, adapter: Option<IDXGIAdapter3>) {
             present(menu_window, &bm, at);
             SetWindowPos(menu_window, HWND_TOPMOST, at.x, at.y, bm.w as i32, bm.h as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         };
+        // OdysseyVI 1.1.3B51: the chat's and the radar's windows, and the chat's keys.
+        let make_card = || {
+            CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                menu_class.as_ptr(),
+                menu_class.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                instance,
+                std::ptr::null(),
+            )
+        };
+        let chat_window = make_card();
+        let radar_window = make_card();
+        let chat_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(chat_keys::hook), instance, 0);
+        if chat_hook.is_null() {
+            tracing::warn!("overlay: the chat's keyboard hook wasn't set; chat can't be typed");
+        }
+        // What the chat window last showed: (changes, lines shown, typing, up).
+        let mut chat_seen = (u64::MAX, usize::MAX, false, false);
+        let chat_refresh = |seen: &mut (u64, usize, bool, bool)| {
+            if chat_window.is_null() {
+                return;
+            }
+            let (lines, typing) = victory_core::chat::view(10);
+            let mut client = std::mem::zeroed::<RECT>();
+            let mut origin = POINT { x: 0, y: 0 };
+            let up = (!lines.is_empty() || typing.is_some())
+                && IsWindow(game) != 0
+                && IsIconic(game) == 0
+                && ours_in_front()
+                && GetClientRect(game, &mut client) != 0
+                && ClientToScreen(game, &mut origin) != 0;
+            let now = (victory_core::chat::changes(), lines.len(), typing.is_some(), up);
+            if now == *seen {
+                return;
+            }
+            *seen = now;
+            let frame_h = client.bottom.max(1) as usize;
+            let Some(bm) = up.then(|| render_chat(&lines, typing.as_deref(), frame_h)).flatten() else {
+                ShowWindow(chat_window, SW_HIDE);
+                return;
+            };
+            // At the left, its foot a little above the middle of the picture.
+            let m = margin(frame_h) as i32;
+            let at = POINT { x: origin.x + m * 2, y: origin.y + (client.bottom as f32 * 0.62) as i32 - bm.h as i32 };
+            present(chat_window, &bm, at);
+            SetWindowPos(chat_window, HWND_TOPMOST, at.x, at.y, bm.w as i32, bm.h as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        };
+        let radar_refresh = || {
+            if radar_window.is_null() {
+                return;
+            }
+            let dots = victory_core::menu::radar();
+            let mut client = std::mem::zeroed::<RECT>();
+            let mut origin = POINT { x: 0, y: 0 };
+            let up = dots.is_some()
+                && IsWindow(game) != 0
+                && IsIconic(game) == 0
+                && ours_in_front()
+                && GetClientRect(game, &mut client) != 0
+                && ClientToScreen(game, &mut origin) != 0;
+            let frame_h = client.bottom.max(1) as usize;
+            let Some(bm) = up.then(|| render_radar(dots.as_deref().unwrap_or(&[]), frame_h)).flatten() else {
+                ShowWindow(radar_window, SW_HIDE);
+                return;
+            };
+            // At the bottom right of the picture.
+            let m = margin(frame_h) as i32;
+            let at = POINT { x: origin.x + client.right - bm.w as i32 - m * 3, y: origin.y + client.bottom - bm.h as i32 - m * 6 };
+            present(radar_window, &bm, at);
+            SetWindowPos(radar_window, HWND_TOPMOST, at.x, at.y, bm.w as i32, bm.h as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        };
+        let mut radar_tick = 0u32;
         // OdysseyVI 1.1.3B49: a small window for each name over another player, made when first needed;
         // each remembers its name and size so it's only drawn again when they change.
         let mut tag_windows: Vec<(HWND, String, usize, (usize, usize))> = Vec::new();
@@ -1205,7 +1559,13 @@ fn run(game: HWND, adapter: Option<IDXGIAdapter3>) {
                     refresh(&mut cpu, &mut cores, &mut gpu);
                 } else if msg.wParam == TAGS {
                     tags_refresh(&mut tag_windows);
+                    // The radar ten times a second.
+                    radar_tick = radar_tick.wrapping_add(1);
+                    if radar_tick % 3 == 0 {
+                        radar_refresh();
+                    }
                 } else {
+                    chat_refresh(&mut chat_seen);
                     menu_refresh(&mut menu_seen);
                     // Edge-triggered: acts on the press, not the hold.
                     let down = |vk| GetAsyncKeyState(vk) < 0;
@@ -1253,6 +1613,29 @@ mod tests {
         let ten = victory_core::menu::View { rows: long.rows[..10].to_vec(), selected: 0, ..view.clone() };
         let (Some(a), Some(b)) = (render_menu(&long, 1080), render_menu(&ten, 1080)) else { return };
         assert_eq!(a.h, b.h);
+    }
+
+    #[test]
+    fn the_radar_puts_players_round_the_middle_and_far_ones_on_the_edge() {
+        let dot = |right: f32, ahead: f32| victory_core::menu::Dot { label: String::new(), right, ahead, driving: false };
+        let (x, y, beyond) = radar_spot(&dot(0.0, 0.0), 200.0);
+        assert_eq!((x, y, beyond), (100.0, 100.0, false));
+        // Ahead is up, right is right.
+        let (x, y, _) = radar_spot(&dot(0.0, RADAR_RANGE / 2.0), 200.0);
+        assert!((x - 100.0).abs() < 1e-3 && y < 100.0);
+        let (x, _, _) = radar_spot(&dot(RADAR_RANGE / 2.0, 0.0), 200.0);
+        assert!(x > 100.0);
+        let (x, y, beyond) = radar_spot(&dot(0.0, -RADAR_RANGE * 5.0), 200.0);
+        assert!(beyond && (x - 100.0).abs() < 1e-3 && (y - (200.0 - 14.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn chat_keys_send_cancel_and_delete() {
+        use chat_keys::{Key, key_of};
+        assert_eq!(key_of(0x0D), Key::Send);
+        assert_eq!(key_of(0x1B), Key::Cancel);
+        assert_eq!(key_of(0x08), Key::Back);
+        assert_eq!(key_of(0x41), Key::Letter);
     }
 
     #[test]

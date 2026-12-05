@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B50",
+    version: "1.1.3B51",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -166,9 +166,10 @@ window.STR = {
     mpNotes: [
       "In game: Num * → Multiplayer shows whether you're connected, the delay, and everyone in the room (pick one to go to them).",
       "The others walk, run and sprint where they go, and drive their own vehicles (made from the same model, tilting and turning as theirs do). Get in as a passenger and you ride with them.",
-      "Everyone's name floats over their head (turn it off on the in-game Multiplayer page).",
+      "Everyone's name floats over their head, and a radar at the bottom right shows where everyone is.",
+      "Press T in the game to chat (Enter sends, Esc cancels). The others' shots are seen and can hurt you (switch that off on the in-game Multiplayer page). Vehicles and people you spawn appear for everyone.",
       "Everyone shares one time of day and weather: the first player in the room sets it for the rest. Turn it off on the in-game Multiplayer page if you'd rather keep your own.",
-      "Everyone needs the same OdysseyVI version (and the server from the same version) with the trainer on. 1.1.3B49 changed how players talk to the server, so update the server too. Takes effect the next time the game starts.",
+      "Everyone needs the same OdysseyVI version (and the server from the same version) with the trainer on. 1.1.3B51 changed how players talk to the server, so update the server too. Takes effect the next time the game starts.",
     ],
     moneyCard: "Money",
     money: [

@@ -32,6 +32,8 @@ Notes
   - Up to 16 players a room; any room code works, and whoever types the same one plays together.
   - Everyone needs the same OdysseyVI version.
   - It uses almost no CPU, and about 0.3 Mbit/s per player each way.
-  - It only passes players' positions between their trainers; it never talks to the game's own online
-    services.
+  - The window also shows the room chat as it happens ("[room] Name: line") and when someone spawns
+    something.
+  - It only passes players' positions, chat and spawns between their trainers; it never talks to the
+    game's own online services.
   - Another port: Start-Server.cmd 7800 (and put address:7800 in the launcher).

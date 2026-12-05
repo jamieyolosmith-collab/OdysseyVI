@@ -1,3 +1,29 @@
+# OdysseyVI 1.1.3B51 (beta)
+
+- **Smoother players.** Each other player is drawn a tenth of a second behind, gliding between their
+  real positions instead of guessing ahead of the last one. Late or bunched-up updates no longer make
+  them jump. If updates stop, they carry on along their way for up to half a second.
+- **Radar.** A round radar at the bottom right shows everyone in the room around you: your arrow in the
+  middle, the way you face at the top. Players on foot are pink and players in a vehicle amber, each
+  with their name. Anyone further than 300 m sits on the edge. It shows players who aren't drawn near
+  you yet, too. The game's own map markers aren't known in this game's commands yet, so this is
+  OdysseyVI's own.
+- **Chat.** Press **T** in the game, type, and press **Enter** to send or **Esc** to cancel. While
+  you type, your keys go only to the chat, not the game. Lines show at the left for 15 seconds, and
+  everything said is also in the server's window and in log.txt.
+- **Shooting.** The others hold the weapon they have out, and their shots are fired from their gun here,
+  with the sound, tracer and hit. A shot aimed at you hits you where you are. "Their shots can hurt me"
+  on the Multiplayer page turns that off for you, and then their shots pass over your head. When someone
+  dies, their person falls here too and comes back when they do.
+- **Vehicle details.** Their vehicle's damage (body and engine) is matched, and repaired when they
+  repair theirs. Its lights come on at night. Paint colours, horn and siren aren't shared yet: this game
+  has commands to read those, but none known to set them.
+- **Shared spawns.** A vehicle or person you spawn with the trainer appears for everyone in the room, in
+  the same place. "Delete spawned people" removes everyone's copies, and things a player spawned go when
+  they leave. Up to 20 of each player's are kept. "Share what we spawn" on the Multiplayer page turns this
+  off.
+- **Update everyone and the server:** multiplayer messages are now version 4.
+
 # OdysseyVI 1.1.3B50 (beta)
 
 - **Names over the other players.** Each player's name floats over their head, or over their car while

@@ -40,7 +40,7 @@ fn say(line: &str) {
     }
 }
 
-use proto::{Msg, ROOM_MAX, TIMEOUT_SECS, clean};
+use proto::{Event, Msg, ROOM_MAX, TIMEOUT_SECS, What, clean};
 
 /// One player in a room.
 #[derive(Debug)]
@@ -50,6 +50,8 @@ struct Player {
     room: String,
     last_heard: Instant,
     last_seq: u32,
+    /// The last of their events written in the window (each comes three times; 1.1.3B51).
+    last_event: u32,
 }
 
 /// Every room and player: what the server knows.
@@ -128,7 +130,7 @@ impl Server {
                 }
                 let id = self.fresh_id();
                 say(&format!("{name} joined room {room} as player {id} from {from}"));
-                self.players.insert(from, Player { id, name, room: room.clone(), last_heard: now, last_seq: 0 });
+                self.players.insert(from, Player { id, name, room: room.clone(), last_heard: now, last_seq: 0, last_event: 0 });
                 let mut out = vec![(from, Msg::Welcome { id, players: (here + 1) as u8 })];
                 out.extend(self.roster(&room));
                 out
@@ -149,6 +151,26 @@ impl Server {
                 let msg = Msg::Other(state);
                 self.in_room(&room).filter(|(a, _)| **a != from).map(|(a, _)| (*a, msg.clone())).collect()
             }
+            Msg::Event(e) => {
+                let Some(p) = self.players.get_mut(&from) else {
+                    return vec![(from, Msg::Refused { reason: "Not in a room: joining again".into() })];
+                };
+                p.last_heard = now;
+                // Each new event once in the window (1.1.3B51): chat lines in full, spawns in short.
+                if e.n > p.last_event || p.last_event - e.n > 1000 {
+                    p.last_event = e.n;
+                    match &e.what {
+                        What::Chat(text) => say(&format!("[{}] {}: {}", p.room, p.name, text)),
+                        What::Spawn { kind, .. } => {
+                            say(&format!("{} spawned a {}", p.name, if *kind == proto::SPAWN_PERSON { "person" } else { "vehicle" }))
+                        }
+                        What::Unspawn => say(&format!("{} cleared what they spawned", p.name)),
+                    }
+                }
+                let relay = Msg::Relay(Event { from: p.id, n: e.n, what: e.what });
+                let room = p.room.clone();
+                self.in_room(&room).filter(|(a, _)| **a != from).map(|(a, _)| (*a, relay.clone())).collect()
+            }
             Msg::Ping(t) => {
                 if let Some(p) = self.players.get_mut(&from) {
                     p.last_heard = now;
@@ -163,7 +185,7 @@ impl Server {
                 None => Vec::new(),
             },
             // Only the server sends these.
-            Msg::Welcome { .. } | Msg::Refused { .. } | Msg::Other(_) | Msg::Roster(_) | Msg::Pong(_) => Vec::new(),
+            Msg::Welcome { .. } | Msg::Refused { .. } | Msg::Other(_) | Msg::Roster(_) | Msg::Pong(_) | Msg::Relay(_) => Vec::new(),
         }
     }
 
@@ -286,6 +308,22 @@ mod tests {
         // Ping answered; strangers' states refused.
         assert_eq!(s.handle(addr(1), Msg::Ping(7), t0), vec![(addr(1), Msg::Pong(7))]);
         assert!(matches!(s.handle(addr(9), Msg::State(State::default()), t0)[0].1, Msg::Refused { .. }));
+    }
+
+    #[test]
+    fn chat_and_spawns_go_to_the_rest_of_the_room_from_the_sender() {
+        let t0 = Instant::now();
+        let mut s = Server::new(8, t0);
+        s.handle(addr(1), hello("r", "Ann"), t0);
+        s.handle(addr(2), hello("r", "Bo"), t0);
+        s.handle(addr(3), hello("elsewhere", "Cy"), t0);
+        let chat = Msg::Event(Event { from: 77, n: 5, what: What::Chat("hi".into()) });
+        let out = s.handle(addr(1), chat.clone(), t0);
+        assert_eq!(out.len(), 1);
+        assert!(matches!(&out[0], (a, Msg::Relay(Event { from: 1, n: 5, what: What::Chat(t) })) if *a == addr(2) && t == "hi"));
+        // The same event again (a copy) still goes on; the trainers use it once.
+        assert_eq!(s.handle(addr(1), chat, t0).len(), 1);
+        assert!(matches!(s.handle(addr(9), Msg::Event(Event { from: 0, n: 1, what: What::Unspawn }), t0)[0].1, Msg::Refused { .. }));
     }
 
     #[test]

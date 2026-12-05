@@ -23,7 +23,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use proto::{Msg, State};
+use proto::{Event, Msg, State, What};
+use std::collections::VecDeque;
 
 use super::super::{Thing, V3, b, call, cells, f, i, is, log, position, v3, vehicle_of, with, yes};
 use super::{JOBS, Job, exists, heading, id, load_model, make_person, model_done};
@@ -73,6 +74,27 @@ struct Remote {
     heard: Instant,
     /// States received (1.1.3B49: for the updates-a-second shown and logged).
     updates: u32,
+    /// 1.1.3B51: the last second of their states, each with when it came, for drawing them smoothly a
+    /// moment behind (between two real states rather than guessing ahead of the last).
+    history: VecDeque<(Instant, State)>,
+    /// 1.1.3B51: the last of their room events used (each comes three times).
+    last_event: u32,
+}
+
+impl Remote {
+    fn new(name: String) -> Remote {
+        Remote { name, state: None, heard: Instant::now(), updates: 0, history: VecDeque::new(), last_event: 0 }
+    }
+}
+
+/// A thing another player spawned, to be made here (1.1.3B51).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Spawned {
+    pub player: u16,
+    pub kind: u8,
+    pub model: u64,
+    pub at: V3,
+    pub heading: f32,
 }
 
 #[derive(Default)]
@@ -85,6 +107,11 @@ struct Shared {
     remotes: HashMap<u16, Remote>,
     /// States sent (1.1.3B49).
     sent: u32,
+    /// 1.1.3B51: room events this player has to send (chat lines, spawns), and other players' spawns
+    /// and clears to carry out here.
+    outbox: Vec<What>,
+    spawns: VecDeque<Spawned>,
+    unspawns: Vec<u16>,
 }
 
 static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| Mutex::new(Shared::default()));
@@ -179,6 +206,83 @@ pub(crate) fn counts() -> (u32, Vec<(u16, u32)>) {
     (s.sent, s.remotes.iter().map(|(id, r)| (*id, r.updates)).collect())
 }
 
+/// How much of each player's past is kept, and how far behind them they're drawn.
+const HISTORY: Duration = Duration::from_secs(1);
+pub(crate) const BEHIND: Duration = Duration::from_millis(120);
+
+/// Another player's room event (1.1.3B51): used once (its copies are dropped), then shown or queued.
+fn take_event(e: Event) {
+    let mut s = shared();
+    if e.from == s.my_id || e.from == 0 {
+        return;
+    }
+    let r = s.remotes.entry(e.from).or_insert_with(|| Remote::new(format!("Player {}", e.from)));
+    if e.n <= r.last_event && r.last_event - e.n < 1000 {
+        return;
+    }
+    r.last_event = e.n;
+    let name = if r.name.is_empty() { format!("Player {}", e.from) } else { r.name.clone() };
+    match e.what {
+        What::Chat(text) => {
+            drop(s);
+            log(&format!("multiplayer chat: {name}: {text}"));
+            victory_core::chat::push(&name, &text, false);
+        }
+        What::Spawn { kind, model, x, y, z, heading } => {
+            if SHARE_SPAWNS.load(Ordering::Relaxed) && s.spawns.len() < 32 {
+                s.spawns.push_back(Spawned { player: e.from, kind, model, at: v3(x, y, z), heading });
+            }
+        }
+        What::Unspawn => s.unspawns.push(e.from),
+    }
+}
+
+/// Says a chat line or anything else to the room (1.1.3B51), when in one.
+fn send_event(what: What) {
+    if ACTIVE.load(Ordering::Relaxed) {
+        let mut s = shared();
+        if s.outbox.len() < 32 {
+            s.outbox.push(what);
+        }
+    }
+}
+
+/// Whether what the others spawn is made here too, and what this player spawns is told to them (the menu's
+/// switch; on to start with).
+static SHARE_SPAWNS: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn share_spawns() -> bool {
+    SHARE_SPAWNS.load(Ordering::Relaxed)
+}
+
+pub(crate) fn flip_share_spawns() -> bool {
+    !SHARE_SPAWNS.fetch_xor(true, Ordering::Relaxed)
+}
+
+/// This player spawned something with the trainer: the room is told, with where it is.
+pub(crate) fn tell_spawn(kind: u8, model: u64, at: V3, heading: f32) {
+    if share_spawns() {
+        send_event(What::Spawn { kind, model, x: at.x, y: at.y, z: at.z, heading });
+    }
+}
+
+/// This player removed what they spawned: the room removes its copies.
+pub(crate) fn tell_unspawn() {
+    if share_spawns() {
+        send_event(What::Unspawn);
+    }
+}
+
+/// A vehicle the game's spawner just made for this player (its model): found near them over the next
+/// frames, then the room is told where it is.
+static SPAWNED_VEHICLE: Mutex<Option<(u64, u8)>> = Mutex::new(None);
+
+pub(crate) fn vehicle_spawned(model: u64) {
+    if ACTIVE.load(Ordering::Relaxed) && share_spawns() {
+        *SPAWNED_VEHICLE.lock().unwrap_or_else(|e| e.into_inner()) = Some((model, 90));
+    }
+}
+
 /// Where another player is, if known (for "go to them").
 pub(crate) fn where_is(player: u16) -> Option<V3> {
     let s = shared();
@@ -202,6 +306,9 @@ fn net_main(cfg: Config) {
     let (mut last_hello, mut last_send, mut last_ping, mut last_heard) = (None::<Instant>, Instant::now(), Instant::now(), Instant::now());
     let mut wait_until = Instant::now();
     let mut buf = [0u8; 2048];
+    // 1.1.3B51: this player's room events so far, and copies waiting to be sent again.
+    let mut event_n: u32 = 0;
+    let mut resend: Vec<(Instant, Vec<u8>)> = Vec::new();
     loop {
         let now = Instant::now();
         if RECONNECT.swap(false, Ordering::Relaxed) {
@@ -248,6 +355,29 @@ fn net_main(cfg: Config) {
                     }
                 }
             }
+            // 1.1.3B51: what this player said in the chat, shown to them and sent to the room.
+            for line in victory_core::chat::take_outbox() {
+                victory_core::chat::push(&cfg.name, &line, true);
+                log(&format!("multiplayer chat: {} (you): {line}", cfg.name));
+                send_event(What::Chat(line));
+            }
+            // 1.1.3B51: room events, each sent three times (at once, then 0.15 s and 0.4 s later).
+            let new: Vec<What> = std::mem::take(&mut shared().outbox);
+            for what in new {
+                event_n = event_n.wrapping_add(1).max(1);
+                let msg = Msg::Event(Event { from: 0, n: event_n, what }).encode();
+                for after in [0, 150, 400] {
+                    resend.push((now + Duration::from_millis(after), msg.clone()));
+                }
+            }
+            resend.retain(|(when, msg)| {
+                if now >= *when {
+                    let _ = socket.send_to(msg, at);
+                    false
+                } else {
+                    true
+                }
+            });
             if now.duration_since(last_ping) >= Duration::from_secs(2) {
                 last_ping = now;
                 let _ = socket.send_to(&Msg::Ping(start.elapsed().as_millis() as u64).encode(), at);
@@ -276,6 +406,10 @@ fn net_main(cfg: Config) {
                 Msg::Welcome { id, players } => {
                     if !joined {
                         log(&format!("multiplayer: joined room {} as player {id} ({players} in the room)", cfg.room));
+                        if !victory_core::chat::enabled() {
+                            victory_core::chat::set_enabled(true);
+                            victory_core::chat::push("", &format!("In room {}: press T to chat", cfg.room), false);
+                        }
                     }
                     joined = true;
                     let mut s = shared();
@@ -299,10 +433,15 @@ fn net_main(cfg: Config) {
                     if state.id == s.my_id {
                         continue;
                     }
-                    let r = s.remotes.entry(state.id).or_insert_with(|| Remote { name: format!("Player {}", state.id), state: None, heard: Instant::now(), updates: 0 });
+                    let r = s.remotes.entry(state.id).or_insert_with(|| Remote::new(format!("Player {}", state.id)));
                     if r.state.is_none_or(|old| state.seq > old.seq || old.seq - state.seq > 1000) {
                         r.state = Some(state);
                         r.updates = r.updates.wrapping_add(1);
+                        let got = Instant::now();
+                        r.history.push_back((got, state));
+                        while r.history.front().is_some_and(|(t, _)| got.duration_since(*t) > HISTORY) {
+                            r.history.pop_front();
+                        }
                     }
                     r.heard = Instant::now();
                 }
@@ -314,7 +453,7 @@ fn net_main(cfg: Config) {
                         if id == me {
                             continue;
                         }
-                        let r = s.remotes.entry(id).or_insert_with(|| Remote { name: String::new(), state: None, heard: Instant::now(), updates: 0 });
+                        let r = s.remotes.entry(id).or_insert_with(|| Remote::new(String::new()));
                         r.name = name;
                     }
                 }
@@ -325,7 +464,8 @@ fn net_main(cfg: Config) {
                 Msg::Ping(t) => {
                     let _ = socket.send_to(&Msg::Pong(t).encode(), at);
                 }
-                Msg::Hello { .. } | Msg::State(_) | Msg::Bye => {}
+                Msg::Relay(e) => take_event(e),
+                Msg::Hello { .. } | Msg::State(_) | Msg::Bye | Msg::Event(_) => {}
             }
         }
     }
@@ -350,6 +490,18 @@ struct Avatar {
     legs: bool,
     /// When their person and vehicle were last made sure to be shown.
     shown: Option<Instant>,
+    /// 1.1.3B51: the weapon given to their person (0: none yet), and whether it's being given (a job).
+    weapon: u32,
+    arming: bool,
+    /// 1.1.3B51: their shot count last seen, shots still to fire here, and when the next may go.
+    shots_seen: Option<u16>,
+    pending_shots: u8,
+    next_shot: Option<Instant>,
+    /// 1.1.3B51: their person lies dead here.
+    dead: bool,
+    /// 1.1.3B51: when their vehicle's condition was last matched, and whether its lights were last put on.
+    matched: Option<Instant>,
+    lights_on: Option<bool>,
 }
 
 static AVATARS: LazyLock<Mutex<HashMap<u16, Avatar>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -376,8 +528,418 @@ const WEATHER_NOW: u64 = 0x4358_CD16_B414_BD51;
 /// Kerosene marks the person it inspects); false when it's off the screen.
 const ON_SCREEN: u64 = 0x3374_F139_34AF_2850;
 
+/// 1.1.3B51 (each checked against the game's own handler: the cells it reads match these):
+/// (person, &hash, 0, bool) -> bool: the weapon in their hands.
+const CURRENT_WEAPON: u64 = 0x465F_E2AB_C578_1BB4;
+/// (person, hash, equip now, 0, bool, bool, 0): that weapon in their hands.
+const HOLD_WEAPON: u64 = 0xAB68_83F3_5209_6D4D;
+/// (from, to, damage, bool, weapon, owner, bool, speed, bool): one bullet, as if the owner fired it.
+const SHOOT_BULLET: u64 = 0x389F_90D3_7989_AB34;
+/// () -> bool: the aiming camera is on.
+const AIM_CAM_ACTIVE: u64 = 0x46F6_1F88_9670_BA90;
+/// () -> position, (order) -> rotation: the game camera.
+const CAM_COORD: u64 = 0xF467_A691_A6AC_DFDF;
+const CAM_ROT: u64 = 0xA7D6_A859_FDAD_2D4A;
+/// (entity, health, killer, bool, bool).
+const SET_HEALTH: u64 = 0x7420_54EA_53D8_9812;
+/// (vehicle) -> float, (vehicle, float): body and engine condition; (vehicle): all repaired; (vehicle,
+/// state): lights (0 as the game likes, 2 on).
+const VEHICLE_BODY: u64 = 0x81CC_3E91_BDEE_C47A;
+const VEHICLE_ENGINE: u64 = 0xBC4D_DF7E_6F24_0053;
+const SET_VEHICLE_BODY: u64 = 0x0D73_985F_AA33_551B;
+const SET_VEHICLE_ENGINE: u64 = 0x74B9_AB10_7423_A466;
+const VEHICLE_FIXED: u64 = 0x562E_51A9_867E_ED7D;
+const VEHICLE_LIGHTS: u64 = 0x6AD3_5182_9D60_F5F1;
+
 /// Every command number here (for the hook's check).
-pub(crate) const IDS: [u64; 5] = [BLOCK_EVENTS, WALK_TO, CLOCK_SECONDS, WEATHER_NOW, ON_SCREEN];
+pub(crate) const IDS: [u64; 18] = [
+    BLOCK_EVENTS,
+    WALK_TO,
+    CLOCK_SECONDS,
+    WEATHER_NOW,
+    ON_SCREEN,
+    CURRENT_WEAPON,
+    HOLD_WEAPON,
+    SHOOT_BULLET,
+    AIM_CAM_ACTIVE,
+    CAM_COORD,
+    CAM_ROT,
+    SET_HEALTH,
+    VEHICLE_BODY,
+    VEHICLE_ENGINE,
+    SET_VEHICLE_BODY,
+    SET_VEHICLE_ENGINE,
+    VEHICLE_FIXED,
+    VEHICLE_LIGHTS,
+];
+
+/// Whether the radar is shown (the menu's switch; on to start with).
+static SHOW_RADAR: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn show_radar() -> bool {
+    SHOW_RADAR.load(Ordering::Relaxed)
+}
+
+pub(crate) fn flip_show_radar() -> bool {
+    let now = !SHOW_RADAR.fetch_xor(true, Ordering::Relaxed);
+    if !now {
+        victory_core::menu::set_radar(None);
+    }
+    now
+}
+
+/// Whether the others' shots can hurt this player (the menu's switch; on to start with). Off, their shots
+/// are still seen and heard, but go over this player's head.
+static HURT: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn can_be_hurt() -> bool {
+    HURT.load(Ordering::Relaxed)
+}
+
+pub(crate) fn flip_can_be_hurt() -> bool {
+    !HURT.fetch_xor(true, Ordering::Relaxed)
+}
+
+/// A heading as radians (the game gives radians; degrees are turned into them, should a build give those).
+pub(crate) fn radians(h: f32) -> f32 {
+    if h.abs() > std::f32::consts::TAU + 0.5 { h.to_radians() } else { h }
+}
+
+/// The way between two angles, `k` of the way from `a` to `b`, the short way round (`turn` a full turn).
+fn lerp_angle(a: f32, b: f32, k: f32, turn: f32) -> f32 {
+    let mut d = (b - a) % turn;
+    if d > turn / 2.0 {
+        d -= turn;
+    } else if d < -turn / 2.0 {
+        d += turn;
+    }
+    a + d * k
+}
+
+/// Another player as they were at `t`: between the two of their states either side of it, or ahead of the
+/// last one (by its velocity, at most half a second) when `t` is after it, or the first when before.
+pub(crate) fn sample(history: &VecDeque<(Instant, State)>, t: Instant) -> Option<State> {
+    let &(last_t, last) = history.back()?;
+    if t >= last_t {
+        let ahead = t.duration_since(last_t).as_secs_f32().min(0.5);
+        let mut s = last;
+        s.x += s.vx * ahead;
+        s.y += s.vy * ahead;
+        s.z += s.vz * ahead;
+        return Some(s);
+    }
+    let after = history.iter().position(|(when, _)| *when > t)?;
+    if after == 0 {
+        return Some(history[0].1);
+    }
+    let (ta, a) = history[after - 1];
+    let (tb, b) = history[after];
+    let span = tb.duration_since(ta).as_secs_f32();
+    let k = if span > 0.0 { (t.duration_since(ta).as_secs_f32() / span).clamp(0.0, 1.0) } else { 1.0 };
+    // A jump (a teleport) isn't slid across.
+    let jump = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2) + (b.z - a.z).powi(2)).sqrt() > 30.0;
+    if jump || a.vehicle != b.vehicle {
+        return Some(if k < 0.5 { a } else { b });
+    }
+    let mix = |p: f32, q: f32| p + (q - p) * k;
+    let mut s = b;
+    s.x = mix(a.x, b.x);
+    s.y = mix(a.y, b.y);
+    s.z = mix(a.z, b.z);
+    s.vx = mix(a.vx, b.vx);
+    s.vy = mix(a.vy, b.vy);
+    s.vz = mix(a.vz, b.vz);
+    s.speed = mix(a.speed, b.speed);
+    s.heading = lerp_angle(a.heading, b.heading, k, std::f32::consts::TAU);
+    s.pitch = mix(a.pitch, b.pitch);
+    s.roll = mix(a.roll, b.roll);
+    s.yaw = lerp_angle(a.yaw, b.yaw, k, if a.yaw.abs() > 7.0 || b.yaw.abs() > 7.0 { 360.0 } else { std::f32::consts::TAU });
+    Some(s)
+}
+
+/// The weapon in a person's hands (its hash), 0 for none or not known.
+fn current_weapon(p: Thing) -> u32 {
+    #[repr(C, align(16))]
+    struct Out([u64; 2]);
+    let mut out = Out([0; 2]);
+    let r = call(CURRENT_WEAPON, &with(p, &[out.0.as_mut_ptr() as u64, 0, b(true)]));
+    if yes(r) { out.0[0] as u32 } else { 0 }
+}
+
+/// Whether the camera's rotations are in degrees (as Kerosene learns it: the camera looks at the player when
+/// not aiming, so the reading that points at them is the right one). Not known yet: degrees.
+static CAM_VOTES: Mutex<(u32, u32, Option<bool>)> = Mutex::new((0, 0, None));
+
+fn camera_degrees() -> bool {
+    CAM_VOTES.lock().unwrap_or_else(|e| e.into_inner()).2.unwrap_or(true)
+}
+
+/// Which way a camera rotation (pitch, roll, yaw) points.
+pub(crate) fn camera_way(rot: V3, degrees: bool) -> V3 {
+    let k = if degrees { std::f32::consts::PI / 180.0 } else { 1.0 };
+    let (yaw, pitch) = (rot.z * k, rot.x * k);
+    v3(-yaw.sin() * pitch.cos(), yaw.cos() * pitch.cos(), pitch.sin())
+}
+
+fn dot(a: V3, b: V3) -> f32 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+fn unit(v: V3) -> V3 {
+    let l = length(v);
+    if l > 1e-5 { v3(v.x / l, v.y / l, v.z / l) } else { v3(0.0, 1.0, 0.0) }
+}
+
+fn learn_camera_units(me: Thing, driving: bool, aiming: bool) {
+    let mut votes = CAM_VOTES.lock().unwrap_or_else(|e| e.into_inner());
+    if votes.2.is_some() || driving || aiming {
+        return;
+    }
+    let cam = super::super::from_cells(&call(CAM_COORD, &[]));
+    let rot = super::super::from_cells(&call(CAM_ROT, &[i(2)]));
+    let p = position(me);
+    let to_me = unit(v3(p.x - cam.x, p.y - cam.y, p.z + 0.4 - cam.z));
+    let (dd, dr) = (dot(camera_way(rot, true), to_me), dot(camera_way(rot, false), to_me));
+    if !dd.is_finite() || !dr.is_finite() || (dd - dr).abs() < 0.4 {
+        return;
+    }
+    if dd > 0.8 && dd > dr {
+        votes.0 += 1;
+    }
+    if dr > 0.8 && dr > dd {
+        votes.1 += 1;
+    }
+    if votes.0 >= 12 && votes.0 > votes.1 * 4 {
+        votes.2 = Some(true);
+        log("multiplayer: camera rotations are degrees");
+    } else if votes.1 >= 12 && votes.1 > votes.0 * 4 {
+        votes.2 = Some(false);
+        log("multiplayer: camera rotations are radians");
+    }
+}
+
+/// Where this player aims: another player's person the camera points at (within 300 m, near the line), or
+/// a spot 120 m along it.
+fn aim_point() -> V3 {
+    let cam = super::super::from_cells(&call(CAM_COORD, &[]));
+    let way = camera_way(super::super::from_cells(&call(CAM_ROT, &[i(2)])), camera_degrees());
+    let mut best: Option<(f32, V3)> = None;
+    for a in AVATARS.lock().unwrap_or_else(|e| e.into_inner()).values() {
+        if !exists(a.person) {
+            continue;
+        }
+        let p = position(a.person);
+        let chest = v3(p.x, p.y, p.z + 0.3);
+        let v = minus(chest, cam);
+        let along = dot(v, way);
+        if !(0.5..300.0).contains(&along) {
+            continue;
+        }
+        let off = length(minus(v, v3(way.x * along, way.y * along, way.z * along)));
+        if off < (along * 0.03).max(1.5) && best.is_none_or(|b| along < b.0) {
+            best = Some((along, chest));
+        }
+    }
+    best.map_or_else(|| plus(cam, way, 120.0), |b| b.1)
+}
+
+/// This player's shots so far: one more for each shot seen (at most one each 80 ms).
+static SHOTS: Mutex<(u16, Option<Instant>)> = Mutex::new((0, None));
+
+fn count_shots(shooting: bool, now: Instant) -> u16 {
+    let mut s = SHOTS.lock().unwrap_or_else(|e| e.into_inner());
+    if shooting && s.1.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(80)) {
+        s.0 = s.0.wrapping_add(1);
+        s.1 = Some(now);
+    }
+    s.0
+}
+
+/// Shots another player fired since last seen (none the first time, nor after a jump in the count).
+pub(crate) fn new_shots(seen: Option<u16>, now: u16) -> u8 {
+    match seen {
+        Some(before) => {
+            let n = now.wrapping_sub(before);
+            if n < 60 { n.min(6) as u8 } else { 0 }
+        }
+        None => 0,
+    }
+}
+
+/// Another player's weapon given to their person here (a job) when it changes.
+fn arm(a: &mut Avatar, player: u16, st: &State) {
+    if st.weapon == 0 || st.weapon == a.weapon || a.arming || !super::weapons::WEAPONS.iter().any(|w| w.0 == st.weapon) {
+        return;
+    }
+    a.arming = true;
+    JOBS.lock().unwrap_or_else(|e| e.into_inner()).push_back(Job::AvatarWeapon(player));
+}
+
+/// The job that puts another player's weapon in their person's hands.
+pub(crate) fn arm_avatar(player: u16) -> String {
+    let Some(weapon) = shared().remotes.get(&player).and_then(|r| r.state).map(|st| st.weapon) else { return String::new() };
+    let Some(person) = AVATARS.lock().unwrap_or_else(|e| e.into_inner()).get(&player).map(|a| a.person) else { return String::new() };
+    let given = super::give_item(person, weapon, 9999);
+    if let Err(why) = &given {
+        log(&format!("multiplayer: player {player}'s weapon {weapon:08X} couldn't be given: {why}"));
+    }
+    call(HOLD_WEAPON, &with(person, &[u64::from(weapon), b(true), 0, b(false), b(false), 0]));
+    if let Some(a) = AVATARS.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&player) {
+        a.arming = false;
+        // Not tried again for this weapon even if the give failed (the shots still show).
+        a.weapon = weapon;
+    }
+    String::new()
+}
+
+/// Another player's shots, fired here from their person's gun to where they aimed. A shot aimed at (near)
+/// this player hits this player where they are now, when they can be hurt; when they can't, it goes over.
+fn shoot(a: &mut Avatar, st: &State, me: Thing, now: Instant) {
+    let fresh = new_shots(a.shots_seen, st.shots);
+    a.shots_seen = Some(st.shots);
+    if st.weapon == 0 {
+        a.pending_shots = 0;
+        return;
+    }
+    a.pending_shots = a.pending_shots.saturating_add(fresh).min(6);
+    if a.pending_shots == 0 || a.next_shot.is_some_and(|t| now < t) {
+        return;
+    }
+    a.pending_shots -= 1;
+    a.next_shot = Some(now + Duration::from_millis(90));
+    let p = position(a.person);
+    let aim = v3(st.aim_x, st.aim_y, st.aim_z);
+    let way = unit(v3(aim.x - p.x, aim.y - p.y, 0.0));
+    let from = v3(p.x + way.x * 0.5, p.y + way.y * 0.5, p.z + 0.5);
+    let mine = position(me);
+    let chest = v3(mine.x, mine.y, mine.z + 0.3);
+    let at_me = length(minus(aim, chest)) < 2.5;
+    let to = match (at_me, can_be_hurt()) {
+        (true, true) => chest,
+        (true, false) => v3(chest.x, chest.y, chest.z + 4.0),
+        _ => aim,
+    };
+    // A little past the spot, so the bullet reaches it.
+    let to = plus(from, minus(to, from), 1.15);
+    let damage = if at_me && !can_be_hurt() { 0 } else { 25 };
+    let [f0, f1] = cells(from);
+    let [t0, t1] = cells(to);
+    call(SHOOT_BULLET, &[f0, f1, t0, t1, i(damage), b(true), u64::from(st.weapon), a.person[0], a.person[1], b(true), f(-1.0), b(false)]);
+    // On foot, they face where they shoot.
+    if st.vehicle == 0 {
+        call(id::SET_HEADING, &with(a.person, &[f((-way.x).atan2(way.y))]));
+    }
+}
+
+/// Their vehicle's condition matched here once a second (repaired when theirs was), and its lights on at
+/// night.
+fn vehicle_details(a: &mut Avatar, st: &State, now: Instant) {
+    let v = a.vehicle;
+    if !exists(v) || a.matched.is_some_and(|t| now.duration_since(t) < Duration::from_secs(1)) {
+        return;
+    }
+    a.matched = Some(now);
+    if st.body > 0.0 || st.engine > 0.0 {
+        let body = super::super::float(call(VEHICLE_BODY, &with(v, &[])));
+        let engine = super::super::float(call(VEHICLE_ENGINE, &with(v, &[])));
+        if body.is_finite() && engine.is_finite() {
+            if st.body > body + 150.0 || st.engine > engine + 150.0 {
+                call(VEHICLE_FIXED, &with(v, &[]));
+            }
+            if (st.body - body).abs() > 40.0 {
+                call(SET_VEHICLE_BODY, &with(v, &[f(st.body)]));
+            }
+            if (st.engine - engine).abs() > 40.0 {
+                call(SET_VEHICLE_ENGINE, &with(v, &[f(st.engine)]));
+            }
+        }
+    }
+    if st.clock != proto::NO_CLOCK {
+        let hour = st.clock / 3600;
+        let night = !(6..20).contains(&hour);
+        if a.lights_on != Some(night) {
+            a.lights_on = Some(night);
+            call(VEHICLE_LIGHTS, &with(v, &[i(if night { 2 } else { 0 })]));
+        }
+    }
+}
+
+/// Things other players spawned, made here (1.1.3B51), with who spawned each.
+static REMOTE_MADE: Mutex<Vec<(u16, Thing)>> = Mutex::new(Vec::new());
+/// Others' spawns waiting for a job to make them.
+static TO_MAKE: Mutex<VecDeque<Spawned>> = Mutex::new(VecDeque::new());
+/// The most of one player's spawns kept here (the oldest goes).
+const SPAWNS_KEPT: usize = 20;
+
+/// Each frame: this player's new vehicle found and told; the others' spawns queued to be made; their
+/// clears, and gone players' things, removed.
+fn spawns_frame(me: Thing, remotes: &[(u16, State, State)]) {
+    let pending = *SPAWNED_VEHICLE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((model, left)) = pending {
+        let [p0, p1] = cells(position(me));
+        let v: Thing = super::super::thing(call(super::super::id::CLOSEST_VEHICLE, &[p0, p1, f(25.0), 0, i(70)]));
+        let found = is(v) && call(super::super::id::MODEL, &with(v, &[]))[0] == model;
+        if found {
+            tell_spawn(proto::SPAWN_VEHICLE, model, position(v), heading(v));
+        }
+        *SPAWNED_VEHICLE.lock().unwrap_or_else(|e| e.into_inner()) = if found || left <= 1 { None } else { Some((model, left - 1)) };
+    }
+    let (spawns, unspawns): (Vec<Spawned>, Vec<u16>) = {
+        let mut s = shared();
+        (s.spawns.drain(..).collect(), std::mem::take(&mut s.unspawns))
+    };
+    for sp in spawns {
+        TO_MAKE.lock().unwrap_or_else(|e| e.into_inner()).push_back(sp);
+        JOBS.lock().unwrap_or_else(|e| e.into_inner()).push_back(Job::RemoteSpawn);
+    }
+    let mut made = REMOTE_MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if made.is_empty() {
+        return;
+    }
+    let my_id = shared().my_id;
+    made.retain(|(player, t)| {
+        let keep = !unspawns.contains(player) && (*player == my_id || remotes.iter().any(|r| r.0 == *player));
+        if !keep {
+            super::delete(*t);
+        }
+        keep
+    });
+}
+
+/// The job that makes one thing another player spawned, where they spawned it.
+pub(crate) fn make_remote_spawn() -> String {
+    let Some(sp) = TO_MAKE.lock().unwrap_or_else(|e| e.into_inner()).pop_front() else { return String::new() };
+    let who = shared().remotes.get(&sp.player).map(|r| r.name.clone()).unwrap_or_default();
+    load_model(sp.model, 6000);
+    let made = if sp.kind == proto::SPAWN_PERSON {
+        if !yes(call(id::IS_PERSON_MODEL, &[sp.model])) {
+            model_done(sp.model);
+            return String::new();
+        }
+        make_person(sp.model, sp.at, sp.heading)
+    } else {
+        super::make_vehicle(sp.model, sp.at, sp.heading)
+    };
+    model_done(sp.model);
+    match made {
+        Ok(t) if exists(t) => {
+            call(id::KEEP, &with(t, &[b(true), b(true)]));
+            let mut all = REMOTE_MADE.lock().unwrap_or_else(|e| e.into_inner());
+            all.push((sp.player, t));
+            let theirs = all.iter().filter(|m| m.0 == sp.player).count();
+            if theirs > SPAWNS_KEPT
+                && let Some(oldest) = all.iter().position(|m| m.0 == sp.player)
+            {
+                let (_, old) = all.remove(oldest);
+                super::delete(old);
+            }
+            log(&format!("multiplayer: made {who}'s spawned {}", if sp.kind == proto::SPAWN_PERSON { "person" } else { "vehicle" }));
+        }
+        Ok(_) => {}
+        Err(why) => log(&format!("multiplayer: {who}'s spawned {:#018x} couldn't be made: {why}", sp.model)),
+    }
+    String::new()
+}
 
 /// Whether names are shown over the other players (the menu's switch; on to start with).
 static SHOW_NAMES: AtomicBool = AtomicBool::new(true);
@@ -615,9 +1177,24 @@ pub(crate) fn frame(me: Thing) {
     if yes(call(id::IS_DEAD, &with(me, &[]))) {
         flags |= proto::FLAG_DEAD;
     }
-    if yes(call(super::super::id::IS_SHOOTING, &with(me, &[]))) {
+    let shooting = yes(call(super::super::id::IS_SHOOTING, &with(me, &[])));
+    if shooting {
         flags |= proto::FLAG_SHOOTING;
     }
+    // 1.1.3B51: the weapon in hand, where it's aimed, and shots fired.
+    let weapon = current_weapon(me);
+    let aiming = weapon != 0 && yes(call(AIM_CAM_ACTIVE, &[]));
+    if aiming {
+        flags |= proto::FLAG_AIMING;
+    }
+    learn_camera_units(me, driving, aiming);
+    let aim = if weapon != 0 && (aiming || shooting) { aim_point() } else { at };
+    let shots = count_shots(shooting, now);
+    let (body_health, engine_health) = if driving {
+        (super::super::float(call(VEHICLE_BODY, &with(my_vehicle, &[]))), super::super::float(call(VEHICLE_ENGINE, &with(my_vehicle, &[]))))
+    } else {
+        (0.0, 0.0)
+    };
     let state = State {
         id: 0,
         seq: 0,
@@ -643,17 +1220,27 @@ pub(crate) fn frame(me: Thing) {
             if (0..24).contains(&h) && (0..60).contains(&m) && (0..60).contains(&sec) { (h * 3600 + m * 60 + sec) as u32 } else { proto::NO_CLOCK }
         },
         weather: call(WEATHER_NOW, &[])[0] as u32,
+        weapon,
+        aim_x: aim.x,
+        aim_y: aim.y,
+        aim_z: aim.z,
+        shots,
+        body: if body_health.is_finite() { body_health } else { 0.0 },
+        engine: if engine_health.is_finite() { engine_health } else { 0.0 },
     };
-    let numbers = [state.x, state.y, state.z, state.heading, state.speed, state.vx, state.vy, state.vz, state.pitch, state.roll, state.yaw];
+    let numbers = [state.x, state.y, state.z, state.heading, state.speed, state.vx, state.vy, state.vz, state.pitch, state.roll, state.yaw, state.aim_x, state.aim_y, state.aim_z];
     if numbers.iter().all(|v| v.is_finite()) {
         shared().local = Some(state);
     }
 
-    // The others: their latest state, and how old it is (capped: a silent player isn't flung away).
-    let (remotes, my_id): (Vec<(u16, State, f32)>, u16) = {
+    // The others: their latest state, and where to draw them: 1.1.3B51, a moment behind, between two of
+    // their real states (smooth however their updates arrive), or ahead of the last when updates stop.
+    let drawn_at = now.checked_sub(BEHIND).unwrap_or(now);
+    let (remotes, my_id, names, connected): (Vec<(u16, State, State)>, u16, HashMap<u16, String>, bool) = {
         let s = shared();
-        let list = s.remotes.iter().filter_map(|(id, r)| r.state.map(|st| (*id, st, now.duration_since(r.heard).as_secs_f32().min(0.5)))).collect();
-        (list, s.my_id)
+        let list = s.remotes.iter().filter_map(|(id, r)| Some((*id, r.state?, sample(&r.history, drawn_at)?))).collect();
+        let names = s.remotes.iter().map(|(id, r)| (*id, r.name.clone())).collect();
+        (list, s.my_id, names, s.status == Status::Connected)
     };
     // 1.1.3B49: the room's clock and weather are the host's (the first to join).
     if share_world() && my_id != 0 {
@@ -662,6 +1249,26 @@ pub(crate) fn frame(me: Thing) {
             follow_world(host_state, &state);
         }
     }
+    // 1.1.3B51: the radar.
+    if show_radar() && connected {
+        let h = radians(state.heading);
+        let (sin, cos) = h.sin_cos();
+        let dots = remotes
+            .iter()
+            .map(|(id, st, sm)| {
+                let (dx, dy) = (sm.x - at.x, sm.y - at.y);
+                victory_core::menu::Dot {
+                    label: names.get(id).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| format!("Player {id}")),
+                    right: dx * cos + dy * sin,
+                    ahead: -dx * sin + dy * cos,
+                    driving: st.vehicle != 0,
+                }
+            })
+            .collect();
+        victory_core::menu::set_radar(Some(dots));
+    }
+    // 1.1.3B51: things spawned, shared both ways.
+    spawns_frame(me, &remotes);
     // This frame's length, for pulling people along smoothly.
     let dt = super::super::float(call(super::super::id::FRAME_TIME, &[]));
     let dt = if dt.is_finite() && dt > 0.0 { dt.min(0.1) } else { 1.0 / 30.0 };
@@ -677,7 +1284,7 @@ pub(crate) fn frame(me: Thing) {
     }
     // The vehicles other players drive here (a passenger rides in their driver's).
     let driven: Vec<(Thing, u64)> = avatars.values().filter(|a| exists(a.vehicle)).map(|a| (a.vehicle, a.vehicle_model)).collect();
-    for (id, st, age) in remotes {
+    for (id, st, sm) in remotes {
         let Some(a) = avatars.get_mut(&id) else {
             let mut making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
             if !making.contains(&id) {
@@ -686,19 +1293,38 @@ pub(crate) fn frame(me: Thing) {
             }
             continue;
         };
-        if !exists(a.person) || (a.model != st.model && st.model != 0) {
-            // Gone from the game, or they changed character: made again.
+        let dead_now = st.flags & proto::FLAG_DEAD != 0;
+        let revived = a.dead && !dead_now;
+        if !exists(a.person) || (a.model != st.model && st.model != 0) || revived {
+            // Gone from the game, they changed character, or they're back after dying: made again.
             log(&format!(
                 "multiplayer: player {id}'s person made again ({})",
-                if exists(a.person) { "they changed character" } else { "it was gone from the game" }
+                if revived {
+                    "they're back after dying"
+                } else if exists(a.person) {
+                    "they changed character"
+                } else {
+                    "it was gone from the game"
+                }
             ));
             super::delete(a.person);
             super::delete(a.vehicle);
             avatars.remove(&id);
             continue;
         }
-        // Where they are now: their last place, moved on by their velocity for the time since.
-        let should = plus(v3(st.x, st.y, st.z), v3(st.vx, st.vy, st.vz), age);
+        // 1.1.3B51: when they die, their person dies here too (and lies there until they're back).
+        if dead_now {
+            if !a.dead {
+                a.dead = true;
+                super::super::set(super::super::id::INVINCIBLE, a.person, false);
+                call(SET_HEALTH, &with(a.person, &[i(0), 0, 0, b(false), b(false)]));
+                log(&format!("multiplayer: player {id} died"));
+            }
+            drawn.push((id, 0.0, false, "dead"));
+            continue;
+        }
+        // Where they are: drawn a moment behind, between their real states.
+        let should = v3(sm.x, sm.y, sm.z);
         // 1.1.3B49: a made thing can be left hidden (the game's own makes are, until shown), so twice a second
         // their person and vehicle are made sure to be shown.
         if a.shown.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(500)) {
@@ -711,10 +1337,15 @@ pub(crate) fn frame(me: Thing) {
             }
         }
         let off = if st.vehicle != 0 {
-            ride(a, id, &st, should, &driven, (my_vehicle, my_vehicle_model), dt)
+            let off = ride(a, id, &sm, should, &driven, (my_vehicle, my_vehicle_model), dt);
+            vehicle_details(a, &st, now);
+            off
         } else {
-            walk(a, &st, should, now, dt)
+            walk(a, &sm, should, now, dt)
         };
+        // 1.1.3B51: their weapon in their hands, and their shots fired from it.
+        arm(a, id, &st);
+        shoot(a, &st, me, now);
         let how = if st.vehicle != 0 {
             if exists(a.vehicle) { "their vehicle is here" } else if is(vehicle_of(a.person)) { "riding along" } else { "their vehicle isn't made yet" }
         } else if a.legs {
@@ -728,7 +1359,6 @@ pub(crate) fn frame(me: Thing) {
     }
     // 1.1.3B49: their names over their heads (drawn by the overlay), the nearest last so it's on top.
     if show_names() {
-        let names: HashMap<u16, String> = shared().remotes.iter().map(|(id, r)| (*id, r.name.clone())).collect();
         let mut tags: Vec<(f32, victory_core::menu::Tag)> = Vec::new();
         for (id, a) in avatars.iter() {
             if !exists(a.person) {
@@ -918,6 +1548,14 @@ pub(crate) fn make_avatar(player: u16) -> String {
         walking: false,
         legs: false,
         shown: None,
+        weapon: 0,
+        arming: false,
+        shots_seen: None,
+        pending_shots: 0,
+        next_shot: None,
+        dead: false,
+        matched: None,
+        lights_on: None,
     };
     AVATARS.lock().unwrap_or_else(|e| e.into_inner()).insert(player, avatar);
     done(format!("{name} is here"))
@@ -1000,6 +1638,53 @@ mod tests {
         assert_eq!(drive_velocity(v3(10.0, 0.0, 0.0), v3(0.0, 1.0, 0.0)), v3(10.0, 2.0, 0.0));
         let far = drive_velocity(V3::default(), v3(0.0, 0.0, 100.0));
         assert!((length(far) - 15.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn others_are_drawn_between_their_states_a_moment_behind() {
+        let t0 = Instant::now();
+        let st = |x: f32, heading: f32| State { x, heading, vx: 10.0, ..State::default() };
+        let mut h: VecDeque<(Instant, State)> = VecDeque::new();
+        assert_eq!(sample(&h, t0), None);
+        h.push_back((t0, st(0.0, 0.1)));
+        h.push_back((t0 + Duration::from_millis(100), st(1.0, std::f32::consts::TAU - 0.1)));
+        // Halfway between: halfway along, and the heading the short way round (through 0).
+        let mid = sample(&h, t0 + Duration::from_millis(50)).unwrap();
+        assert!((mid.x - 0.5).abs() < 1e-4);
+        assert!(mid.heading.abs() < 1e-4 || (mid.heading - std::f32::consts::TAU).abs() < 1e-4, "{}", mid.heading);
+        // Before the first: the first; after the last: ahead by its velocity, at most half a second.
+        assert_eq!(sample(&h, t0.checked_sub(Duration::from_millis(10)).unwrap_or(t0)).unwrap().x, 0.0);
+        let ahead = sample(&h, t0 + Duration::from_millis(300)).unwrap();
+        assert!((ahead.x - 3.0).abs() < 1e-3);
+        assert!((sample(&h, t0 + Duration::from_secs(5)).unwrap().x - 6.0).abs() < 1e-3);
+        // A jump isn't slid across.
+        h.push_back((t0 + Duration::from_millis(200), st(500.0, 0.0)));
+        assert_eq!(sample(&h, t0 + Duration::from_millis(140)).unwrap().x, 1.0);
+        assert_eq!(sample(&h, t0 + Duration::from_millis(160)).unwrap().x, 500.0);
+    }
+
+    #[test]
+    fn shots_count_once_and_ignore_the_first_look_and_jumps() {
+        assert_eq!(new_shots(None, 40), 0);
+        assert_eq!(new_shots(Some(40), 42), 2);
+        assert_eq!(new_shots(Some(65_535), 1), 2);
+        assert_eq!(new_shots(Some(1), 30), 6);
+        assert_eq!(new_shots(Some(1), 500), 0);
+    }
+
+    #[test]
+    fn headings_and_camera_ways() {
+        assert_eq!(radians(1.5), 1.5);
+        assert!((radians(180.0) - std::f32::consts::PI).abs() < 1e-5);
+        // Yaw 0 looks north (+y); 90 degrees west (-x); pitch up looks up.
+        let north = camera_way(v3(0.0, 0.0, 0.0), true);
+        assert!((north.y - 1.0).abs() < 1e-5);
+        let west = camera_way(v3(0.0, 0.0, 90.0), true);
+        assert!((west.x + 1.0).abs() < 1e-5);
+        let west_rad = camera_way(v3(0.0, 0.0, std::f32::consts::FRAC_PI_2), false);
+        assert!((west_rad.x + 1.0).abs() < 1e-5);
+        assert!(camera_way(v3(45.0, 0.0, 0.0), true).z > 0.7);
+        assert!((lerp_angle(350.0, 10.0, 0.5, 360.0) - 360.0).abs() < 1e-3);
     }
 
     #[test]

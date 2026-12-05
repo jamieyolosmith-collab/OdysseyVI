@@ -595,6 +595,8 @@ pub(super) fn ask(act: Act) -> String {
 
 /// The spawner made a vehicle of `model`: the player gets in, when that's on.
 pub(super) fn spawned(model: u64) {
+    // OdysseyVI 1.1.3B51: the multiplayer room makes one there too.
+    spawn::net::vehicle_spawned(model);
     if held(Held::GetInSpawned) && STATE.load(Ordering::Relaxed) == RUNNING {
         QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push(Act::GetIn(model));
     }

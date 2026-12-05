@@ -84,9 +84,46 @@ pub fn tags() -> Vec<Tag> {
     }
 }
 
+/// OdysseyVI 1.1.3B51: another player on the radar: their name, and where they are from this player in
+/// metres, to the right (`right`) and ahead (`ahead`) of the way this player faces.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Dot {
+    pub label: String,
+    pub right: f32,
+    pub ahead: f32,
+    /// In a vehicle.
+    pub driving: bool,
+}
+
+/// The radar: the others around this player (empty: no one else yet), up while it's being set.
+static RADAR: Mutex<Option<(std::time::Instant, Vec<Dot>)>> = Mutex::new(None);
+
+/// Puts the radar up with these players on it (None: takes it down).
+pub fn set_radar(dots: Option<Vec<Dot>>) {
+    *RADAR.lock().unwrap_or_else(|e| e.into_inner()) = dots.map(|d| (std::time::Instant::now(), d));
+}
+
+/// The radar, while it's up (it goes when it isn't set for a moment).
+pub fn radar() -> Option<Vec<Dot>> {
+    match RADAR.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some((when, dots)) if when.elapsed() < TAGS_LAST => Some(dots.clone()),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_radar_is_up_while_set() {
+        set_radar(Some(vec![Dot { label: "Ann".into(), right: 3.0, ahead: -4.0, driving: false }]));
+        assert_eq!(radar().map(|d| d.len()), Some(1));
+        set_radar(Some(Vec::new()));
+        assert_eq!(radar(), Some(Vec::new()));
+        set_radar(None);
+        assert_eq!(radar(), None);
+    }
 
     #[test]
     fn names_are_set_replaced_and_go_stale() {

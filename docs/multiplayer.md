@@ -1,4 +1,4 @@
-# OdysseyVI multiplayer (1.1.3B46, walking and driving from 1.1.3B47, shared time from 1.1.3B49)
+# OdysseyVI multiplayer (1.1.3B46; walking and driving 1.1.3B47; shared time 1.1.3B49; chat, radar, shooting and shared spawns 1.1.3B51)
 
 Friends play in the same world: each runs the game with the trainer, everyone joins the same **room**
 on the same **server**, and each sees the others as people where they really are.
@@ -17,7 +17,7 @@ It only links OdysseyVI players to a server you run. The game's own online servi
   (up to 16 players each), passes each player's character on at once to the rest of their room, and sends
   the room's player list every second. It drops a player it hasn't heard from for 10 seconds.
 - **Messages:** `crates/victory-loader/src/mp_proto.rs`. The server includes this same file, so both
-  sides always agree. Each datagram is `"OVMP"`, the protocol version (3 since 1.1.3B49), the kind, then the body. A
+  sides always agree. Each datagram is `"OVMP"`, the protocol version (4 since 1.1.3B51), the kind, then the body. A
   server and a trainer of different versions ignore each other.
 - **Trainer:** `crates/victory-loader/src/trainer_net.rs`. When the launcher sets a server, a thread
   joins the room and sends your character 20 times a second: position, heading, velocity, model,
@@ -51,6 +51,39 @@ It only links OdysseyVI players to a server you run. The game's own online servi
   go to the overlay (`victory_core::menu::set_tags`), which draws each in its own small see-through
   window, moved about 30 times a second. Names vanish 0.3 s after the game stops updating them. "Names
   over players" on the Multiplayer page turns them off.
+- **Drawn a moment behind (1.1.3B51):** each player's last second of states is kept with the time each
+  arrived. They're drawn 120 ms behind now, between the two states either side of that moment
+  (position, velocity, heading and tilt blended, angles the short way round). Past the last state, they
+  carry on by its velocity for at most half a second. A jump of more than 30 m isn't slid across.
+- **Room events (1.1.3B51):** chat lines, spawns and "spawns cleared" go to the server as `Event`
+  messages, each sent three times (at once, then after 0.15 s and 0.4 s). The server passes them on to
+  the rest of the room as `Relay`, with the sender's number filled in, and writes chat into its window.
+  Each player numbers their events, so copies are used once.
+- **Radar (1.1.3B51):** each frame the trainer works out where every player is from you (right, and
+  ahead along your heading). The overlay draws it 10 times a second at the bottom right, out to 300 m.
+  The game's map markers (`BLIP_ADD_FOR_ENTITY` and the rest) take marker style hashes that aren't known
+  for this game yet, so OdysseyVI draws its own.
+- **Chat (1.1.3B51):** the overlay holds the chat (`victory_core::chat`). T opens the typing line while
+  the game is in front and you're in a room. A low-level keyboard hook on the overlay's thread then takes
+  every key for the chat, so the game never sees it. Keys are only taken while the game is in front, and
+  the line closes if anything else comes to the front. Enter hands the line to the trainer, which sends
+  it.
+- **Shooting (1.1.3B51):** states carry the weapon in hand (`GET_CURRENT_PED_WEAPON`) and a shot count
+  (one each time `IS_PED_SHOOTING` is seen, at most one each 80 ms). While aiming or shooting they also
+  carry the aim point: the other player's person nearest the camera's line (within 300 m), or a spot
+  120 m along it. The camera's rotation units are learned as Kerosene does. Here, their person is given
+  their weapon (the inventory give, as for bodyguards) and fires one bullet per shot from it
+  (`SHOOT_SINGLE_BULLET_BETWEEN_COORDS`, owned by their person, 25 damage). An aim within 2.5 m of you
+  is aimed at you where you are now. With "Their shots can hurt me" off, it goes 4 m over your head with
+  no damage. When their state says they're dead, their person is killed here. When it says they're back,
+  it's made again.
+- **Vehicle details (1.1.3B51):** body and engine condition are matched once a second (`SET_VEHICLE_FIXED`
+  first when theirs was repaired), and lights are on between 20:00 and 06:00 by their clock. Paint, horn
+  and siren have readers in this game's commands but no known setters, so they aren't shared.
+- **Shared spawns (1.1.3B51):** a vehicle from the trainer's spawner is found near you within a second
+  and announced with its place and heading. People are announced as they're made. Each other player
+  makes theirs (the same "make a vehicle/person" tasks), keeps at most 20 per player, and removes them
+  when that player clears theirs or leaves.
 - **Log:** every 10 seconds, log.txt gets a "multiplayer:" line with the send rate and, for each player,
   updates a second, how far they're drawn from where they are, and whether their legs move or their
   vehicle is there.
@@ -129,7 +162,6 @@ The server and the trainers must be from versions with the same protocol: 1.1.3B
 
 ## What comes next
 
-1. **Shooting and harm:** aiming and shooting shown, and damage passed on.
-2. **Shared world:** what each spawns shown to all (time and weather are shared from 1.1.3B49).
-3. **Vehicle details:** colours and damage, horn and lights.
-4. **Room passwords** and a server list, if there's a need.
+1. **Vehicle paint, horn and siren**, once commands to set them are found.
+2. **The game's own map markers**, once its marker styles are known.
+3. **Server console commands** (list, kick, say) and **room passwords**.

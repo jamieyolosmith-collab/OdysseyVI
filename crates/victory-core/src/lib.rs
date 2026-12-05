@@ -7,6 +7,7 @@
 
 pub mod config;
 pub mod logging;
+pub mod chat;
 pub mod menu;
 pub mod pad;
 pub mod policy;

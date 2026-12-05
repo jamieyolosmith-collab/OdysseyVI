@@ -16,19 +16,27 @@
 //! ([`Msg::Other`]), and sends the room's [`Msg::Roster`] (numbers and names) every second and whenever
 //! someone comes or goes. [`Msg::Ping`] / [`Msg::Pong`] keep the line open and measure the delay. A
 //! player the server hasn't heard from for [`TIMEOUT_SECS`] is dropped; [`Msg::Bye`] leaves at once.
+//!
+//! Version 4 (1.1.3B51) adds room events ([`Event`]: chat lines, things spawned, spawns cleared): a trainer
+//! sends [`Msg::Event`] (three times, to get through a lost datagram) and the server passes it on to the rest
+//! of the room as [`Msg::Relay`] with the sender's number filled in. Each player numbers their events, so
+//! the copies are recognised and used once.
 
 /// The first four bytes of every message.
 pub const MAGIC: [u8; 4] = *b"OVMP";
 /// The protocol's version: a server and trainer of different versions refuse each other. 2 (1.1.3B47):
 /// states carry velocity and the vehicle's tilt, so the others' walking and driving can be drawn. 3
-/// (1.1.3B49): states carry the game clock and weather, so the room shares one time of day.
-pub const VERSION: u8 = 3;
+/// (1.1.3B49): states carry the game clock and weather, so the room shares one time of day. 4 (1.1.3B51):
+/// states carry the weapon, where it's aimed, shots fired and the vehicle's condition; room events.
+pub const VERSION: u8 = 4;
 /// The server's port unless set otherwise.
 pub const PORT: u16 = 7788;
 /// The most players in one room.
 pub const ROOM_MAX: usize = 16;
 /// The longest name and room code.
 pub const NAME_MAX: usize = 24;
+/// The longest chat line.
+pub const CHAT_MAX: usize = 120;
 /// Seconds without a word before a player is dropped.
 pub const TIMEOUT_SECS: u64 = 10;
 /// The biggest message: a full roster.
@@ -71,6 +79,18 @@ pub struct State {
     pub clock: u32,
     /// The weather's name hash; 0 when not known (version 3).
     pub weather: u32,
+    /// The weapon in their hands (its hash), 0 for none (version 4).
+    pub weapon: u32,
+    /// Where they aim, on the whole map (version 4).
+    pub aim_x: f32,
+    pub aim_y: f32,
+    pub aim_z: f32,
+    /// Shots fired so far, counting up (wrapping) (version 4).
+    pub shots: u16,
+    /// Their vehicle's body and engine condition (the game's figures, 1000 when new), 0 when not in one
+    /// (version 4).
+    pub body: f32,
+    pub engine: f32,
 }
 
 /// No clock in a state.
@@ -80,7 +100,35 @@ pub const FLAG_DEAD: u8 = 1;
 pub const FLAG_AIMING: u8 = 2;
 pub const FLAG_SHOOTING: u8 = 4;
 
-const STATE_LEN: usize = 2 + 4 + 4 * 11 + 8 + 8 + 1 + 1 + 4 + 4;
+const STATE_LEN: usize = 2 + 4 + 4 * 11 + 8 + 8 + 1 + 1 + 4 + 4 + 4 + 4 * 3 + 2 + 4 * 2;
+
+/// Something that happens once in a room (version 4).
+#[derive(Clone, Debug, PartialEq)]
+pub enum What {
+    /// A chat line.
+    Chat(String),
+    /// A vehicle (`kind` [`SPAWN_VEHICLE`]) or person ([`SPAWN_PERSON`]) spawned with the trainer, where.
+    Spawn { kind: u8, model: u64, x: f32, y: f32, z: f32, heading: f32 },
+    /// Everything this player spawned is gone.
+    Unspawn,
+}
+
+pub const SPAWN_VEHICLE: u8 = 1;
+pub const SPAWN_PERSON: u8 = 2;
+
+/// A room event: who it's from (filled in by the server), their count of events (each new one is higher),
+/// and what.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    pub from: u16,
+    pub n: u32,
+    pub what: What,
+}
+
+/// A chat line as it is sent: printable ASCII and spaces, trimmed, at most [`CHAT_MAX`] bytes.
+pub fn clean_chat(text: &str) -> String {
+    text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(CHAT_MAX).collect::<String>().trim().to_string()
+}
 
 /// One message.
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +150,10 @@ pub enum Msg {
     /// Either way: keep the line open; answered with the same number.
     Ping(u64),
     Pong(u64),
+    /// Trainer -> server: something happened (version 4).
+    Event(Event),
+    /// Server -> trainer: something happened to another player (version 4).
+    Relay(Event),
 }
 
 const HELLO: u8 = 1;
@@ -113,6 +165,33 @@ const ROSTER: u8 = 6;
 const BYE: u8 = 7;
 const PING: u8 = 8;
 const PONG: u8 = 9;
+const EVENT: u8 = 10;
+const RELAY: u8 = 11;
+const WHAT_CHAT: u8 = 1;
+const WHAT_SPAWN: u8 = 2;
+const WHAT_UNSPAWN: u8 = 3;
+
+fn put_event(out: &mut Vec<u8>, e: &Event) {
+    out.extend_from_slice(&e.from.to_le_bytes());
+    out.extend_from_slice(&e.n.to_le_bytes());
+    match &e.what {
+        What::Chat(text) => {
+            out.push(WHAT_CHAT);
+            let t = clean_chat(text);
+            out.push(t.len() as u8);
+            out.extend_from_slice(t.as_bytes());
+        }
+        What::Spawn { kind, model, x, y, z, heading } => {
+            out.push(WHAT_SPAWN);
+            out.push(*kind);
+            out.extend_from_slice(&model.to_le_bytes());
+            for v in [*x, *y, *z, *heading] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        What::Unspawn => out.push(WHAT_UNSPAWN),
+    }
+}
 
 /// A name or room code as it is sent: printable ASCII, trimmed, at most [`NAME_MAX`] bytes.
 pub fn clean(text: &str) -> String {
@@ -137,6 +216,13 @@ fn put_state(out: &mut Vec<u8>, s: &State) {
     out.push(s.flags);
     out.extend_from_slice(&s.clock.to_le_bytes());
     out.extend_from_slice(&s.weather.to_le_bytes());
+    out.extend_from_slice(&s.weapon.to_le_bytes());
+    for v in [s.aim_x, s.aim_y, s.aim_z] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&s.shots.to_le_bytes());
+    out.extend_from_slice(&s.body.to_le_bytes());
+    out.extend_from_slice(&s.engine.to_le_bytes());
 }
 
 impl Msg {
@@ -189,6 +275,14 @@ impl Msg {
                 out.push(PONG);
                 out.extend_from_slice(&t.to_le_bytes());
             }
+            Msg::Event(e) => {
+                out.push(EVENT);
+                put_event(&mut out, e);
+            }
+            Msg::Relay(e) => {
+                out.push(RELAY);
+                put_event(&mut out, e);
+            }
         }
         out
     }
@@ -219,6 +313,8 @@ impl Msg {
             BYE => Msg::Bye,
             PING => Msg::Ping(r.u64()?),
             PONG => Msg::Pong(r.u64()?),
+            EVENT => Msg::Event(r.event()?),
+            RELAY => Msg::Relay(r.event()?),
             _ => return None,
         };
         // Nothing left over: a datagram is one message.
@@ -282,9 +378,37 @@ impl<'a> Reader<'a> {
             flags: self.u8()?,
             clock: self.u32()?,
             weather: self.u32()?,
+            weapon: self.u32()?,
+            aim_x: self.f32()?,
+            aim_y: self.f32()?,
+            aim_z: self.f32()?,
+            shots: self.u16()?,
+            body: self.f32()?,
+            engine: self.f32()?,
         };
         debug_assert_eq!(self.at - start, STATE_LEN);
         Some(s)
+    }
+    fn event(&mut self) -> Option<Event> {
+        let from = self.u16()?;
+        let n = self.u32()?;
+        let what = match self.u8()? {
+            WHAT_CHAT => {
+                let t = self.text()?;
+                (t.len() <= CHAT_MAX).then_some(What::Chat(t))?
+            }
+            WHAT_SPAWN => What::Spawn {
+                kind: self.u8()?,
+                model: self.u64()?,
+                x: self.f32()?,
+                y: self.f32()?,
+                z: self.f32()?,
+                heading: self.f32()?,
+            },
+            WHAT_UNSPAWN => What::Unspawn,
+            _ => return None,
+        };
+        Some(Event { from, n, what })
     }
 }
 
@@ -313,6 +437,13 @@ mod tests {
             flags: FLAG_AIMING,
             clock: 13 * 3600 + 5 * 60,
             weather: 0x614A_1F91,
+            weapon: 0x1B06_D571,
+            aim_x: 10.0,
+            aim_y: -20.0,
+            aim_z: 3.5,
+            shots: 65_535,
+            body: 812.5,
+            engine: 990.0,
         }
     }
 
@@ -328,6 +459,14 @@ mod tests {
             Msg::Bye,
             Msg::Ping(123_456),
             Msg::Pong(u64::MAX),
+            Msg::Event(Event { from: 0, n: 1, what: What::Chat("hello all".into()) }),
+            Msg::Relay(Event { from: 4, n: 2, what: What::Chat("x".repeat(CHAT_MAX)) }),
+            Msg::Relay(Event {
+                from: 4,
+                n: 3,
+                what: What::Spawn { kind: SPAWN_VEHICLE, model: 0x1234_5678_9ABC_DEF0, x: 1.0, y: 2.0, z: 3.0, heading: 0.5 },
+            }),
+            Msg::Event(Event { from: 0, n: u32::MAX, what: What::Unspawn }),
         ];
         for m in all {
             let bytes = m.encode();
@@ -350,6 +489,15 @@ mod tests {
         let mut nan = good;
         nan[12..16].copy_from_slice(&f32::NAN.to_le_bytes());
         assert_eq!(Msg::decode(&nan), None);
+    }
+
+    #[test]
+    fn chat_is_plain_and_cut_to_its_limit() {
+        assert_eq!(clean_chat("  hi there\u{7}  "), "hi there");
+        assert_eq!(clean_chat(&"y".repeat(500)).len(), CHAT_MAX);
+        let long = Msg::Event(Event { from: 0, n: 1, what: What::Chat("z".repeat(500)) }).encode();
+        assert!(long.len() <= MAX_DATAGRAM);
+        assert!(matches!(Msg::decode(&long), Some(Msg::Event(Event { what: What::Chat(t), .. })) if t.len() == CHAT_MAX));
     }
 
     #[test]

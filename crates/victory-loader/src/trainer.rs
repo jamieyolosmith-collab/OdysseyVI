@@ -2127,6 +2127,10 @@ enum Pick {
     ShareWorld,
     /// OdysseyVI 1.1.3B49: names over the other players, on or off.
     ShowNames,
+    /// OdysseyVI 1.1.3B51: the radar, the others' shots hurting, and spawns shared, on or off.
+    ShowRadar,
+    CanBeHurt,
+    ShareSpawns,
     /// A row that only shows something.
     Nothing,
 }
@@ -2330,6 +2334,10 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             }
             add("Connect again", (String::new(), Pick::Reconnect));
             add("Names over players", (on(script::spawn::net::show_names()), Pick::ShowNames));
+            add("Radar", (on(script::spawn::net::show_radar()), Pick::ShowRadar));
+            add("Their shots can hurt me", (on(script::spawn::net::can_be_hurt()), Pick::CanBeHurt));
+            add("Share what we spawn", (on(script::spawn::net::share_spawns()), Pick::ShareSpawns));
+            add("Chat", ("Press T in the game".to_string(), Pick::Nothing));
             add("Share time and weather", (on(script::spawn::net::share_world()), Pick::ShareWorld));
             add("Time and weather from", (script::spawn::net::world_host(), Pick::Nothing));
             let rates = script::spawn::net::rates();
@@ -2658,6 +2666,18 @@ impl Menu {
             Pick::Reconnect => {
                 let now = script::spawn::net::reconnect();
                 set_status(&now);
+            }
+            Pick::ShowRadar => {
+                let now = script::spawn::net::flip_show_radar();
+                set_status(&format!("Radar: {}", if now { "On" } else { "Off" }));
+            }
+            Pick::CanBeHurt => {
+                let now = script::spawn::net::flip_can_be_hurt();
+                set_status(&format!("Their shots can hurt me: {}", if now { "On" } else { "Off" }));
+            }
+            Pick::ShareSpawns => {
+                let now = script::spawn::net::flip_share_spawns();
+                set_status(&format!("Share what we spawn: {}", if now { "On" } else { "Off" }));
             }
             Pick::ShowNames => {
                 let now = script::spawn::net::flip_show_names();

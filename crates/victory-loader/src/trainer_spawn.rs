@@ -152,6 +152,10 @@ pub(crate) enum Job {
     Avatar(u16),
     /// OdysseyVI 1.1.3B47: make the vehicle the other player of this number drives.
     AvatarVehicle(u16),
+    /// OdysseyVI 1.1.3B51: put the other player of this number's weapon in their person's hands.
+    AvatarWeapon(u16),
+    /// OdysseyVI 1.1.3B51: make the next thing another player spawned.
+    RemoteSpawn,
 }
 
 static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
@@ -691,6 +695,8 @@ fn spawn_person(n: u16) -> String {
         Ok(p) => {
             call(id::KEEP, &with(p, &[b(true), b(true)]));
             MADE.lock().unwrap_or_else(|e| e.into_inner()).push(p);
+            // OdysseyVI 1.1.3B51: the multiplayer room makes one there too.
+            net::tell_spawn(net::proto::SPAWN_PERSON, model, at, heading(me) + std::f32::consts::PI);
             format!("{name} spawned")
         }
         Err(why) => format!("{name}: {why}"),
@@ -898,6 +904,7 @@ pub(super) fn transform_frame(me: Thing) {
 fn delete_made() -> String {
     let made: Vec<Thing> = std::mem::take(&mut *MADE.lock().unwrap_or_else(|e| e.into_inner()));
     let gone = made.into_iter().filter(|&p| delete(p)).count();
+    net::tell_unspawn();
     format!("Removed {gone} people")
 }
 
@@ -1357,6 +1364,8 @@ fn run(job: Job) -> String {
         Job::FindFarCars => find_far_cars(),
         Job::Avatar(n) => net::make_avatar(n),
         Job::AvatarVehicle(n) => net::make_avatar_vehicle(n),
+        Job::AvatarWeapon(n) => net::arm_avatar(n),
+        Job::RemoteSpawn => net::make_remote_spawn(),
     }
 }
 
