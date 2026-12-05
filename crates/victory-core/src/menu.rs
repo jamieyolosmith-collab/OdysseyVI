@@ -111,9 +111,151 @@ pub fn radar() -> Option<Vec<Dot>> {
     }
 }
 
+/// OdysseyVI 1.1.3B53: typing a search for a long menu page. The trainer opens it ([`search_open`]); the
+/// overlay's keyboard hook types into it ([`search_type`], [`search_back`]) and closes it ([`search_submit`]
+/// on Enter, [`search_cancel`] on Esc); the trainer filters its rows by [`search_poll`] as it's typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Search {
+    /// Being typed: the text so far.
+    Typing(String),
+    /// Enter: keep this filter.
+    Done(String),
+    /// Esc: no filter.
+    Cancelled,
+}
+
+/// The longest search.
+pub const SEARCH_MAX: usize = 40;
+
+static SEARCH: Mutex<Option<Search>> = Mutex::new(None);
+
+/// Opens the search line with `start` typed already.
+pub fn search_open(start: &str) {
+    *SEARCH.lock().unwrap_or_else(|e| e.into_inner()) = Some(Search::Typing(start.chars().take(SEARCH_MAX).collect()));
+    CHANGES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Whether the search line is open (the keyboard goes to it).
+pub fn search_is_typing() -> bool {
+    matches!(*SEARCH.lock().unwrap_or_else(|e| e.into_inner()), Some(Search::Typing(_)))
+}
+
+fn search_edit(f: impl FnOnce(&mut String)) {
+    if let Some(Search::Typing(t)) = SEARCH.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        f(t);
+    }
+}
+
+/// A letter typed into the search (printable characters only).
+pub fn search_type(ch: char) {
+    if !ch.is_control() {
+        search_edit(|t| {
+            if t.chars().count() < SEARCH_MAX {
+                t.push(ch);
+            }
+        });
+    }
+}
+
+pub fn search_back() {
+    search_edit(|t| {
+        t.pop();
+    });
+}
+
+/// Enter: the search is kept.
+pub fn search_submit() {
+    let mut s = SEARCH.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(Search::Typing(t)) = s.as_ref() {
+        *s = Some(Search::Done(t.trim().to_string()));
+    }
+}
+
+/// Esc: the search is dropped.
+pub fn search_cancel() {
+    let mut s = SEARCH.lock().unwrap_or_else(|e| e.into_inner());
+    if s.is_some() {
+        *s = Some(Search::Cancelled);
+    }
+}
+
+/// The search as it stands: while typing, the text (left in place); once done or cancelled, that (once).
+pub fn search_poll() -> Option<Search> {
+    let mut s = SEARCH.lock().unwrap_or_else(|e| e.into_inner());
+    match s.as_ref() {
+        Some(Search::Typing(_)) => s.clone(),
+        Some(_) => s.take(),
+        None => None,
+    }
+}
+
+/// OdysseyVI 1.1.3B53: the first controller's buttons (the game's input reads them; the trainer's menu uses
+/// them), in the game input layout ([`pad_button`]), and whether the menu has the controller: then the game
+/// doesn't see the menu's buttons.
+static PAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static PAD_OWNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The controller buttons, as the game input layout numbers them.
+pub mod pad_button {
+    pub const MENU: u32 = 0x1;
+    pub const VIEW: u32 = 0x2;
+    pub const A: u32 = 0x4;
+    pub const B: u32 = 0x8;
+    pub const X: u32 = 0x10;
+    pub const Y: u32 = 0x20;
+    pub const UP: u32 = 0x40;
+    pub const DOWN: u32 = 0x80;
+    pub const LEFT: u32 = 0x100;
+    pub const RIGHT: u32 = 0x200;
+    pub const LEFT_SHOULDER: u32 = 0x400;
+    pub const RIGHT_SHOULDER: u32 = 0x800;
+    /// What the menu uses while it's open (kept from the game then).
+    pub const MENU_USES: u32 = A | B | UP | DOWN | LEFT | RIGHT;
+}
+
+pub fn set_pad(buttons: u32) {
+    PAD.store(buttons, Ordering::Relaxed);
+}
+
+pub fn pad() -> u32 {
+    PAD.load(Ordering::Relaxed)
+}
+
+pub fn set_pad_owned(owned: bool) {
+    PAD_OWNED.store(owned, Ordering::Relaxed);
+}
+
+pub fn pad_owned() -> bool {
+    PAD_OWNED.load(Ordering::Relaxed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_is_typed_kept_or_dropped() {
+        search_open("ab");
+        assert!(search_is_typing());
+        search_type('c');
+        search_type('\u{8}');
+        search_back();
+        search_type('d');
+        assert_eq!(search_poll(), Some(Search::Typing("abd".into())));
+        assert_eq!(search_poll(), Some(Search::Typing("abd".into())), "left in place while typing");
+        search_type(' ');
+        search_submit();
+        assert!(!search_is_typing());
+        assert_eq!(search_poll(), Some(Search::Done("abd".into())));
+        assert_eq!(search_poll(), None, "taken once");
+        search_open(&"x".repeat(80));
+        search_type('y');
+        assert!(matches!(search_poll(), Some(Search::Typing(t)) if t.len() == SEARCH_MAX));
+        search_cancel();
+        assert_eq!(search_poll(), Some(Search::Cancelled));
+        search_type('z');
+        assert_eq!(search_poll(), None);
+    }
 
     #[test]
     fn the_radar_is_up_while_set() {

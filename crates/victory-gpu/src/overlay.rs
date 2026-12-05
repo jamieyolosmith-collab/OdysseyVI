@@ -1152,7 +1152,9 @@ mod chat_keys {
             }
             return 1;
         }
-        if !victory_core::chat::is_typing() {
+        // 1.1.3B53: the trainer menu's search line takes the keys the same way, before the chat.
+        let search = victory_core::menu::search_is_typing();
+        if !search && !victory_core::chat::is_typing() {
             // T opens the typing line: only in the game, in a room, with no Alt or Ctrl.
             if down && vk == VK_T && victory_core::chat::enabled() && super::ours_in_front() && wparam == WM_KEYDOWN as usize {
                 // SAFETY: a plain query.
@@ -1166,7 +1168,11 @@ mod chat_keys {
         }
         // Typing: every key is ours, but only while the game is in front (never anyone else's keys).
         if !super::ours_in_front() {
-            victory_core::chat::close();
+            if search {
+                victory_core::menu::search_cancel();
+            } else {
+                victory_core::chat::close();
+            }
             return pass();
         }
         if down {
@@ -1178,6 +1184,9 @@ mod chat_keys {
                 return 1;
             }
             match key_of(vk) {
+                Key::Send if search => victory_core::menu::search_submit(),
+                Key::Cancel if search => victory_core::menu::search_cancel(),
+                Key::Back if search => victory_core::menu::search_back(),
                 Key::Send => {
                     victory_core::chat::submit();
                 }
@@ -1198,7 +1207,11 @@ mod chat_keys {
                     let n = unsafe { ToUnicode(vk, k.scanCode, state.as_ptr(), out.as_mut_ptr(), out.len() as i32, 4) };
                     if n > 0 {
                         for ch in char::decode_utf16(out[..n as usize].iter().copied()).flatten() {
-                            victory_core::chat::type_char(ch);
+                            if search {
+                                victory_core::menu::search_type(ch);
+                            } else {
+                                victory_core::chat::type_char(ch);
+                            }
                         }
                     }
                 }

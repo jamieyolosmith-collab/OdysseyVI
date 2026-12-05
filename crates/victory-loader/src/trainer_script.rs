@@ -395,6 +395,8 @@ pub(super) enum Act {
     BringOther,
     /// Metres forward and up from where the player (or their vehicle) is.
     Step(i8, i8),
+    /// OdysseyVI 1.1.3B53: the named place of that number in [`super::locations::PLACES`].
+    GoPlace(u16),
     /// The saved spot of that number (from 0) in `saved-spots.txt`.
     GoSpot(u16),
     LaunchUp,
@@ -772,7 +774,8 @@ struct Work {
     god_was: bool,
     last_slow: Option<Instant>,
     /// A waypoint being gone to: where, and until when the ground is waited for.
-    waypoint: Option<(V3, Instant)>,
+    /// Where to land once the ground is in, until when, and its name (1.1.3B53: named places too).
+    waypoint: Option<(V3, Instant, String)>,
     /// A spawned vehicle to get into: its model and the frames left to find it.
     get_in: Option<(u64, u32)>,
     jumping: bool,
@@ -854,6 +857,8 @@ fn frame_work() {
     spawn::transform_frame(me);
     spawn::far_cars_frame(me);
     spawn::net::frame(me);
+    // OdysseyVI 1.1.3B53: pinned statuses, freeze everyone, riot.
+    spawn::story::frame(me);
     spawn::run_jobs();
 }
 
@@ -870,10 +875,22 @@ fn run(act: Act, me: Thing, w: &mut Work) -> String {
             }
             let to = from_cells(&call(id::WAYPOINT, &[]));
             // High up first, then onto the ground once its collision is in (a few frames to seconds).
-            w.waypoint = Some((to, Instant::now() + Duration::from_secs(4)));
+            w.waypoint = Some((to, Instant::now() + Duration::from_secs(4), "the waypoint".into()));
             put(mover(me), v3(to.x, to.y, 800.0));
             format!("Going to the waypoint ({:.0}, {:.0})…", to.x, to.y)
         }
+        // OdysseyVI 1.1.3B53: a named place: as the waypoint, onto the ground once it's in (its height
+        // when known and the ground doesn't load).
+        Act::GoPlace(n) => match super::locations::PLACES.get(usize::from(n)) {
+            Some(&(name, _, _, _, x, y, z, _)) => {
+                let to = v3(x, y, z);
+                w.waypoint = Some((to, Instant::now() + Duration::from_secs(5), name.to_string()));
+                put(mover(me), v3(x, y, 800.0));
+                log(&format!("script: going to {name} ({x:.0}, {y:.0})"));
+                format!("Going to {name}…")
+            }
+            None => "Not a place".into(),
+        },
         Act::NearestVehicle => {
             let [p0, p1] = cells(position(me));
             let v = thing(call(id::CLOSEST_VEHICLE, &[p0, p1, f(50.0), 0, i(70)]));
@@ -1093,21 +1110,21 @@ fn every_frame(me: Thing, w: &mut Work) {
             set_f(id::POWER, v, POWER[power].1);
         }
     }
-    if let Some((to, until)) = w.waypoint {
+    if let Some((to, until, name)) = w.waypoint.clone() {
         let m = mover(me);
         let [p0, p1] = cells(v3(to.x, to.y, 800.0));
         call(id::LOAD_GROUND_AT, &[p0, p1]);
         if let Some(z) = ground(to) {
             put(m, v3(to.x, to.y, z + 1.0));
             w.waypoint = None;
-            set_status("Teleported to the waypoint");
-            log("script: teleported to the waypoint");
+            set_status(&format!("Teleported to {name}"));
+            log(&format!("script: teleported to {name}"));
         } else if Instant::now() > until {
             if to.z > 1.0 {
                 put(m, v3(to.x, to.y, to.z + 1.0));
             }
             w.waypoint = None;
-            set_status("The ground didn't load in time: placed at the waypoint's height");
+            set_status(&format!("The ground didn't load in time: placed at {name}'s height"));
         } else {
             put(m, v3(to.x, to.y, 800.0));
         }

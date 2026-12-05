@@ -34,6 +34,9 @@ use super::super::{anims, people, weapons};
 // OdysseyVI 1.1.3B46: multiplayer (the other players drawn as people, made as jobs here).
 #[path = "trainer_net.rs"]
 pub(crate) mod net;
+// OdysseyVI 1.1.3B53: relationship and criminal status, freeze everyone and riot, the wardrobe.
+#[path = "trainer_story.rs"]
+pub(crate) mod story;
 use super::{
     Thing, V3, b, call, cells, f, float, i, int, is, log, me, offset, position, put, read_bytes, read_u32,
     set, set_f, set_status, thing, v3, vehicle_of, with, yes,
@@ -156,6 +159,14 @@ pub(crate) enum Job {
     AvatarWeapon(u16),
     /// OdysseyVI 1.1.3B51: make the next thing another player spawned.
     RemoteSpawn,
+    /// OdysseyVI 1.1.3B53: the wardrobe: read it, put a piece on (true) or off, take everything off, save
+    /// what's worn as outfit 1-3, change into outfit 0-3, back to the story outfit.
+    WardrobeRead,
+    Wear(u32, bool),
+    TakeOffAll,
+    SaveOutfit(u8),
+    WearOutfit(u8),
+    StoryOutfit,
 }
 
 static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
@@ -1366,12 +1377,18 @@ fn run(job: Job) -> String {
         Job::AvatarVehicle(n) => net::make_avatar_vehicle(n),
         Job::AvatarWeapon(n) => net::arm_avatar(n),
         Job::RemoteSpawn => net::make_remote_spawn(),
+        Job::WardrobeRead => story::read_job(),
+        Job::Wear(item, on) => story::wear_job(item, on),
+        Job::TakeOffAll => story::take_off_all_job(),
+        Job::SaveOutfit(n) => story::save_outfit_job(n),
+        Job::WearOutfit(n) => story::wear_outfit_job(n),
+        Job::StoryOutfit => story::story_outfit_job(),
     }
 }
 
 /// Every command number here is a known one (for the hook's check).
 pub(super) fn all_ids() -> Vec<u64> {
-    id::ALL.iter().chain(net::IDS.iter()).copied().collect()
+    id::ALL.iter().chain(net::IDS.iter()).chain(story::ids().iter()).copied().collect()
 }
 
 #[cfg(test)]

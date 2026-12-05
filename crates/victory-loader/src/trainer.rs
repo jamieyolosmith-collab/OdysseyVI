@@ -66,6 +66,11 @@ mod people;
 mod weapons;
 #[path = "trainer_anims.rs"]
 mod anims;
+// OdysseyVI 1.1.3B53: named places (gtadb's landmarks, through Kerosene), and the wardrobe's catalog (Kerosene's).
+#[path = "trainer_locations.rs"]
+mod locations;
+#[path = "trainer_wardrobe.rs"]
+mod wardrobe;
 
 /// The switch that turns the trainer on (`=1`).
 pub const ENV: &str = "VICTORY_TRAINER";
@@ -2088,6 +2093,22 @@ enum Page {
     SpotGroup(usize),
     /// OdysseyVI 1.1.3B46: multiplayer.
     Multiplayer,
+    /// OdysseyVI 1.1.3B53: the named places: by region, a region's districts, a district's places, all of
+    /// them (to search), the nearest.
+    Places,
+    PlaceRegion(u8),
+    PlaceDistrict(u16),
+    PlacesAll,
+    PlacesNear,
+    /// OdysseyVI 1.1.3B53: every vehicle in the game, A to Z (to search).
+    EveryVehicle,
+    /// OdysseyVI 1.1.3B53: the wardrobe: its page, clothing (0) or hair and body (1), one category, what's on,
+    /// the saved outfits.
+    Wardrobe,
+    WardrobeGroup(u8),
+    WardrobeCat(u8),
+    Wearing,
+    Outfits,
 }
 
 /// What a menu row does when picked.
@@ -2127,6 +2148,15 @@ enum Pick {
     ShareWorld,
     /// OdysseyVI 1.1.3B49: names over the other players, on or off.
     ShowNames,
+    /// OdysseyVI 1.1.3B53: search this page (type to filter), or show it all again.
+    Search,
+    ClearSearch,
+    /// OdysseyVI 1.1.3B53: the story statuses' next pins, and the crowd's switches.
+    Relationship,
+    Criminal,
+    FreezeAll,
+    Riot,
+    RiotMe,
     /// OdysseyVI 1.1.3B51: the radar, the others' shots hurting, and spawns shared, on or off.
     ShowRadar,
     CanBeHurt,
@@ -2180,8 +2210,13 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Bring the other character here", act(script::Act::BringOther));
             add("Show position and speed (menu closed)", hold(script::Held::ShowHud));
             add("Save this spot (saved-spots.txt)", (String::new(), Pick::SaveSpot));
+            // OdysseyVI 1.1.3B53: from GHST Trainer (VIper's) and Kerosene.
+            add("Relationship (Jason and Lucia)", (script::spawn::story::relationship().to_string(), Pick::Relationship));
+            add("Criminal status", (script::spawn::story::criminal().to_string(), Pick::Criminal));
+            add("Wardrobe (experimental)", go(Page::Wardrobe));
         }
         Page::Teleport => {
+            add(&format!("Places ({})", locations::PLACES.len()), go(Page::Places));
             add("To the map waypoint", act(script::Act::Waypoint));
             add("Into the nearest vehicle", act(script::Act::NearestVehicle));
             add("To the other character", act(script::Act::ToOther));
@@ -2325,6 +2360,114 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
                 add(&name, (value.to_string(), Pick::Job(job)));
             }
         }
+        Page::Places => {
+            add("Search every place", go(Page::PlacesAll));
+            add("Nearest to me", go(Page::PlacesNear));
+            for (r, region) in locations::REGIONS.iter().enumerate() {
+                let n = locations::PLACES.iter().filter(|p| usize::from(locations::DISTRICTS[usize::from(p.2)].0) == r).count();
+                add(region, (format!("{n}  ›"), Pick::Open(Page::PlaceRegion(r as u8))));
+            }
+        }
+        Page::PlaceRegion(r) => {
+            for (d, (region, district)) in locations::DISTRICTS.iter().enumerate() {
+                if *region == r {
+                    let n = locations::PLACES.iter().filter(|p| usize::from(p.2) == d).count();
+                    add(district, (format!("{n}  ›"), Pick::Open(Page::PlaceDistrict(d as u16))));
+                }
+            }
+        }
+        Page::PlaceDistrict(d) => {
+            for (n, p) in locations::PLACES.iter().enumerate() {
+                if p.2 == d {
+                    add(p.0, (place_note(p), Pick::Script(script::Act::GoPlace(n as u16))));
+                }
+            }
+        }
+        Page::PlacesAll => {
+            for (n, p) in locations::PLACES.iter().enumerate() {
+                add(&format!("{}, {}", p.0, p.1), (place_note(p), Pick::Script(script::Act::GoPlace(n as u16))));
+            }
+        }
+        Page::PlacesNear => match GAME.get().and_then(Game::position) {
+            Some((x, y, _)) => {
+                for (n, d) in nearest_places(x, y, 30) {
+                    let p = &locations::PLACES[n];
+                    add(&format!("{}, {}", p.0, p.1), (format!("{d:.0} m"), Pick::Script(script::Act::GoPlace(n as u16))));
+                }
+            }
+            None => add("Where you are isn't readable yet", (String::new(), Pick::Nothing)),
+        },
+        Page::EveryVehicle => {
+            let mut all: Vec<(bool, String, u64)> =
+                all_vehicles().iter().map(|v| (vehicle_entry(v.hash).is_none(), vehicle_name(v.hash), v.hash)).collect();
+            if all.is_empty() {
+                // Not read from the game yet: the named ones.
+                all = vehicles::VEHICLES.iter().map(|v| (false, v.2.to_string(), v.0)).collect();
+            }
+            all.sort_by(|a, b| (a.0, a.1.trim_start_matches('\'').to_ascii_lowercase()).cmp(&(b.0, b.1.trim_start_matches('\'').to_ascii_lowercase())));
+            for (_, name, hash) in all {
+                add(&name, ("Spawn".to_string(), Pick::Ask(Request::Model(hash))));
+            }
+        }
+        Page::Wardrobe => {
+            match script::spawn::story::wardrobe() {
+                None => add("Reading the wardrobe…", (String::new(), Pick::Nothing)),
+                Some(w) if !w.why.is_empty() => add("Not available", (w.why.clone(), Pick::Nothing)),
+                Some(w) => {
+                    let worn = w.pieces.iter().filter(|p| p.worn && script::spawn::story::item_info(p.item).is_some()).count();
+                    add("Whose", (if w.jason { "Jason" } else { "Lucia" }.to_string(), Pick::Nothing));
+                    add("Wearing now", (format!("{worn}  ›"), Pick::Open(Page::Wearing)));
+                    add("Clothing", go(Page::WardrobeGroup(0)));
+                    add("Hair and body", go(Page::WardrobeGroup(1)));
+                    add("Outfits", go(Page::Outfits));
+                    add("Take off everything", (String::new(), Pick::Job(script::spawn::Job::TakeOffAll)));
+                }
+            }
+            add("Back to the story outfit", (String::new(), Pick::Job(script::spawn::Job::StoryOutfit)));
+            add("Read the wardrobe again", (String::new(), Pick::Job(script::spawn::Job::WardrobeRead)));
+            add("Each change makes your character again", (String::new(), Pick::Nothing));
+        }
+        Page::WardrobeGroup(g) => {
+            let owned = wardrobe_owned();
+            let mut any = false;
+            for (c, (name, group)) in wardrobe::CATEGORIES.iter().enumerate() {
+                let n = owned.iter().filter(|o| o.2 == c).count();
+                if *group == g && n > 0 {
+                    any = true;
+                    add(name, (format!("{n}  ›"), Pick::Open(Page::WardrobeCat(c as u8))));
+                }
+            }
+            if !any {
+                add("Nothing owned here (or not read yet)", (String::new(), Pick::Nothing));
+            }
+        }
+        Page::WardrobeCat(c) => {
+            for (item, worn, cat, name) in wardrobe_owned() {
+                if cat == usize::from(c) {
+                    let value = if worn { "Wearing" } else { "Put on" };
+                    add(&name, (value.to_string(), Pick::Job(script::spawn::Job::Wear(item, !worn))));
+                }
+            }
+        }
+        Page::Wearing => {
+            for (item, _, cat, name) in wardrobe_owned().into_iter().filter(|o| o.1) {
+                let group = wardrobe::CATEGORIES.get(cat).map_or("", |c| c.0);
+                add(&name, (format!("{group}  Take off"), Pick::Job(script::spawn::Job::Wear(item, false))));
+            }
+        }
+        Page::Outfits => {
+            let jason = script::spawn::story::wardrobe().is_none_or(|w| w.jason);
+            let saved = script::spawn::story::saved_outfits(jason);
+            let first = if saved[0] { "Wear" } else { "Not saved" };
+            add("The first look (kept with the first save)", (first.to_string(), Pick::Job(script::spawn::Job::WearOutfit(0))));
+            for n in 1..=3u8 {
+                let state = if saved[usize::from(n)] { "Wear" } else { "Empty" };
+                add(&format!("Outfit {n}"), (state.to_string(), Pick::Job(script::spawn::Job::WearOutfit(n))));
+            }
+            for n in 1..=3u8 {
+                add(&format!("Save what I'm wearing as outfit {n}"), (String::new(), Pick::Job(script::spawn::Job::SaveOutfit(n))));
+            }
+        }
         Page::Multiplayer => {
             let (status, name, server) = script::spawn::net::summary();
             add("Status", (status, Pick::Nothing));
@@ -2396,6 +2539,7 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             // OdysseyVI 1.1.3B43: the vehicle the player is in, every named vehicle by class, and getting in.
             add("This vehicle", go(Page::ThisVehicle));
             add("Every vehicle by class (by name)", go(Page::Classes));
+            add("Every vehicle, A to Z (search)", go(Page::EveryVehicle));
             add("Get in after spawning", hold(script::Held::GetInSpawned));
             // Of the title's nine vehicle cheats only the last one's model is in this build (the other eight's
             // aren't registered, so the title's own cheat can't make them either).
@@ -2455,6 +2599,10 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Start over", (String::new(), Pick::MoneyReset));
         }
         Page::World => {
+            // OdysseyVI 1.1.3B53: from Kerosene.
+            add("Freeze everyone around (80 m)", (on(script::spawn::story::freeze_all()), Pick::FreezeAll));
+            add("Riot (everyone within 60 m fights)", (on(script::spawn::story::riot()), Pick::Riot));
+            add("The riot includes me", (on(script::spawn::story::riot_me()), Pick::RiotMe));
             add("Next weather", (String::new(), Pick::Ask(Request::Cheat(CHEAT_WEATHER))));
             add("Weather back to normal", (String::new(), Pick::Ask(Request::WeatherFree)));
             add("Time +1 hour", (String::new(), Pick::Ask(Request::Hours(1))));
@@ -2498,7 +2646,7 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Count the cars around me (to 400 m)", (String::new(), Pick::Job(script::spawn::Job::FindFarCars)));
         }
     }
-    out
+    with_search(page, out)
 }
 
 /// OdysseyVI 1.1.3B44: a saved spot's category, for one named "Category|Name".
@@ -2516,6 +2664,93 @@ fn spot_groups(spots: &[(String, script::V3)]) -> Vec<String> {
             out.push(g.to_string());
         }
     }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// OdysseyVI 1.1.3B53: search on long pages, named places, the wardrobe's rows.
+
+/// The page being searched and what's typed (or kept) for it.
+static SEARCH: Mutex<Option<(Page, String)>> = Mutex::new(None);
+
+/// Pages long enough to search.
+fn searchable(page: Page) -> bool {
+    matches!(
+        page,
+        Page::Class(_)
+            | Page::VehicleKind(_)
+            | Page::EveryVehicle
+            | Page::PeopleIn(..)
+            | Page::WeaponGroup(_)
+            | Page::AnimGroup(_)
+            | Page::Spots
+            | Page::SpotGroup(_)
+            | Page::PlaceDistrict(_)
+            | Page::PlacesAll
+            | Page::WardrobeCat(_)
+    )
+}
+
+/// The search for `page`, if it's the one being searched.
+fn search_for(page: Page) -> Option<String> {
+    SEARCH.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|s| s.0 == page).map(|s| s.1.clone())
+}
+
+/// Whether a row's label matches a search: every word of it, in any order, any case.
+pub(crate) fn matches_search(label: &str, search: &str) -> bool {
+    let label = label.to_lowercase();
+    search.split_whitespace().all(|w| label.contains(&w.to_lowercase()))
+}
+
+/// A searchable page's rows: "Search…" first, then the rows that match what's typed (all of them when nothing
+/// is).
+fn with_search(page: Page, rows: Vec<(String, String, Pick)>) -> Vec<(String, String, Pick)> {
+    if !searchable(page) {
+        return rows;
+    }
+    let search = search_for(page).filter(|s| !s.trim().is_empty());
+    let mut out = Vec::with_capacity(rows.len() + 2);
+    match &search {
+        Some(s) => {
+            let found: Vec<(String, String, Pick)> = rows.into_iter().filter(|r| matches_search(&r.0, s)).collect();
+            out.push((format!("Search: {s}"), format!("{} found", found.len()), Pick::Search));
+            out.push(("Show them all".to_string(), String::new(), Pick::ClearSearch));
+            out.extend(found);
+        }
+        None => {
+            out.push(("Search… (type, then Enter)".to_string(), format!("{}", rows.len()), Pick::Search));
+            out.extend(rows);
+        }
+    }
+    out
+}
+
+/// A place's note in the menu: its kind, and when it's in doubt (closed, demolished...).
+fn place_note(p: &(&str, &str, u16, u8, f32, f32, f32, u8)) -> String {
+    let kind = locations::CATEGORIES.get(usize::from(p.3)).copied().unwrap_or("");
+    let flags: Vec<&str> =
+        locations::FLAG_NAMES.iter().enumerate().filter(|(n, _)| *n > 0 && p.7 & (1 << n) != 0).map(|(_, f)| *f).collect();
+    if flags.is_empty() { kind.to_string() } else { format!("{kind} ({})", flags.join(", ")) }
+}
+
+/// The places nearest to (x, y): their numbers and how far, nearest first.
+pub(crate) fn nearest_places(x: f32, y: f32, n: usize) -> Vec<(usize, f32)> {
+    let mut all: Vec<(usize, f32)> =
+        locations::PLACES.iter().enumerate().map(|(i, p)| (i, ((p.4 - x).powi(2) + (p.5 - y).powi(2)).sqrt())).collect();
+    all.sort_by(|a, b| a.1.total_cmp(&b.1));
+    all.truncate(n);
+    all
+}
+
+/// The wardrobe's pieces as last read that the catalog names: item, worn, category, name; by name.
+fn wardrobe_owned() -> Vec<(u32, bool, usize, String)> {
+    let Some(w) = script::spawn::story::wardrobe() else { return Vec::new() };
+    let mut out: Vec<(u32, bool, usize, String)> = w
+        .pieces
+        .iter()
+        .filter_map(|p| script::spawn::story::item_info(p.item).map(|(name, cat)| (p.item, p.worn, cat, name)))
+        .collect();
+    out.sort_by(|a, b| a.3.to_lowercase().cmp(&b.3.to_lowercase()));
     out
 }
 
@@ -2549,10 +2784,24 @@ fn title(page: Page) -> String {
         Page::Animations => "Animations".into(),
         Page::AnimGroup(n) => anims::GROUPS.get(n).copied().unwrap_or("Animations").into(),
         Page::SpotGroup(n) => spot_groups(&script::spots()).into_iter().nth(n).unwrap_or_else(|| "Saved spots".into()),
+        Page::Places => "Places".into(),
+        Page::PlaceRegion(r) => locations::REGIONS.get(usize::from(r)).copied().unwrap_or("Places").into(),
+        Page::PlaceDistrict(d) => locations::DISTRICTS.get(usize::from(d)).map_or("Places", |d| d.1).into(),
+        Page::PlacesAll => "Every place".into(),
+        Page::PlacesNear => "Nearest places".into(),
+        Page::EveryVehicle => "Every vehicle".into(),
+        Page::Wardrobe => "Wardrobe".into(),
+        Page::WardrobeGroup(0) => "Clothing".into(),
+        Page::WardrobeGroup(_) => "Hair and body".into(),
+        Page::WardrobeCat(c) => wardrobe::CATEGORIES.get(usize::from(c)).map_or("Wardrobe", |c| c.0).into(),
+        Page::Wearing => "Wearing now".into(),
+        Page::Outfits => "Outfits".into(),
     }
 }
 
-const MENU_HINT: &str = "Num 8/2 move  ·  Num 5 pick  ·  Num 0 back  ·  Num * close";
+const MENU_HINT: &str = "Num 8/2 move  ·  Num 5 pick  ·  Num 0 back  ·  Num * close  ·  Pad: RB + left";
+/// OdysseyVI 1.1.3B53: while typing a search (the keyboard is the search's until Enter or Esc).
+const SEARCH_HINT: &str = "Type to search  ·  Enter keeps it  ·  Esc clears it";
 const TYPING_HINT: &str = "Type with Num 0-9  ·  Num + done  ·  Num - delete  ·  Num . cancel";
 
 /// The menu's state, kept on the hotkey thread.
@@ -2573,6 +2822,9 @@ struct Menu {
     hud_shown: bool,
     hud_last: Option<(std::time::Instant, (f32, f32, f32))>,
     hud_speed: f32,
+    /// OdysseyVI 1.1.3B53: the controller's buttons at the last look, and how long up or down is held.
+    pad_was: u32,
+    pad_held: u32,
 }
 
 impl Menu {
@@ -2583,10 +2835,14 @@ impl Menu {
     fn view(&self) -> victory_core::menu::View {
         let (page, selected) = self.page();
         let rows = rows(page);
+        let searching = victory_core::menu::search_is_typing();
         let (status, hint) = match &self.typing {
             Some((what, digits)) => (format!("{}: {digits}_", what.prompt()), TYPING_HINT.to_string()),
+            None if searching => (format!("Search: {}_", search_for(page).unwrap_or_default()), SEARCH_HINT.to_string()),
             None => (STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone(), MENU_HINT.to_string()),
         };
+        // The selection kept on the page when a search makes it shorter.
+        let selected = selected.min(rows.len().saturating_sub(1));
         victory_core::menu::View {
             title: title(page).to_string(),
             rows: rows.into_iter().map(|(label, value, _)| victory_core::menu::Row { label, value }).collect(),
@@ -2600,7 +2856,47 @@ impl Menu {
         let (page, selected) = self.page();
         let Some((label, _, pick)) = rows(page).into_iter().nth(selected) else { return };
         match pick {
-            Pick::Open(to) => self.stack.push((to, 0)),
+            Pick::Open(to) => {
+                // OdysseyVI 1.1.3B53: the wardrobe is read each time its page opens.
+                if to == Page::Wardrobe {
+                    script::spawn::post(script::spawn::Job::WardrobeRead);
+                }
+                self.stack.push((to, 0));
+            }
+            Pick::Search => {
+                let start = search_for(page).unwrap_or_default();
+                *SEARCH.lock().unwrap_or_else(|e| e.into_inner()) = Some((page, start.clone()));
+                victory_core::menu::search_open(&start);
+                if let Some(top) = self.stack.last_mut() {
+                    top.1 = 0;
+                }
+            }
+            Pick::ClearSearch => {
+                *SEARCH.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                if let Some(top) = self.stack.last_mut() {
+                    top.1 = 0;
+                }
+            }
+            Pick::Relationship => {
+                let now = script::spawn::story::next_relationship();
+                set_status(&format!("Relationship: {now}"));
+            }
+            Pick::Criminal => {
+                let now = script::spawn::story::next_criminal();
+                set_status(&format!("Criminal status: {now}"));
+            }
+            Pick::FreezeAll => {
+                let now = script::spawn::story::flip_freeze_all();
+                set_status(&format!("Freeze everyone around: {}", if now { "On" } else { "Off" }));
+            }
+            Pick::Riot => {
+                let now = script::spawn::story::flip_riot();
+                set_status(&format!("Riot: {}", if now { "On" } else { "Off" }));
+            }
+            Pick::RiotMe => {
+                let now = script::spawn::story::flip_riot_me();
+                set_status(&format!("The riot includes me: {}", if now { "On" } else { "Off" }));
+            }
             Pick::Ask(request) => {
                 log(&format!("menu: {label}: {request:?}"));
                 set_status(&format!("{label}…"));
@@ -2695,11 +2991,53 @@ impl Menu {
     }
 
     fn back(&mut self) {
+        // OdysseyVI 1.1.3B53: leaving a searched page drops its search.
+        let (page, _) = self.page();
+        let mut search = SEARCH.lock().unwrap_or_else(|e| e.into_inner());
+        if search.as_ref().is_some_and(|s| s.0 == page) {
+            *search = None;
+        }
+        drop(search);
         if self.stack.len() > 1 {
             self.stack.pop();
         } else {
             self.close();
         }
+    }
+
+    /// OdysseyVI 1.1.3B53: the menu on a controller (GHST Trainer's buttons): RB + d-pad left opens or closes it;
+    /// d-pad up and down move (held, they repeat), A or d-pad right picks, B or d-pad left goes back. While it's
+    /// open those buttons are the menu's, not the game's.
+    fn pad(&mut self, front: bool) {
+        use victory_core::menu::pad_button as pb;
+        let now = if front { victory_core::menu::pad() } else { 0 };
+        let was = self.pad_was;
+        let pressed = |bit: u32| now & bit != 0 && was & bit == 0;
+        if pressed(pb::LEFT) && now & pb::RIGHT_SHOULDER != 0 {
+            if self.open {
+                self.close();
+            } else {
+                self.open = true;
+                self.stack = vec![(Page::Main, 0)];
+            }
+        } else if self.open && !victory_core::menu::search_is_typing() {
+            if pressed(pb::UP) || pressed(pb::DOWN) {
+                self.pad_held = 0;
+                self.step(if pressed(pb::UP) { -1 } else { 1 });
+            } else if now & (pb::UP | pb::DOWN) != 0 {
+                self.pad_held += 1;
+                if self.pad_held >= 10 && self.pad_held % 3 == 1 {
+                    self.step(if now & pb::UP != 0 { -1 } else { 1 });
+                }
+            }
+            if pressed(pb::A) || pressed(pb::RIGHT) {
+                self.pick();
+            } else if pressed(pb::B) || pressed(pb::LEFT) {
+                self.back();
+            }
+        }
+        self.pad_was = now;
+        victory_core::menu::set_pad_owned(self.open && front);
     }
 
     fn close(&mut self) {
@@ -2720,6 +3058,43 @@ impl Menu {
 
     /// One look at the keys (every 40 ms); `front`: the game is in front.
     fn tick(&mut self, front: bool) {
+        // OdysseyVI 1.1.3B53: the search being typed filters its page as it's typed; Enter keeps it, Esc drops it.
+        if let Some(state) = victory_core::menu::search_poll() {
+            let mut search = SEARCH.lock().unwrap_or_else(|e| e.into_inner());
+            match state {
+                victory_core::menu::Search::Typing(text) => {
+                    if let Some(s) = search.as_mut() {
+                        if s.1 != text {
+                            s.1 = text;
+                            if let Some(top) = self.stack.last_mut() {
+                                top.1 = 0;
+                            }
+                        }
+                    }
+                }
+                victory_core::menu::Search::Done(text) => {
+                    if text.is_empty() {
+                        *search = None;
+                    } else if let Some(s) = search.as_mut() {
+                        s.1 = text;
+                    }
+                    // On the first match (below the search rows).
+                    if let Some(top) = self.stack.last_mut() {
+                        top.1 = if search.is_some() { 2 } else { 1 };
+                    }
+                }
+                victory_core::menu::Search::Cancelled => *search = None,
+            }
+        }
+        if victory_core::menu::search_is_typing() {
+            // The keyboard is the search's (the overlay takes it); Num * still closes the menu.
+            if !self.open {
+                victory_core::menu::search_cancel();
+            } else {
+                victory_core::menu::show(self.view());
+            }
+        }
+        self.pad(front);
         const STAR: u16 = 0x6A;
         const NUM: [u16; 6] = [0x68, 0x62, 0x65, 0x66, 0x64, 0x60]; // 8, 2, 5, 6, 4, 0
         let now = [
@@ -3661,6 +4036,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn searches_match_every_word_and_long_pages_get_a_search_row() {
+        assert!(matches_search("Vapid Aleutian", "aleu vap"));
+        assert!(!matches_search("Vapid Aleutian", "aleu dinka"));
+        assert!(matches_search("Anything", "  "));
+        let rows = vec![("Banshee".to_string(), String::new(), Pick::Nothing), ("Infernus".to_string(), String::new(), Pick::Nothing)];
+        let page = Page::Class(0);
+        *SEARCH.lock().unwrap() = None;
+        let all = with_search(page, rows.clone());
+        assert_eq!((all.len(), all[0].2), (3, Pick::Search));
+        *SEARCH.lock().unwrap() = Some((page, "inf".into()));
+        let found = with_search(page, rows.clone());
+        assert_eq!(found.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), vec!["Search: inf", "Show them all", "Infernus"]);
+        // Another page isn't filtered by it, and short pages get no search row.
+        assert_eq!(with_search(Page::Class(1), rows.clone()).len(), 3);
+        assert_eq!(with_search(Page::Player, rows).len(), 2);
+        *SEARCH.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn places_are_named_found_and_nearest_first() {
+        assert_eq!(locations::PLACES.len(), 1414);
+        assert!(locations::PLACES.iter().all(|p| usize::from(p.2) < locations::DISTRICTS.len() && usize::from(p.3) < locations::CATEGORIES.len()));
+        assert!(locations::DISTRICTS.iter().all(|d| usize::from(d.0) < locations::REGIONS.len()));
+        let (x, y) = (locations::PLACES[100].4, locations::PLACES[100].5);
+        let near = nearest_places(x, y, 5);
+        assert_eq!(near.len(), 5);
+        assert!(near[0].1 < 0.01 && near.windows(2).all(|w| w[0].1 <= w[1].1));
+        assert!(rows(Page::Places).len() == 2 + locations::REGIONS.len());
+        let district_rows: usize = (0..locations::DISTRICTS.len()).map(|d| rows(Page::PlaceDistrict(d as u16)).len() - 1).sum();
+        assert_eq!(district_rows, 1414);
+    }
+
+    #[test]
     fn the_menu_opens_moves_picks_and_closes() {
         let mut m = Menu { open: true, stack: vec![(Page::Main, 0)], ..Menu::default() };
         m.step(-1);
@@ -3708,9 +4116,11 @@ mod tests {
         }
         // 1.1.3B43: every class has its vehicles, and a class page spawns them by their model keys.
         for (n, class) in vehicles::CLASSES.iter().enumerate() {
+            // 1.1.3B53: after the search row.
             let r = rows(Page::Class(n));
-            assert_eq!(r.len(), vehicles::VEHICLES.iter().filter(|v| v.3 == *class).count(), "{class}");
-            assert!(r.iter().all(|(_, _, pick)| matches!(pick, Pick::Ask(Request::Model(_)))));
+            assert_eq!(r[0].2, Pick::Search);
+            assert_eq!(r.len() - 1, vehicles::VEHICLES.iter().filter(|v| v.3 == *class).count(), "{class}");
+            assert!(r[1..].iter().all(|(_, _, pick)| matches!(pick, Pick::Ask(Request::Model(_)))));
         }
         assert_eq!(rows(Page::Main)[1].0, "Teleport");
     }

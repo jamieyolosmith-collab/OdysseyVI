@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B52",
+    version: "1.1.3B53",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -151,8 +151,10 @@ window.STR = {
       ["Num 8 / Num 2", "Move up and down (hold to keep moving)"],
       ["Num 5 or Num 6", "Pick"],
       ["Num 0 or Num 4", "Back (closes the menu on the first page)"],
+      ["Controller: RB + d-pad left", "Open or close the menu; d-pad to move, A to pick, B to go back"],
+      ["Search… row", "On long lists: pick it and type to narrow the list (Enter keeps it, Esc clears it)"],
     ],
-    menuWhat: "In it: Player (position, god mode, heal, never wanted, police or everyone ignore you, invisible, stamina, run speed, super jump, position and speed on screen), Teleport (map waypoint, nearest vehicle, the other character, forward/up/down, fly through anything, free camera, saved spots by category), Vehicles (every vehicle by its name and class, get in after spawning, and This vehicle), Weapons (give any weapon by its name, every weapon, fill ammo, endless ammo, explosive bullets, one-shot kills), People and bodyguards (spawn any of 2,300 people, become one, become the nearest person, switch to the other character, back to your character, hire up to 7 bodyguards), Animations (1,400 of the game's own: sit, lean, dance, smoke...), World (weather, time, game speed, traffic and pedestrians, gravity, clear the area), Money, Script hook, and Experimental.",
+    menuWhat: "In it: Player (position, god mode, heal, never wanted, police or everyone ignore you, invisible, stamina, run speed, super jump, position and speed on screen, relationship and criminal status, wardrobe), Teleport (1,414 named places by region, nearest or by search, map waypoint, nearest vehicle, the other character, forward/up/down, fly through anything, free camera, saved spots by category), Vehicles (every vehicle by its name and class, get in after spawning, and This vehicle), Weapons (give any weapon by its name, every weapon, fill ammo, endless ammo, explosive bullets, one-shot kills), People and bodyguards (spawn any of 2,300 people, become one, become the nearest person, switch to the other character, back to your character, hire up to 7 bodyguards), Animations (1,400 of the game's own: sit, lean, dance, smoke...), World (freeze everyone around, riot, weather, time, game speed, traffic and pedestrians, gravity, clear the area), Money, Script hook, and Experimental.",
     noTraffic: ["No traffic", "No new cars driving around, from the moment the game starts (needs the trainer on).", "The trainer stops the game's vehicle maker for everything but its own spawns, so no new traffic or parked cars appear (cars already there stay until they're out of sight). A mission that needs a car may not get one while this is on: turn it off for missions. Takes effect the next time the game starts."],
     noPeople: ["No pedestrians", "Not working yet: the game's pedestrian maker hasn't been found (the next betas are on it).", "The game doesn't use the people density this switch answers, so pedestrians still spawn. Takes effect the next time the game starts."],
     record: ["Record script commands", "Logs which script commands the game calls and with what values (script-calls.txt in the trainer folder), so their names can be worked out. Ctrl+F10 in game drops a numbered marker: note what just happened. For test sessions only.", "Adds a small check to every script command call, so leave it off for normal play. Takes effect the next time the game starts."],

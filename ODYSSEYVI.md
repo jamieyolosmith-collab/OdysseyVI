@@ -1,3 +1,30 @@
+# OdysseyVI 1.1.3B53 (beta)
+
+- **1,414 named places to teleport to.** Teleport → Places: by region and district (Vice City, Vice
+  Beach, the Keys, the towns, the counties), "Nearest to me", or search them all. You land on the ground
+  there. The positions are the community's map markers (GTA VI Landmarks Data, through Kerosene), so a
+  few may be a little off.
+- **Search long lists by typing.** Every long page has a **Search…** row first: vehicles by class and A to
+  Z, people, weapons, animations, places, saved spots and the wardrobe. Pick it and type. The list narrows
+  as you type, matching every word in any order. Enter keeps the search, Esc clears it. While you type,
+  the keyboard goes only to the search, never the game.
+- **Every vehicle, A to Z.** Vehicles → "Every vehicle, A to Z (search)" lists every vehicle model the game
+  has, named ones first, all in one list to search.
+- **The menu on a controller.** RB + d-pad left opens and closes it. D-pad up and down move (hold to
+  scroll), A or d-pad right picks, B or d-pad left goes back. While the menu is open, those buttons are
+  the menu's only.
+- **Relationship and criminal status** (Player page). Pin Jason and Lucia's relationship (1/4 Running on
+  empty to 4/4 Hot together) and their criminal profile (Psycho, Violent, Hardened, Professional), or leave
+  it to the story. A pin is set again every two seconds. The story can lock the relationship at times; the
+  menu says when.
+- **Wardrobe (experimental)** (Player page): what Jason or Lucia owns and wears, by category, from the
+  game's own wardrobe. Put pieces on, take them off, take everything off, save up to three outfits and
+  change back, or go back to the story outfit. Each change makes your character again in place so the
+  new look shows; if that can't be done, the change stays in the wardrobe and shows after a reload.
+- **Freeze everyone around** and **Riot** (World page). Freeze holds every person and vehicle within
+  80 m still and lets them go when switched off. Riot arms everyone within 60 m and sets them on each
+  other; "The riot includes me" adds you as a target.
+
 # OdysseyVI 1.1.3B52 (beta)
 
 - **Server list.** The launcher has a new **Multiplayer** page listing every OdysseyVI server running,

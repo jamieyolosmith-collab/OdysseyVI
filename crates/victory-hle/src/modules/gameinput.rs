@@ -1625,7 +1625,15 @@ mod host {
                     super::dualsense::pads,
                 );
             }
+            if slot == 0 {
+                // OdysseyVI 1.1.3B53: the controller's buttons, for the trainer's menu.
+                victory_core::menu::set_pad(self.pads.iter().flatten().fold(0, |all, p| all | p.buttons));
+            }
             let mut pad = self.pads[slot]?;
+            // OdysseyVI 1.1.3B53: while the trainer's menu has the controller, its buttons are the menu's.
+            if victory_core::menu::pad_owned() {
+                pad.buttons &= !victory_core::menu::pad_button::MENU_USES;
+            }
             // A button tapped between two of the title's looks stays down
             // until it has looked.
             let down: Vec<u32> = (0..32).filter(|bit| pad.buttons & (1 << bit) != 0).collect();
@@ -1998,6 +2006,13 @@ mod tests {
     use crate::HostPolicy;
     use victory_loader::Provenance;
     use victory_pe::ImportSymbol;
+
+    #[test]
+    fn the_trainer_menu_numbers_buttons_as_the_game_does() {
+        use victory_core::menu::pad_button as p;
+        assert_eq!((p::MENU, p::VIEW, p::A, p::B, p::X, p::Y), (MENU, VIEW, A, B, X, Y));
+        assert_eq!((p::UP, p::DOWN, p::LEFT, p::RIGHT, p::LEFT_SHOULDER, p::RIGHT_SHOULDER), (UP, DOWN, LEFT, RIGHT, LEFT_SHOULDER, RIGHT_SHOULDER));
+    }
 
     #[derive(Default)]
     struct FakeHost {

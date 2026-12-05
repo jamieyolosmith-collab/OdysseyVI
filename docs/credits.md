@@ -173,6 +173,16 @@ and `crates/victory-loader/src/trainer_vehicles.rs`.
   `src/spawn.cpp` and `docs/SPAWNING.md`), and running jobs on a fiber.
 - **MandyMenu** by Tsuremen, <https://github.com/tsuremen2/MandyMenu>, GPL-3.0-or-later: the model
   name hash (MurmurHash3 x64-128), used to check every vehicle's key.
+- **Kerosene, more (OdysseyVI 1.1.3B53)**: its named places (`data/locations.txt`, kept as data in
+  `trainer_locations.rs`), its wardrobe catalog (`src/wardrobe_catalog.inc`, from the game's item catalog
+  and text, kept as data in `trainer_wardrobe.rs`), and how its wardrobe, freeze-everyone and riot work
+  (`trainer_story.rs`).
+- **GTA VI Landmarks Data** by gtadb.org and contributors, <https://map.gtadb.org>, CC BY 4.0
+  (<https://creativecommons.org/licenses/by/4.0/>): the 1,414 named places' positions, through Kerosene,
+  which reformatted them and added regions and categories. OdysseyVI made no further changes to them.
+- **GHST Trainer, more (OdysseyVI 1.1.3B53)**: how relationship and criminal status are set (its port of
+  VIper's `story` rows: the commands, the criminal tiers and the score search), in `trainer_story.rs`; and
+  its controller buttons for the menu (RB + d-pad left).
 
 The MIT licences' text: Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal in the Software without
