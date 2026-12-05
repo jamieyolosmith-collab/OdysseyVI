@@ -1,4 +1,4 @@
-# OdysseyVI multiplayer (1.1.3B46, walking and driving from 1.1.3B47)
+# OdysseyVI multiplayer (1.1.3B46, walking and driving from 1.1.3B47, shared time from 1.1.3B49)
 
 Friends play in the same world: each runs the game with the trainer, everyone joins the same **room**
 on the same **server**, and each sees the others as people where they really are.
@@ -17,26 +17,38 @@ It only links OdysseyVI players to a server you run. The game's own online servi
   (up to 16 players each), passes each player's character on at once to the rest of their room, and sends
   the room's player list every second. It drops a player it hasn't heard from for 10 seconds.
 - **Messages:** `crates/victory-loader/src/mp_proto.rs`. The server includes this same file, so both
-  sides always agree. Each datagram is `"OVMP"`, the protocol version (1), the kind, then the body. A
+  sides always agree. Each datagram is `"OVMP"`, the protocol version (3 since 1.1.3B49), the kind, then the body. A
   server and a trainer of different versions ignore each other.
 - **Trainer:** `crates/victory-loader/src/trainer_net.rs`. When the launcher sets a server, a thread
   joins the room and sends your character 20 times a second: position, heading, velocity, model,
-  vehicle and seat, and in a vehicle the vehicle's place and tilt. Each other player's person is made
+  vehicle and seat, in a vehicle the vehicle's place and tilt, and (1.1.3B49) the time of day and the
+  weather. Each other player's person is made
   once, with the same "make a person" job the People page uses. Those people are kept unhurt and ignore
   the world.
-  - **On foot (1.1.3B47):** their person walks, runs or sprints to where they are, a little ahead along
-    their way, with the game's own "go straight to" task re-aimed five times a second. When they stop,
-    it stops and turns their way. More than 12 m off, it's put there at once.
+  - **On foot (1.1.3B47, reworked in 1.1.3B49):** their person walks, runs or sprints with the game's
+    own "go straight to" task. It's aimed well ahead along their way and sent again only when they turn
+    (the aim moves more than 3 m), change pace, or every 3 seconds. B47 re-sent it five times a second,
+    and each new task starts from standing, so people never moved. A pull each frame (about a fifth of
+    a second to close a gap, along the ground, keeping the task running) holds them on the spot. When
+    they stop, it stops and turns their way. More than 12 m off, it's put there at once.
   - **Driving (1.1.3B47):** a vehicle of their model is made (the same "make a vehicle" task ViceHook
     found), with their person at the wheel. Each frame it gets their velocity, plus a pull towards where
     it should be, and their tilt, so it drives, leans and turns its wheels. More than 15 m off, it's put
-    there at once.
+    there at once. From 1.1.3B49 the pull keeps the vehicle's own movement going, the person and vehicle
+    are shown again if the game hides them, and a vehicle that can't be made is retried every 5 seconds.
   - **Passengers:** a player in a passenger seat sits in their driver's vehicle, or in yours when they
     ride with you.
 - **Launcher:** Trainer page → Multiplayer: server, your name, room code. These become
   `VICTORY_MP_SERVER`, `VICTORY_MP_NAME` and `VICTORY_MP_ROOM` for the engine.
-- **In game:** Num * → Multiplayer shows the connection state, the delay and the room. Pick a player to
-  go to them.
+- **In game:** Num * → Multiplayer shows the connection state, the delay and the room, updates sent a
+  second and received from each player. Pick a player to go to them.
+- **Shared time and weather (1.1.3B49):** the room's host is the player with the lowest id (the first to
+  join who is still there). Once a second, each other player's clock is set to the host's if it's more
+  than 60 seconds off (either way round midnight), and the host's weather is applied each time it
+  changes. "Share time and weather" on the Multiplayer page turns this off for you.
+- **Log:** every 10 seconds, log.txt gets a "multiplayer:" line with the send rate and, for each player,
+  updates a second, how far they're drawn from where they are, and whether their legs move or their
+  vehicle is there.
 
 ## Running a server
 
@@ -108,11 +120,11 @@ odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--rooms 64] [--log FILE]
 ```
 
 The server and the trainers must be from versions with the same protocol: 1.1.3B47 moved to protocol
-2, so update the server along with everyone's OdysseyVI.
+2 and 1.1.3B49 to protocol 3, so update the server along with everyone's OdysseyVI.
 
 ## What comes next
 
 1. **Shooting and harm:** aiming and shooting shown, and damage passed on.
-2. **Shared world:** one player's time and weather for everyone, and what each spawns shown to all.
+2. **Shared world:** what each spawns shown to all (time and weather are shared from 1.1.3B49).
 3. **Vehicle details:** colours and damage, horn and lights.
 4. **Room passwords** and a server list, if there's a need.

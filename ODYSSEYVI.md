@@ -1,3 +1,24 @@
+# OdysseyVI 1.1.3B49 (beta)
+
+- **Multiplayer: the others really run around.** In B48 they stood still and then jumped to where you
+  were. The game's walk was being restarted five times a second, and a new walk starts from standing, so
+  they never got going. Now each walk is left to run, aimed ahead of where they're going. It's only sent
+  again when they turn, change pace or stop. A gentle pull each frame keeps them on the right spot
+  without stopping their legs.
+- **Their vehicles show.** Their car is checked twice a second and shown if the game left it hidden. Its
+  pull no longer stops the car's own movement. A vehicle that can't be made is tried again every five
+  seconds, and the log says why.
+- **Shared time and weather.** The first player in the room sets the time of day and the weather for
+  everyone. Anyone more than a minute off is put right, and a weather change is passed on. Turn it off on
+  the in-game Multiplayer page ("Share time and weather"). "Time and weather from" shows who sets it.
+- **The Multiplayer page shows how it's going:** how many updates you send a second, and how many you get
+  from each player.
+- **log.txt says what's happening every 10 seconds:** for each player, how many updates arrive a second,
+  how far their person is drawn from where they really are, and whether their legs are moving or their
+  vehicle is there. If anything still looks wrong, send log.txt.
+- **Update everyone and the server:** multiplayer messages are now version 3 (they carry the time and
+  weather). B47 and B48 trainers and servers won't see B49 ones.
+
 # OdysseyVI 1.1.3B48 (beta)
 
 - **The multiplayer server has a console window,** like other game servers. Install-Server.cmd (run as

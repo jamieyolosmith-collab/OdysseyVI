@@ -71,6 +71,8 @@ struct Remote {
     name: String,
     state: Option<State>,
     heard: Instant,
+    /// States received (1.1.3B49: for the updates-a-second shown and logged).
+    updates: u32,
 }
 
 #[derive(Default)]
@@ -81,6 +83,8 @@ struct Shared {
     delay_ms: Option<u32>,
     local: Option<State>,
     remotes: HashMap<u16, Remote>,
+    /// States sent (1.1.3B49).
+    sent: u32,
 }
 
 static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| Mutex::new(Shared::default()));
@@ -137,6 +141,42 @@ pub(crate) fn players() -> Vec<(u16, String, Option<V3>)> {
         s.remotes.iter().map(|(id, r)| (*id, r.name.clone(), r.state.map(|st| v3(st.x, st.y, st.z)))).collect();
     out.sort_by_key(|p| p.0);
     out
+}
+
+/// Whether the room shares one time of day and weather (the menu's switch; on to start with).
+static SHARE_WORLD: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn share_world() -> bool {
+    SHARE_WORLD.load(Ordering::Relaxed)
+}
+
+pub(crate) fn flip_share_world() -> bool {
+    !SHARE_WORLD.fetch_xor(true, Ordering::Relaxed)
+}
+
+/// The player whose clock and weather the room follows: the one who joined first (the lowest number).
+fn host_of(me: u16, others: impl Iterator<Item = u16>) -> u16 {
+    others.chain(std::iter::once(me)).filter(|&n| n != 0).min().unwrap_or(0)
+}
+
+/// For the menu: who sets the time and weather.
+pub(crate) fn world_host() -> String {
+    let s = shared();
+    if s.my_id == 0 {
+        return "—".into();
+    }
+    let host = host_of(s.my_id, s.remotes.keys().copied());
+    if host == s.my_id {
+        "You (first in the room)".into()
+    } else {
+        s.remotes.get(&host).map_or_else(|| format!("Player {host}"), |r| r.name.clone())
+    }
+}
+
+/// For the menu: states sent, and each other player's received so far.
+pub(crate) fn counts() -> (u32, Vec<(u16, u32)>) {
+    let s = shared();
+    (s.sent, s.remotes.iter().map(|(id, r)| (*id, r.updates)).collect())
 }
 
 /// Where another player is, if known (for "go to them").
@@ -202,7 +242,10 @@ fn net_main(cfg: Config) {
                 if let Some(mut st) = local {
                     seq = seq.wrapping_add(1).max(1);
                     st.seq = seq;
-                    let _ = socket.send_to(&Msg::State(st).encode(), at);
+                    if socket.send_to(&Msg::State(st).encode(), at).is_ok() {
+                        let mut s = shared();
+                        s.sent = s.sent.wrapping_add(1);
+                    }
                 }
             }
             if now.duration_since(last_ping) >= Duration::from_secs(2) {
@@ -256,9 +299,10 @@ fn net_main(cfg: Config) {
                     if state.id == s.my_id {
                         continue;
                     }
-                    let r = s.remotes.entry(state.id).or_insert_with(|| Remote { name: format!("Player {}", state.id), state: None, heard: Instant::now() });
+                    let r = s.remotes.entry(state.id).or_insert_with(|| Remote { name: format!("Player {}", state.id), state: None, heard: Instant::now(), updates: 0 });
                     if r.state.is_none_or(|old| state.seq > old.seq || old.seq - state.seq > 1000) {
                         r.state = Some(state);
+                        r.updates = r.updates.wrapping_add(1);
                     }
                     r.heard = Instant::now();
                 }
@@ -270,7 +314,7 @@ fn net_main(cfg: Config) {
                         if id == me {
                             continue;
                         }
-                        let r = s.remotes.entry(id).or_insert_with(|| Remote { name: String::new(), state: None, heard: Instant::now() });
+                        let r = s.remotes.entry(id).or_insert_with(|| Remote { name: String::new(), state: None, heard: Instant::now(), updates: 0 });
                         r.name = name;
                     }
                 }
@@ -297,15 +341,23 @@ struct Avatar {
     /// The vehicle made for them while they drive one, and its model.
     vehicle: Thing,
     vehicle_model: u64,
-    /// When their walk was last pointed on, and whether they're walking.
+    /// When their walk was last pointed on, where to and at what pace, and whether they're walking.
     steered: Option<Instant>,
+    aim: V3,
+    aim_pace: f32,
     walking: bool,
+    /// Whether their legs were last seen moving (walking, running or sprinting), for the log.
+    legs: bool,
+    /// When their person and vehicle were last made sure to be shown.
+    shown: Option<Instant>,
 }
 
 static AVATARS: LazyLock<Mutex<HashMap<u16, Avatar>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Players whose person, or vehicle, is being made (a job).
 static MAKING: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 static MAKING_VEHICLE: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+/// When a player's vehicle may next be tried, after one couldn't be made (so it isn't tried every frame).
+static VEHICLE_RETRY: LazyLock<Mutex<HashMap<u16, Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// Who is drawn when a player's model isn't a person here (private security, as Kerosene's first guard).
 const STAND_IN: &str = "s_m_x_aa_privatesecurityhigh_00";
 
@@ -315,8 +367,94 @@ const WALK_TO: u64 = 0xB0E1_9074_2894_A84B;
 /// (person, bool): the person ignores the world's events (as Kerosene's bodyguards).
 const BLOCK_EVENTS: u64 = 0x9268_240B_6075_56B2;
 
+/// () -> int: the game clock's seconds (hours and minutes are the script features' commands).
+const CLOCK_SECONDS: u64 = 0x9D4A_0F7F_49EF_E541;
+/// () -> hash: the weather now (the one being changed from, while it changes).
+const WEATHER_NOW: u64 = 0x4358_CD16_B414_BD51;
+
 /// Every command number here (for the hook's check).
-pub(crate) const IDS: [u64; 2] = [BLOCK_EVENTS, WALK_TO];
+pub(crate) const IDS: [u64; 4] = [BLOCK_EVENTS, WALK_TO, CLOCK_SECONDS, WEATHER_NOW];
+
+/// The difference between two clock times, either way round midnight, in seconds.
+pub(crate) fn clock_gap(a: u32, b: u32) -> u32 {
+    let d = a.abs_diff(b) % 86_400;
+    d.min(86_400 - d)
+}
+
+/// The room's shared clock and weather (1.1.3B49): everyone but the host follows the host's clock when
+/// it's more than a minute off, and the host's weather each time it changes.
+struct WorldSync {
+    next: Option<Instant>,
+    weather_applied: u32,
+}
+
+static WORLD: Mutex<WorldSync> = Mutex::new(WorldSync { next: None, weather_applied: 0 });
+
+fn follow_world(host: &State, mine: &State) {
+    let mut w = WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    if w.next.is_some_and(|t| now < t) {
+        return;
+    }
+    w.next = Some(now + Duration::from_secs(1));
+    if host.clock != proto::NO_CLOCK && mine.clock != proto::NO_CLOCK && clock_gap(host.clock, mine.clock) > 60 {
+        let (h, m, sec) = (host.clock / 3600, host.clock / 60 % 60, host.clock % 60);
+        call(super::super::id::CLOCK_TIME, &[i(h as i32), i(m as i32), i(sec as i32), b(false)]);
+        log(&format!("multiplayer: clock set to the host's, {h:02}:{m:02}"));
+    }
+    if host.weather != 0 && host.weather != w.weather_applied {
+        w.weather_applied = host.weather;
+        if host.weather != mine.weather {
+            call(super::super::id::WEATHER, &[u64::from(host.weather), b(true), b(false), b(true), f(0.0), b(false), b(false)]);
+            log(&format!("multiplayer: weather set to the host's ({:08X})", host.weather));
+        }
+    }
+}
+
+/// Every ten seconds, how multiplayer is going, in the log: what's sent and received, and how far each other
+/// player's person is drawn from where they are.
+static DIAGNOSE: Mutex<Option<(Instant, u32, Vec<(u16, u32)>)>> = Mutex::new(None);
+/// The last ten seconds' rates, for the menu: sent a second, and each other player's updates a second.
+static RATES: Mutex<Option<(f32, Vec<(u16, f32)>)>> = Mutex::new(None);
+
+/// Sent a second and each other player's updates a second, over the last ten seconds (None at first).
+pub(crate) fn rates() -> Option<(f32, Vec<(u16, f32)>)> {
+    RATES.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn diagnose(lines: &[(u16, f32, bool, &'static str)]) {
+    let mut d = DIAGNOSE.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    let (sent, got) = counts();
+    match d.as_ref() {
+        Some((then, _, _)) if now.duration_since(*then) < Duration::from_secs(10) => return,
+        Some((then, sent_then, got_then)) => {
+            let secs = now.duration_since(*then).as_secs_f32().max(0.1);
+            let sending = sent.wrapping_sub(*sent_then) as f32 / secs;
+            let mut text = format!("multiplayer: sending {sending:.0}/s");
+            let mut each = Vec::new();
+            for (id, n) in &got {
+                let before = got_then.iter().find(|g| g.0 == *id).map_or(0, |g| g.1);
+                let drawn = lines.iter().find(|l| l.0 == *id);
+                let rate = n.wrapping_sub(before) as f32 / secs;
+                each.push((*id, rate));
+                text += &format!(
+                    "; player {id}: {rate:.0} updates/s, {}",
+                    match drawn {
+                        Some((_, off, driving, how)) => {
+                            format!("drawn {off:.1} m from where they are{}, {how}", if *driving { " (driving)" } else { "" })
+                        }
+                        None => "not drawn yet".to_string(),
+                    }
+                );
+            }
+            log(&text);
+            *RATES.lock().unwrap_or_else(|e| e.into_inner()) = Some((sending, each));
+        }
+        None => {}
+    }
+    *d = Some((now, sent, got));
+}
 
 /// This player's last position and velocity (worked out from how far they went: the game has no command
 /// for it in the community's lists).
@@ -382,6 +520,24 @@ fn put_exact(t: Thing, at: V3) {
     call(id::SET_POSITION_EXACT, &with(t, &[p0, p1, b(false), b(false), b(false), f(-1.0)]));
 }
 
+/// Moves a person or vehicle a little without stopping what it's doing (its walk or run goes on), as
+/// Kerosene's lab nudges a running person.
+fn nudge(t: Thing, at: V3) {
+    let [p0, p1] = cells(at);
+    call(id::SET_POSITION_EXACT, &with(t, &[p0, p1, b(true), b(true), b(false), f(-1.0)]));
+}
+
+/// Where a walking person is sent: well ahead of where the player is, the way they're going, so the walk
+/// never arrives and stops between updates.
+pub(crate) fn walk_aim(should: V3, vel: V3) -> V3 {
+    let flat = (vel.x * vel.x + vel.y * vel.y).sqrt();
+    if flat < 0.3 {
+        return should;
+    }
+    let ahead = 1.5 + 6.0 / flat;
+    v3(should.x + vel.x * ahead, should.y + vel.y * ahead, should.z)
+}
+
 fn set_velocity(t: Thing, v: V3) {
     let [p0, p1] = cells(v);
     call(super::super::id::SET_VELOCITY, &with(t, &[p0, p1]));
@@ -440,6 +596,13 @@ pub(crate) fn frame(me: Thing) {
         vehicle: my_vehicle_model,
         seat,
         flags,
+        clock: {
+            let h = super::super::int(call(super::super::id::CLOCK_HOURS, &[]));
+            let m = super::super::int(call(super::super::id::CLOCK_MINUTES, &[]));
+            let sec = super::super::int(call(CLOCK_SECONDS, &[]));
+            if (0..24).contains(&h) && (0..60).contains(&m) && (0..60).contains(&sec) { (h * 3600 + m * 60 + sec) as u32 } else { proto::NO_CLOCK }
+        },
+        weather: call(WEATHER_NOW, &[])[0] as u32,
     };
     let numbers = [state.x, state.y, state.z, state.heading, state.speed, state.vx, state.vy, state.vz, state.pitch, state.roll, state.yaw];
     if numbers.iter().all(|v| v.is_finite()) {
@@ -447,11 +610,22 @@ pub(crate) fn frame(me: Thing) {
     }
 
     // The others: their latest state, and how old it is (capped: a silent player isn't flung away).
-    let remotes: Vec<(u16, State, f32)> = shared()
-        .remotes
-        .iter()
-        .filter_map(|(id, r)| r.state.map(|s| (*id, s, now.duration_since(r.heard).as_secs_f32().min(0.5))))
-        .collect();
+    let (remotes, my_id): (Vec<(u16, State, f32)>, u16) = {
+        let s = shared();
+        let list = s.remotes.iter().filter_map(|(id, r)| r.state.map(|st| (*id, st, now.duration_since(r.heard).as_secs_f32().min(0.5)))).collect();
+        (list, s.my_id)
+    };
+    // 1.1.3B49: the room's clock and weather are the host's (the first to join).
+    if share_world() && my_id != 0 {
+        let host = host_of(my_id, remotes.iter().map(|r| r.0));
+        if let Some((_, host_state, _)) = remotes.iter().find(|r| r.0 == host) {
+            follow_world(host_state, &state);
+        }
+    }
+    // This frame's length, for pulling people along smoothly.
+    let dt = super::super::float(call(super::super::id::FRAME_TIME, &[]));
+    let dt = if dt.is_finite() && dt > 0.0 { dt.min(0.1) } else { 1.0 / 30.0 };
+    let mut drawn: Vec<(u16, f32, bool, &'static str)> = Vec::new();
     let mut avatars = AVATARS.lock().unwrap_or_else(|e| e.into_inner());
     // Gone players' people and vehicles removed.
     let gone: Vec<u16> = avatars.keys().filter(|id| !remotes.iter().any(|r| r.0 == **id)).copied().collect();
@@ -474,6 +648,10 @@ pub(crate) fn frame(me: Thing) {
         };
         if !exists(a.person) || (a.model != st.model && st.model != 0) {
             // Gone from the game, or they changed character: made again.
+            log(&format!(
+                "multiplayer: player {id}'s person made again ({})",
+                if exists(a.person) { "they changed character" } else { "it was gone from the game" }
+            ));
             super::delete(a.person);
             super::delete(a.vehicle);
             avatars.remove(&id);
@@ -481,17 +659,46 @@ pub(crate) fn frame(me: Thing) {
         }
         // Where they are now: their last place, moved on by their velocity for the time since.
         let should = plus(v3(st.x, st.y, st.z), v3(st.vx, st.vy, st.vz), age);
-        if st.vehicle != 0 {
-            ride(a, id, &st, should, &driven, (my_vehicle, my_vehicle_model));
-        } else {
-            walk(a, &st, should, now);
+        // 1.1.3B49: a made thing can be left hidden (the game's own makes are, until shown), so twice a second
+        // their person and vehicle are made sure to be shown.
+        if a.shown.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(500)) {
+            a.shown = Some(now);
+            for t in [a.person, a.vehicle] {
+                if exists(t) && !yes(call(id::IS_VISIBLE, &with(t, &[]))) {
+                    super::super::set(super::super::id::VISIBLE, t, true);
+                    log(&format!("multiplayer: player {id}'s {} was hidden; shown", if t == a.person { "person" } else { "vehicle" }));
+                }
+            }
         }
+        let off = if st.vehicle != 0 {
+            ride(a, id, &st, should, &driven, (my_vehicle, my_vehicle_model), dt)
+        } else {
+            walk(a, &st, should, now, dt)
+        };
+        let how = if st.vehicle != 0 {
+            if exists(a.vehicle) { "their vehicle is here" } else if is(vehicle_of(a.person)) { "riding along" } else { "their vehicle isn't made yet" }
+        } else if a.legs {
+            "legs moving"
+        } else if st.speed > 0.4 {
+            "legs not moving"
+        } else {
+            "standing"
+        };
+        drawn.push((id, off, st.vehicle != 0, how));
     }
+    drop(avatars);
+    diagnose(&drawn);
+}
+
+/// How much of the way to where they should be a person or vehicle is moved this frame: about a fifth of a
+/// second to close a gap, never more than half of it in one frame.
+pub(crate) fn pull(dt: f32) -> f32 {
+    (dt * 5.0).clamp(0.05, 0.5)
 }
 
 /// A player in a vehicle: as a passenger in their driver's (another player's, or this player's own), or
 /// driving their own, which is moved by the velocity it's given so its wheels turn and it leans.
-fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u64)], mine: (Thing, u64)) {
+fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u64)], mine: (Thing, u64), dt: f32) -> f32 {
     let near = |v: Thing| length(minus(position(v), should)) < 8.0;
     let passenger_in = if st.seat != -1 {
         driven
@@ -510,7 +717,7 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
         if vehicle_of(a.person) != v {
             call(super::super::id::INTO_VEHICLE, &[a.person[0], a.person[1], v[0], v[1], i(i32::from(st.seat))]);
         }
-        return;
+        return length(minus(should, position(v)));
     }
     if !exists(a.vehicle) || a.vehicle_model != st.vehicle {
         if exists(a.vehicle) {
@@ -520,60 +727,91 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
         // Theirs is made (a job); meanwhile their person waits where they are.
         put_exact(a.person, should);
         let mut making = MAKING_VEHICLE.lock().unwrap_or_else(|e| e.into_inner());
-        if !making.contains(&player) {
+        let wait = VEHICLE_RETRY.lock().unwrap_or_else(|e| e.into_inner()).get(&player).is_some_and(|t| Instant::now() < *t);
+        if !making.contains(&player) && !wait {
             making.push(player);
             JOBS.lock().unwrap_or_else(|e| e.into_inner()).push_back(Job::AvatarVehicle(player));
         }
-        return;
+        return 0.0;
     }
     let v = a.vehicle;
     if vehicle_of(a.person) != v {
         call(super::super::id::INTO_VEHICLE, &[a.person[0], a.person[1], v[0], v[1], i(-1)]);
     }
-    let off = minus(should, position(v));
-    if length(off) > SNAP_DRIVING {
+    let cur = position(v);
+    let off = minus(should, cur);
+    let gap = length(off);
+    if gap > SNAP_DRIVING {
         put_exact(v, should);
-        set_rotation(v, st);
-        set_velocity(v, v3(st.vx, st.vy, st.vz));
-    } else {
-        set_rotation(v, st);
-        set_velocity(v, drive_velocity(v3(st.vx, st.vy, st.vz), off));
+    } else if gap > 1.5 {
+        // 1.1.3B49: pulled along too, so it keeps up even if the velocity it's given doesn't take.
+        nudge(v, plus(cur, off, pull(dt)));
     }
+    set_rotation(v, st);
+    set_velocity(v, drive_velocity(v3(st.vx, st.vy, st.vz), if gap > SNAP_DRIVING { V3::default() } else { off }));
+    gap
 }
 
-/// A player on foot: their person walks, runs or sprints to where they are (a little ahead, the way they
-/// go), pointed on five times a second; stands and turns their way when they stop; put there at once when
-/// far.
-fn walk(a: &mut Avatar, st: &State, should: V3, now: Instant) {
+/// A player on foot: their person walks, runs or sprints the way they go (the game's own walk, so their legs
+/// move), sent on only when where they're heading or how fast changes; a gentle pull each frame keeps it on
+/// them without stopping the walk; it stands and turns their way when they stop; put there at once when far.
+///
+/// 1.1.3B49: B47 sent the walk again five times a second, and each new walk starts from standing (Kerosene's
+/// lab gives one 0.8 s to get going), so people stood still and then jumped. Now a walk is left to run.
+fn walk(a: &mut Avatar, st: &State, should: V3, now: Instant, dt: f32) -> f32 {
     if exists(a.vehicle) {
         // They got out.
         super::delete(a.vehicle);
         a.vehicle = [0, 0];
     }
     if is(vehicle_of(a.person)) {
+        // Out of whoever's vehicle they were in.
+        call(id::CLEAR_TASKS, &with(a.person, &[b(true), b(false)]));
         put_exact(a.person, should);
-        return;
+        a.walking = false;
+        return 0.0;
     }
-    let off = length(minus(should, position(a.person)));
+    let cur = position(a.person);
+    let off_by = minus(should, cur);
+    let off = length(off_by);
+    let flat_off = (off_by.x * off_by.x + off_by.y * off_by.y).sqrt();
     if off > SNAP_ON_FOOT {
         put_exact(a.person, should);
         call(id::SET_HEADING, &with(a.person, &[f(st.heading)]));
         a.walking = false;
-        return;
+        return off;
     }
-    if st.speed > 0.4 || off > 1.2 {
-        if a.steered.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(200)) {
+    let ask = |n: u64| yes(call(n, &with(a.person, &[])));
+    a.legs = ask(id::WALKING) || ask(id::RUNNING) || ask(id::SPRINTING);
+    let moving = st.speed > 0.4;
+    if moving || flat_off > 1.5 {
+        let vel = if moving { v3(st.vx, st.vy, st.vz) } else { v3(off_by.x, off_by.y, 0.0) };
+        let aim = walk_aim(should, vel);
+        let p = pace(st.speed.max(if moving { 0.0 } else { flat_off }));
+        let turned = length(minus(aim, a.aim)) > 3.0;
+        let stale = a.steered.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(3));
+        if !a.walking || p != a.aim_pace || turned || stale || (!a.legs && a.steered.is_some_and(|t| now.duration_since(t) >= Duration::from_secs(1))) {
             a.steered = Some(now);
-            let to = plus(should, v3(st.vx, st.vy, st.vz), 0.4);
-            let args = with(a.person, &[f(to.x), f(to.y), f(to.z), f(pace(st.speed.max(off))), 20_000, 0, 0, f(0.5), f(0.0), 0]);
+            a.aim = aim;
+            a.aim_pace = p;
+            let args = with(a.person, &[f(aim.x), f(aim.y), f(aim.z), f(p), 20_000, 0, 0, f(0.5), f(0.0), 0]);
             call(WALK_TO, &args);
             a.walking = true;
+        }
+        // The pull: along the ground only (the person keeps to the ground itself), never stopping the walk.
+        if flat_off > 0.75 {
+            let k = pull(dt);
+            nudge(a.person, v3(cur.x + off_by.x * k, cur.y + off_by.y * k, if off_by.z.abs() > 2.0 { should.z } else { cur.z }));
         }
     } else if a.walking {
         call(id::CLEAR_TASKS, &with(a.person, &[b(true), b(false)]));
         call(id::SET_HEADING, &with(a.person, &[f(st.heading)]));
         a.walking = false;
+        a.steered = None;
+    } else if flat_off > 0.3 {
+        nudge(a.person, plus(cur, off_by, pull(dt)));
     }
+    off
 }
 
 /// The job that makes another player's person.
@@ -607,7 +845,18 @@ pub(crate) fn make_avatar(player: u16) -> String {
     super::super::set(super::super::id::CAN_BE_HURT, person, false);
     super::super::set(super::super::id::CAN_RAGDOLL, person, false);
     call(BLOCK_EVENTS, &with(person, &[b(true)]));
-    let avatar = Avatar { person, model: st.model, vehicle: [0, 0], vehicle_model: 0, steered: None, walking: false };
+    let avatar = Avatar {
+        person,
+        model: st.model,
+        vehicle: [0, 0],
+        vehicle_model: 0,
+        steered: None,
+        aim: V3::default(),
+        aim_pace: 0.0,
+        walking: false,
+        legs: false,
+        shown: None,
+    };
     AVATARS.lock().unwrap_or_else(|e| e.into_inner()).insert(player, avatar);
     done(format!("{name} is here"))
 }
@@ -618,16 +867,23 @@ pub(crate) fn make_avatar_vehicle(player: u16) -> String {
         MAKING_VEHICLE.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != player);
         line
     };
+    // Until it's made, tried again no sooner than in five seconds.
+    VEHICLE_RETRY.lock().unwrap_or_else(|e| e.into_inner()).insert(player, Instant::now() + Duration::from_secs(5));
     let Some(st) = shared().remotes.get(&player).and_then(|r| r.state) else { return done(String::new()) };
     if st.vehicle == 0 {
         return done(String::new());
     }
-    load_model(st.vehicle, 6000);
+    if !load_model(st.vehicle, 6000) {
+        log(&format!("multiplayer: player {player}'s vehicle model {:#018x} didn't say it loaded; making it anyway", st.vehicle));
+    }
     let made = super::make_vehicle(st.vehicle, v3(st.x, st.y, st.z), st.heading);
     model_done(st.vehicle);
     let v = match made {
         Ok(v) if exists(v) => v,
-        Ok(_) => return done(String::new()),
+        Ok(_) => {
+            log(&format!("multiplayer: player {player}'s vehicle was made but is already gone"));
+            return done(String::new());
+        }
         Err(why) => {
             log(&format!("multiplayer: player {player}'s vehicle couldn't be made: {why}"));
             return done(String::new());
@@ -645,7 +901,13 @@ pub(crate) fn make_avatar_vehicle(player: u16) -> String {
             }
             a.vehicle = v;
             a.vehicle_model = st.vehicle;
+            VEHICLE_RETRY.lock().unwrap_or_else(|e| e.into_inner()).remove(&player);
             call(super::super::id::INTO_VEHICLE, &[a.person[0], a.person[1], v[0], v[1], i(-1)]);
+            log(&format!(
+                "multiplayer: player {player}'s vehicle {:#018x} made ({})",
+                st.vehicle,
+                if yes(call(id::IS_VISIBLE, &with(v, &[]))) { "shown" } else { "hidden" }
+            ));
         }
         _ => {
             super::delete(v);
@@ -676,6 +938,22 @@ mod tests {
         assert_eq!(drive_velocity(v3(10.0, 0.0, 0.0), v3(0.0, 1.0, 0.0)), v3(10.0, 2.0, 0.0));
         let far = drive_velocity(V3::default(), v3(0.0, 0.0, 100.0));
         assert!((length(far) - 15.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_room_follows_the_first_to_join_and_clocks_wrap_at_midnight() {
+        assert_eq!(host_of(5, [3, 9].into_iter()), 3);
+        assert_eq!(host_of(2, [3, 9].into_iter()), 2);
+        assert_eq!(host_of(0, std::iter::empty()), 0);
+        assert_eq!(clock_gap(10, 86_390), 20);
+        assert_eq!(clock_gap(3600, 7200), 3600);
+        assert_eq!(clock_gap(0, 43_200), 43_200);
+        assert_eq!((pull(0.0), pull(1.0 / 60.0), pull(1.0)), (0.05, 5.0 / 60.0, 0.5));
+        // Standing: aimed where they are; running at 6 m/s along x: 2.5 s ahead.
+        let at = v3(1.0, 2.0, 3.0);
+        assert_eq!(walk_aim(at, v3(0.1, 0.0, 0.0)), at);
+        let ahead = walk_aim(at, v3(6.0, 0.0, 0.0));
+        assert!((ahead.x - 16.0).abs() < 1e-4 && ahead.y == 2.0 && ahead.z == 3.0);
     }
 
     #[test]

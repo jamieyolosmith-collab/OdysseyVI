@@ -20,8 +20,9 @@
 /// The first four bytes of every message.
 pub const MAGIC: [u8; 4] = *b"OVMP";
 /// The protocol's version: a server and trainer of different versions refuse each other. 2 (1.1.3B47):
-/// states carry velocity and the vehicle's tilt, so the others' walking and driving can be drawn.
-pub const VERSION: u8 = 2;
+/// states carry velocity and the vehicle's tilt, so the others' walking and driving can be drawn. 3
+/// (1.1.3B49): states carry the game clock and weather, so the room shares one time of day.
+pub const VERSION: u8 = 3;
 /// The server's port unless set otherwise.
 pub const PORT: u16 = 7788;
 /// The most players in one room.
@@ -66,13 +67,20 @@ pub struct State {
     pub seat: i8,
     /// [`FLAG_DEAD`], [`FLAG_AIMING`], [`FLAG_SHOOTING`].
     pub flags: u8,
+    /// The game clock, in seconds since midnight; [`NO_CLOCK`] when not known (version 3).
+    pub clock: u32,
+    /// The weather's name hash; 0 when not known (version 3).
+    pub weather: u32,
 }
+
+/// No clock in a state.
+pub const NO_CLOCK: u32 = u32::MAX;
 
 pub const FLAG_DEAD: u8 = 1;
 pub const FLAG_AIMING: u8 = 2;
 pub const FLAG_SHOOTING: u8 = 4;
 
-const STATE_LEN: usize = 2 + 4 + 4 * 11 + 8 + 8 + 1 + 1;
+const STATE_LEN: usize = 2 + 4 + 4 * 11 + 8 + 8 + 1 + 1 + 4 + 4;
 
 /// One message.
 #[derive(Clone, Debug, PartialEq)]
@@ -127,6 +135,8 @@ fn put_state(out: &mut Vec<u8>, s: &State) {
     out.extend_from_slice(&s.vehicle.to_le_bytes());
     out.push(s.seat as u8);
     out.push(s.flags);
+    out.extend_from_slice(&s.clock.to_le_bytes());
+    out.extend_from_slice(&s.weather.to_le_bytes());
 }
 
 impl Msg {
@@ -270,6 +280,8 @@ impl<'a> Reader<'a> {
             vehicle: self.u64()?,
             seat: self.u8()? as i8,
             flags: self.u8()?,
+            clock: self.u32()?,
+            weather: self.u32()?,
         };
         debug_assert_eq!(self.at - start, STATE_LEN);
         Some(s)
@@ -299,6 +311,8 @@ mod tests {
             vehicle: 0,
             seat: -2,
             flags: FLAG_AIMING,
+            clock: 13 * 3600 + 5 * 60,
+            weather: 0x614A_1F91,
         }
     }
 

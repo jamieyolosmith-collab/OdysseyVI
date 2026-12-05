@@ -2123,6 +2123,8 @@ enum Pick {
     AnimTarget,
     /// OdysseyVI 1.1.3B46: join the multiplayer room again.
     Reconnect,
+    /// OdysseyVI 1.1.3B49: the room's shared time and weather, on or off.
+    ShareWorld,
     /// A row that only shows something.
     Nothing,
 }
@@ -2325,6 +2327,12 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
                 add("Server", (server, Pick::Nothing));
             }
             add("Connect again", (String::new(), Pick::Reconnect));
+            add("Share time and weather", (on(script::spawn::net::share_world()), Pick::ShareWorld));
+            add("Time and weather from", (script::spawn::net::world_host(), Pick::Nothing));
+            let rates = script::spawn::net::rates();
+            if let Some((sending, _)) = &rates {
+                add("Sending", (format!("{sending:.0} a second"), Pick::Nothing));
+            }
             let me = GAME.get().and_then(Game::position);
             let others = script::spawn::net::players();
             if others.is_empty() {
@@ -2336,6 +2344,10 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
                         format!("{:.0} m  Go to", ((a.x - x).powi(2) + (a.y - y).powi(2) + (a.z - z).powi(2)).sqrt())
                     }
                     _ => "…".to_string(),
+                };
+                let value = match rates.as_ref().and_then(|r| r.1.iter().find(|e| e.0 == n)) {
+                    Some((_, per)) => format!("{per:.0}/s  {value}"),
+                    None => value,
                 };
                 add(&name, (value, Pick::Script(script::Act::GoPlayer(n))));
             }
@@ -2643,6 +2655,10 @@ impl Menu {
             Pick::Reconnect => {
                 let now = script::spawn::net::reconnect();
                 set_status(&now);
+            }
+            Pick::ShareWorld => {
+                let now = script::spawn::net::flip_share_world();
+                set_status(&format!("Share time and weather: {}", if now { "On" } else { "Off" }));
             }
             Pick::AnimTarget => {
                 let now = script::spawn::next_anim_target();
