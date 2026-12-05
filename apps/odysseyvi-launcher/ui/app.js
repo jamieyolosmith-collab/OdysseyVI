@@ -4248,12 +4248,37 @@
     const joined = p.extra_env.VICTORY_MP_SERVER || "";
     const me = players.current();
     const trainerOn = !!(p.community && p.community.trainer);
-    const join = (address, name) => {
+    // OdysseyVI 1.1.3B54: Join picks the server and starts the game on it (or, with the game running,
+    // offers to restart it there).
+    const join = async (address, name) => {
+      if (!trainerOn) {
+        toast(M.needTrainer, true);
+        return;
+      }
+      const label = name || address;
       p.extra_env.VICTORY_MP_SERVER = address;
-      mpStore.setJoinedName(name || address);
+      mpStore.setJoinedName(label);
       syncMpName();
-      changed(true, true);
-      toast(fmt(M.joinedToast, { name: name || address }));
+      if (isGameRunning()) {
+        changed(true, true);
+        toast(fmt(M.joinedToast, { name: label }));
+        return;
+      }
+      try {
+        await saveNow(false);
+      } catch (e) {
+        toast(errText(e), true);
+        return;
+      }
+      if (st.run && st.run.running) {
+        // Something else is running (a shader build): it plays once that's done.
+        toast(fmt(M.joinedToast, { name: label }));
+        render();
+        return;
+      }
+      toast(fmt(M.joiningToast, { name: label }));
+      closeSettings();
+      startFlow(false);
     };
     const leave = () => {
       delete p.extra_env.VICTORY_MP_SERVER;

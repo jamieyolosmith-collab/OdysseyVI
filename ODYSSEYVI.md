@@ -1,3 +1,13 @@
+# OdysseyVI 1.1.3B54 (beta)
+
+- **Join starts the game.** On the launcher's Multiplayer page, Join (on a listed server, or on one added
+  by its address) now starts the game straight onto that server. There's no need to go back to the main
+  page and press Play.
+  - If the game is already running, Join offers to restart it on the new server (or keep it for next
+    time).
+  - Multiplayer needs the trainer, so with the trainer off, Join says so instead.
+- Same multiplayer protocol as B52 and B53, so no server update is needed.
+
 # OdysseyVI 1.1.3B53 (beta)
 
 - **1,414 named places to teleport to.** Teleport → Places: by region and district (Vice City, Vice

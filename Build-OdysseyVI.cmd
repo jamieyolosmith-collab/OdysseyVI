@@ -3,7 +3,7 @@ rem OdysseyVI release build. Builds once on this PC and makes OdysseyVI-<version
 rem a ready-to-run program anyone can unzip and start (no Rust needed on their PC).
 rem The engine is built for any AVX2 CPU (Intel 2013+, AMD Ryzen), not just this one.
 setlocal
-set "VERSION=1.1.3B53"
+set "VERSION=1.1.3B54"
 cd /d "%~dp0"
 
 if not exist Cargo.toml (

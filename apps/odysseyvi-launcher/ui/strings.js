@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B53",
+    version: "1.1.3B54",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -207,7 +207,7 @@ window.STR = {
   },
   multiplayer: {
     title: "Multiplayer",
-    lead: "Play in the same world as your friends: pick a server and join. Up to 32 players on each.",
+    lead: "Play in the same world as your friends: pick a server and press Join, and the game starts on it. Up to 32 players on each.",
     needTrainer: "Multiplayer needs the trainer: turn it on on the Trainer page.",
     serversCard: "Servers",
     serversTip: "Every OdysseyVI server that's on the server list, and any on your home network. The list comes from the OdysseyVI list host; each server is then asked how many are playing, which also gives the delay.",
@@ -227,6 +227,7 @@ window.STR = {
     full: "Full",
     leave: "Leave",
     joinedToast: "Joined {name}: it takes effect the next time the game starts",
+    joiningToast: "Joining {name}: starting the game…",
     leftToast: "Multiplayer off: it takes effect the next time the game starts",
     playingOn: "Playing on {name}",
     off: "Not on a server",

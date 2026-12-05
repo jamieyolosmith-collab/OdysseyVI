@@ -50,7 +50,8 @@ It only links OdysseyVI players to a server you run. The game's own online servi
   - **Passengers:** a player in a passenger seat sits in their driver's vehicle, or in yours when they
     ride with you.
 - **Launcher (1.1.3B52):** the Multiplayer page lists every server found, each with its players and
-  delay. Join puts its address in `VICTORY_MP_SERVER` for the engine. Your name is your launcher
+  delay. Join puts its address in `VICTORY_MP_SERVER` for the engine and (1.1.3B54) starts the game,
+  or offers to restart it when it's already running. Your name is your launcher
   profile's (`VICTORY_MP_NAME`), kept in step whenever the profile is renamed or switched. A private
   server is added by its address. Rooms are gone (`VICTORY_MP_ROOM` is removed).
 - **In game:** Num * → Multiplayer shows the connection state, the delay, the server, updates sent a
