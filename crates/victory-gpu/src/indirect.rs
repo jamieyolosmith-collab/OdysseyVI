@@ -144,7 +144,10 @@ void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {
             g = uint3(0, 0, 0);
         }
         asked = g.x;
-        g = uint3(min(g.x, 65535u), min(g.y, 1u), min(g.z, 1u));
+        // OdysseyVI 1.1.3B42: one-dimensional means y and z are 1 whatever the record holds; the
+        // terrain's tessellation writes (n, 0, 0), and taken as 0 its beach sand was never drawn
+        // (VIctory-NVIDIA #996; `VICTORY_MESH_ONE_DIM=0`: as before).
+        g = uint3(min(g.x, 65535u), MESH_ONE_DIM ? 1u : min(g.y, 1u), MESH_ONE_DIM ? 1u : min(g.z, 1u));
         cost = g.x * g.y * g.z * 128u;
         groups = g;
     }
@@ -323,10 +326,22 @@ fn rest() -> u32 {
     u32::from(std::env::var("VICTORY_INDIRECT_REST").is_ok_and(|v| v == "1"))
 }
 
+/// OdysseyVI 1.1.3B42: whether a mesh record runs one-dimensional, y and z 1 whatever it holds
+/// (the console's are; the terrain's tessellation writes `(n, 0, 0)` for beach sand). On unless
+/// `VICTORY_MESH_ONE_DIM=0` (VIctory-NVIDIA #996, found to draw the sand in VIctory-AMD-Linux #55).
+fn mesh_one_dim() -> u32 {
+    u32::from(std::env::var_os("VICTORY_MESH_ONE_DIM").is_none_or(|v| v != "0"))
+}
+
 /// The clamp compiled from `source` (ours, or in the benchmark the one it
 /// replaced).
 fn make_from(device: &ID3D12Device, source: &str) -> windows::core::Result<Clamp> {
-    let source = &format!("#define WIDEST {}u\n#define REST {}\n{source}", widest(amd(device)), rest());
+    let source = &format!(
+        "#define WIDEST {}u\n#define REST {}\n#define MESH_ONE_DIM {}\n{source}",
+        widest(amd(device)),
+        rest(),
+        mesh_one_dim()
+    );
     let mut code: Option<ID3DBlob> = None;
     let mut errors: Option<ID3DBlob> = None;
     // SAFETY: the source and names live through the call; out pointers ours.

@@ -1923,6 +1923,8 @@ pub const COMMUNITY: &[(&str, &str, &str)] = &[
     // OdysseyVI 1.1.1B17: from readmet3xt-lab/foxhound and trustno1-coder/VIctory-NVIDIA (GPL-3.0).
     ("card_batch", "VICTORY_CARD_BATCH", "1"),
     ("terrain_fix", "VICTORY_UNORDERED_NOW_KB", "1024"),
+    // OdysseyVI 1.1.3B42: beach sand's mesh draws run one-dimensional (on by default); this turns it off.
+    ("sand_draws_off", "VICTORY_MESH_ONE_DIM", "0"),
     ("shader_upgrades", "VICTORY_HOST_FLOAT", "23"),
     // OdysseyVI 1.1.1B18: the water's dark blocks (foxhound 85b56b9).
     ("water_fix", "VICTORY_WATER_LOCAL_PLAIN", "1"),

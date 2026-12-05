@@ -1,3 +1,12 @@
+# OdysseyVI 1.1.3B42 (beta)
+
+- **Beach sand drawn.** The terrain asks for its beach pieces as "n wide, 0 high"; the Xbox runs
+  that as one row, but the translation ran it as nothing, so the sand wasn't drawn (a dark band at
+  the waterline). Mesh draws now run one-dimensional, as on the console (VIctory-NVIDIA #996, shown
+  to bring the sand back in VIctory-AMD-Linux #55). On by default; Community fixes → Picture →
+  "Turn off the beach sand fix" puts it back as it was (`VICTORY_MESH_ONE_DIM=0`). With "Fix
+  smeared or blocky ground" on as well, the sand gets the right tiles.
+
 # OdysseyVI 1.1.3B41 (beta)
 
 - **Real map coordinates.** Player → "Position on the map" now shows where you are on the whole map.
