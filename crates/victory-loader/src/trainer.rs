@@ -3220,7 +3220,7 @@ mod tests {
         b[8..13].copy_from_slice(b"ADDER");
         b[20..23].copy_from_slice(b"ABC");
         b[30..36].copy_from_slice(b"no_end");
-        b[36] = 0x41;
+        b[36] = 0x01;
         assert_eq!(inline_text(&b), vec![(8, "ADDER".to_string())]);
     }
 
