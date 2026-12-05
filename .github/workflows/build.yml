@@ -39,12 +39,6 @@ jobs:
       - name: Build (engine, launcher, Direct3D 12 runtime, zip)
         shell: cmd
         run: call Build-OdysseyVI.cmd
-      # OdysseyVI 1.1.3B46: the multiplayer server for Windows (standard library only, its own workspace).
-      - name: Build the multiplayer server
-        shell: cmd
-        run: |
-          cargo build --locked --release --manifest-path server\Cargo.toml
-          copy /y server\target\release\odysseyvi-server.exe odysseyvi-server.exe
       - name: Keep the release zip
         uses: actions/upload-artifact@v4
         with:

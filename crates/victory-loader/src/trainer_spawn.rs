@@ -43,6 +43,7 @@ use super::{
 /// executable's own code: it is there and reads the arguments given).
 mod id {
     pub const CREATE_PERSON: u64 = 0x84FA_C91E_D5FE_7B56; // async: (model, position, heading, ... token) -> task
+    pub const CREATE_VEHICLE: u64 = 0xE964_9529_58DE_F7B3; // async: (56-byte block of model, position, heading..., token) -> task
     pub const GIVE_ITEM: u64 = 0xF6B9_0B9A_3B4F_8493; // async: (person, 48-byte item block, cancel, token) -> task
     pub const BECOME: u64 = 0x0AB7_68C9_0340_657C; // (player, person, bool, bool, bool) -> bool
     pub const REQUEST_MODEL: u64 = 0x9DB9_03CF_05D7_01C5; // (model, bool)
@@ -103,8 +104,8 @@ mod id {
     pub const CLOSEST_VEHICLE: u64 = 0xC9BA_E7E4_AD0B_A2FC; // (position, float, model, int) -> vehicle
 
     /// Every number above, for the check that they are all in the executable.
-    pub const ALL: [u64; 58] = [
-        CREATE_PERSON, GIVE_ITEM, BECOME, REQUEST_MODEL, MODEL_LOADED, MODEL_DONE, IS_PERSON_MODEL, EXISTS,
+    pub const ALL: [u64; 59] = [
+        CREATE_VEHICLE, CREATE_PERSON, GIVE_ITEM, BECOME, REQUEST_MODEL, MODEL_LOADED, MODEL_DONE, IS_PERSON_MODEL, EXISTS,
         IS_A_PERSON, IS_A_VEHICLE, IS_A_PLAYER, HEADING, SET_HEADING, HEALTH, SET_MAX_HEALTH, MAX_HEALTH, KEEP,
         DELETE_PERSON, DELETE_VEHICLE, DELETE_ENTITY, IN_SEAT, IS_VISIBLE, IS_DEAD, SET_POSITION_EXACT,
         CLOSEST_PERSON, IS_MISSION_ENTITY, IS_HUMAN, IS_WEAPON, HAS_WEAPON, AMMO_TYPE, MAX_AMMO, SET_AMMO,
@@ -149,6 +150,8 @@ pub(crate) enum Job {
     FindFarCars,
     /// OdysseyVI 1.1.3B46: draw the other player of this number.
     Avatar(u16),
+    /// OdysseyVI 1.1.3B47: make the vehicle the other player of this number drives.
+    AvatarVehicle(u16),
 }
 
 static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
@@ -477,6 +480,31 @@ fn make_person(model: u64, at: V3, heading: f32) -> Result<Thing, String> {
     let r = call(id::CREATE_PERSON, &[model, p0, p1, f(heading), 1, 0, 1, 0, 0, i(-15_793_149), 1, 0, 0, u64::from(token)]);
     let made = finish(r[0] as usize, MAKE_FRAMES)?;
     // Made people start hidden.
+    set(super::id::VISIBLE, made, true);
+    Ok(made)
+}
+
+/// Makes a vehicle of `model` at `at`, facing `heading` (radians). Only from a job (OdysseyVI 1.1.3B47).
+/// ViceHook's block, as Kerosene builds it: model at +0x00, -1 at +0x1C, position at +0x20, heading at
+/// +0x30, flags 0x10100 at +0x38, -1.0 at +0x54; then the cancel token (0) and the type token.
+pub(super) fn make_vehicle(model: u64, at: V3, heading: f32) -> Result<Thing, String> {
+    image().ok_or("making vehicles needs the 1.0.2.1 game")?;
+    let program = current_program();
+    if program == 0 {
+        return Err("no script program found".into());
+    }
+    let token = token_for(program, VEHICLE_TASK).ok_or("this script program makes no vehicles")?;
+    let mut c = [0u64; 14];
+    c[0] = model;
+    c[3] = 0xFFFF_FFFF_0000_0000;
+    c[4] = u64::from(at.x.to_bits()) | u64::from(at.y.to_bits()) << 32;
+    c[5] = u64::from(at.z.to_bits());
+    c[6] = u64::from(heading.to_bits());
+    c[7] = 0x10100;
+    c[10] = 0xBF80_0000_0000_0000;
+    c[13] = u64::from(token);
+    let r = call(id::CREATE_VEHICLE, &c);
+    let made = finish(r[0] as usize, MAKE_FRAMES)?;
     set(super::id::VISIBLE, made, true);
     Ok(made)
 }
@@ -1328,6 +1356,7 @@ fn run(job: Job) -> String {
         Job::StopAnimation => stop_animation(),
         Job::FindFarCars => find_far_cars(),
         Job::Avatar(n) => net::make_avatar(n),
+        Job::AvatarVehicle(n) => net::make_avatar_vehicle(n),
     }
 }
 
@@ -1370,10 +1399,10 @@ mod tests {
         assert!(people::PEOPLE.iter().all(|p| super::super::model_key(p.1) == p.0));
         assert!(weapons::WEAPONS.len() > 200 && weapons::WEAPONS.iter().all(|w| w.0 != 0x5595_784F));
         assert!(anims::ANIMATIONS.iter().all(|a| usize::from(a.1) < anims::GROUPS.len()));
-        assert_eq!(id::ALL.len(), 58);
+        assert_eq!(id::ALL.len(), 59);
         let mut ids = id::ALL.to_vec();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), 58);
+        assert_eq!(ids.len(), 59);
     }
 }

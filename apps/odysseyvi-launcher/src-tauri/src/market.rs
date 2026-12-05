@@ -327,9 +327,13 @@ fn release_of(v: &Value) -> Option<Release> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    // OdysseyVI 1.1.3B47: the release's own zip (OdysseyVI-<tag>.zip) first, so another zip beside it
+    // can never be taken for the update; then any zip, then an exe, as before.
+    let own = format!("odysseyvi-{}.zip", tag.to_ascii_lowercase());
     let pick = assets
         .iter()
-        .find(|a| s(a, "name").to_ascii_lowercase().ends_with(".zip"))
+        .find(|a| s(a, "name").to_ascii_lowercase() == own)
+        .or_else(|| assets.iter().find(|a| s(a, "name").to_ascii_lowercase().ends_with(".zip")))
         .or_else(|| {
             assets
                 .iter()

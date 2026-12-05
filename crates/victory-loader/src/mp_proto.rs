@@ -19,8 +19,9 @@
 
 /// The first four bytes of every message.
 pub const MAGIC: [u8; 4] = *b"OVMP";
-/// The protocol's version: a server and trainer of different versions refuse each other.
-pub const VERSION: u8 = 1;
+/// The protocol's version: a server and trainer of different versions refuse each other. 2 (1.1.3B47):
+/// states carry velocity and the vehicle's tilt, so the others' walking and driving can be drawn.
+pub const VERSION: u8 = 2;
 /// The server's port unless set otherwise.
 pub const PORT: u16 = 7788;
 /// The most players in one room.
@@ -32,7 +33,9 @@ pub const TIMEOUT_SECS: u64 = 10;
 /// The biggest message: a full roster.
 pub const MAX_DATAGRAM: usize = 6 + 1 + ROOM_MAX * (2 + 1 + NAME_MAX);
 
-/// One player's character as the others draw it.
+/// One player's character as the others draw it. In a vehicle, the position, heading, velocity and
+/// rotation are the vehicle's.
+
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct State {
     /// The player's number (filled in by the server; the trainer's own is ignored).
@@ -47,6 +50,14 @@ pub struct State {
     pub heading: f32,
     /// How fast they move, in metres a second.
     pub speed: f32,
+    /// Which way and how fast, in metres a second (version 2).
+    pub vx: f32,
+    pub vy: f32,
+    pub vz: f32,
+    /// The vehicle's rotation (pitch, roll, yaw) in the game's rotation units, as it gives them (version 2).
+    pub pitch: f32,
+    pub roll: f32,
+    pub yaw: f32,
     /// Their character's model key (64-bit).
     pub model: u64,
     /// The model key of the vehicle they're in, 0 for none.
@@ -61,7 +72,7 @@ pub const FLAG_DEAD: u8 = 1;
 pub const FLAG_AIMING: u8 = 2;
 pub const FLAG_SHOOTING: u8 = 4;
 
-const STATE_LEN: usize = 2 + 4 + 4 * 5 + 8 + 8 + 1 + 1;
+const STATE_LEN: usize = 2 + 4 + 4 * 11 + 8 + 8 + 1 + 1;
 
 /// One message.
 #[derive(Clone, Debug, PartialEq)]
@@ -109,7 +120,7 @@ fn put_text(out: &mut Vec<u8>, text: &str) {
 fn put_state(out: &mut Vec<u8>, s: &State) {
     out.extend_from_slice(&s.id.to_le_bytes());
     out.extend_from_slice(&s.seq.to_le_bytes());
-    for v in [s.x, s.y, s.z, s.heading, s.speed] {
+    for v in [s.x, s.y, s.z, s.heading, s.speed, s.vx, s.vy, s.vz, s.pitch, s.roll, s.yaw] {
         out.extend_from_slice(&v.to_le_bytes());
     }
     out.extend_from_slice(&s.model.to_le_bytes());
@@ -249,6 +260,12 @@ impl<'a> Reader<'a> {
             z: self.f32()?,
             heading: self.f32()?,
             speed: self.f32()?,
+            vx: self.f32()?,
+            vy: self.f32()?,
+            vz: self.f32()?,
+            pitch: self.f32()?,
+            roll: self.f32()?,
+            yaw: self.f32()?,
             model: self.u64()?,
             vehicle: self.u64()?,
             seat: self.u8()? as i8,
@@ -272,6 +289,12 @@ mod tests {
             z: 4.0,
             heading: 1.5,
             speed: 6.5,
+            vx: 1.0,
+            vy: -2.0,
+            vz: 0.25,
+            pitch: 3.0,
+            roll: -4.0,
+            yaw: 90.0,
             model: 0x6B13_B6B4_3F95_9856,
             vehicle: 0,
             seat: -2,

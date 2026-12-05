@@ -1,3 +1,21 @@
+# OdysseyVI 1.1.3B47 (beta)
+
+- **Multiplayer: the other players walk and drive.**
+  - **On foot:** they walk, run and sprint after where they really are, using the game's own walk, and stop
+    and turn their way when they stand still.
+  - **Driving:** a vehicle of their model is made with them at the wheel. It's driven by their speed and
+    direction, with their tilt, so it moves, turns its wheels and leans like theirs.
+  - **Passengers:** get in their vehicle and you ride along; they sit in yours when they ride with you.
+- **Windows server, the easy way.** It's now in the release zip's `Multiplayer-Server` folder.
+  - **Start-Server.cmd** (double-click) runs it on your PC. It lets it through the firewall and shows the
+    addresses to give your friends.
+  - **Install-Server.cmd** (as administrator) makes it start with Windows, for a PC or rented Windows
+    server that stays on. **Uninstall-Server.cmd** removes it.
+  - `docs/multiplayer.md` covers renting one.
+- **Update everyone and the server:** multiplayer messages are now version 2, so B46 and B47 trainers (and
+  servers) don't mix.
+- **Launcher:** updates now always take the release's own OdysseyVI zip, even with other files beside it.
+
 # OdysseyVI 1.1.3B46 (beta)
 
 - **Multiplayer, first test.** Friends play in the same world. Everyone runs the trainer and joins the

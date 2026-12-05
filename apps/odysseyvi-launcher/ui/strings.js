@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B46",
+    version: "1.1.3B47",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -160,13 +160,13 @@ window.STR = {
     empty: ["Empty streets (everything)", "No traffic, no pedestrians, and the game's seven other spawn groups held empty too, from the moment the game starts (needs the trainer on).", "Everything the trainer can hold empty: traffic, pedestrians, and seven more spawn groups the game keeps (what each of those is isn't known yet). Takes effect the next time the game starts."],
     mpCard: "Multiplayer (first test)",
     mpLead: "Play in the same world as friends: everyone runs the trainer, joins the same room on the same server, and sees the others as people where they really are. Leave the server empty to play alone.",
-    mpServer: ["Server", "The multiplayer server's address (a name or IP, with :port if it isn't 7788).", "The small OdysseyVI server everyone in the room connects to (odysseyvi-server, in each release). It only passes players' positions between them; it never talks to any of the game's own online services. docs/multiplayer.md says how to run one."],
+    mpServer: ["Server", "The multiplayer server's address (a name or IP, with :port if it isn't 7788).", "The small OdysseyVI server everyone in the room connects to. To host it on your PC: open the Multiplayer-Server folder where OdysseyVI is installed and double-click Start-Server.cmd; it shows the address to give your friends (127.0.0.1 for yourself). It only passes players' positions between them; it never talks to any of the game's own online services."],
     mpName: ["Your name", "What the others see in their Multiplayer page.", "Up to 24 letters. Left empty, you're \"Player\"."],
     mpRoom: ["Room code", "Everyone who types the same code plays together.", "Up to 24 letters; anyone with the code can join (up to 16 in a room). Left empty, the room is \"odyssey\"."],
     mpNotes: [
       "In game: Num * → Multiplayer shows whether you're connected, the delay, and everyone in the room (pick one to go to them).",
-      "First version: the others are drawn where they are and facing their way, but they slide rather than walk, and in a vehicle you see them without it. Walking, vehicles and more come next.",
-      "Everyone needs the same OdysseyVI version and the trainer on. Takes effect the next time the game starts.",
+      "The others walk, run and sprint where they go, and drive their own vehicles (made from the same model, tilting and turning as theirs do). Get in as a passenger and you ride with them.",
+      "Everyone needs the same OdysseyVI version (and the server from the same version) with the trainer on. Takes effect the next time the game starts.",
     ],
     moneyCard: "Money",
     money: [

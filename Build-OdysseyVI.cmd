@@ -3,7 +3,7 @@ rem OdysseyVI release build. Builds once on this PC and makes OdysseyVI-<version
 rem a ready-to-run program anyone can unzip and start (no Rust needed on their PC).
 rem The engine is built for any AVX2 CPU (Intel 2013+, AMD Ryzen), not just this one.
 setlocal
-set "VERSION=1.1.3B46"
+set "VERSION=1.1.3B47"
 cd /d "%~dp0"
 
 if not exist Cargo.toml (
@@ -99,6 +99,16 @@ rem OdysseyVI 1.1: the DLSS plugin, built against NVIDIA's public DLSS SDK, for 
 echo Building the DLSS plugin ...
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-dlss.ps1 -Out "%CD%\dist\OdysseyVI\bin"
 if errorlevel 1 echo WARNING: the DLSS plugin did not build: DLSS will stay off in this build.
+
+rem OdysseyVI 1.1.3B47: the multiplayer server, ready to run on Windows (its start and install scripts),
+rem in the zip's Multiplayer-Server folder; the server alone beside the zip too, for the release.
+echo Building the multiplayer server ...
+cargo build --locked --release --manifest-path server\Cargo.toml
+if errorlevel 1 goto :fail
+mkdir dist\OdysseyVI\Multiplayer-Server
+copy /y server\target\release\odysseyvi-server.exe dist\OdysseyVI\Multiplayer-Server\ >nul
+copy /y server\windows\*.* dist\OdysseyVI\Multiplayer-Server\ >nul
+copy /y server\target\release\odysseyvi-server.exe odysseyvi-server.exe >nul
 
 echo.
 echo === 4/4  Zip ===

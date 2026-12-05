@@ -1,4 +1,4 @@
-# OdysseyVI multiplayer (1.1.3B46, first test)
+# OdysseyVI multiplayer (1.1.3B46, walking and driving from 1.1.3B47)
 
 Friends play in the same world: each runs the game with the trainer, everyone joins the same **room**
 on the same **server**, and each sees the others as people where they really are.
@@ -20,10 +20,19 @@ It only links OdysseyVI players to a server you run. The game's own online servi
   sides always agree. Each datagram is `"OVMP"`, the protocol version (1), the kind, then the body. A
   server and a trainer of different versions ignore each other.
 - **Trainer:** `crates/victory-loader/src/trainer_net.rs`. When the launcher sets a server, a thread
-  joins the room and sends your character 20 times a second: position, heading, speed, model, vehicle
-  and seat. Each game frame, another player's person is made (once, with the same "make a person" job
-  the People page uses) and moved to where that player is: smoothly when near, at once when far away.
-  Those people are kept unhurt, ignore the world, and have no collision.
+  joins the room and sends your character 20 times a second: position, heading, velocity, model,
+  vehicle and seat, and in a vehicle the vehicle's place and tilt. Each other player's person is made
+  once, with the same "make a person" job the People page uses. Those people are kept unhurt and ignore
+  the world.
+  - **On foot (1.1.3B47):** their person walks, runs or sprints to where they are, a little ahead along
+    their way, with the game's own "go straight to" task re-aimed five times a second. When they stop,
+    it stops and turns their way. More than 12 m off, it's put there at once.
+  - **Driving (1.1.3B47):** a vehicle of their model is made (the same "make a vehicle" task ViceHook
+    found), with their person at the wheel. Each frame it gets their velocity, plus a pull towards where
+    it should be, and their tilt, so it drives, leans and turns its wheels. More than 15 m off, it's put
+    there at once.
+  - **Passengers:** a player in a passenger seat sits in their driver's vehicle, or in yours when they
+    ride with you.
 - **Launcher:** Trainer page → Multiplayer: server, your name, room code. These become
   `VICTORY_MP_SERVER`, `VICTORY_MP_NAME` and `VICTORY_MP_ROOM` for the engine.
 - **In game:** Num * → Multiplayer shows the connection state, the delay and the room. Pick a player to
@@ -64,23 +73,39 @@ and for 16 players about 0.3 Mbit/s each way.
 5. Everyone puts the server's IP (or a domain name pointing at it) in the launcher, with the same room
    code.
 
-### On your own Windows PC
+### On Windows (1.1.3B47: the easy way)
 
-Run `odysseyvi-server.exe` from the release; Windows asks to let it through its firewall. Friends outside
-your home network also need your router to forward UDP 7788 to that PC. A rented server avoids this.
+The server comes in every release zip, in the `Multiplayer-Server` folder where OdysseyVI is installed,
+with three scripts and a README.
+
+- **Host on your own PC:** double-click `Start-Server.cmd`. The first time, it asks Windows to let UDP
+  7788 through the firewall. It then shows the addresses to give out:
+  - `127.0.0.1` for yourself on the same PC.
+  - Your `192.168...` address for friends at home.
+  - Your internet address for friends anywhere else. Your router must forward UDP 7788 to this PC.
+
+  Close the window to stop the server.
+- **On a PC or rented Windows server that stays on:** copy the folder there, then right-click
+  `Install-Server.cmd` → Run as administrator. It opens the firewall, makes the server start with Windows
+  (as a start-up task, with no window), starts it now, and shows the machine's internet address. Who
+  joins is written to `server-log.txt`. `Uninstall-Server.cmd` removes it.
+- **Renting a Windows server:** any small Windows Server VPS works (2 GB of RAM; Windows hosting usually
+  costs more than Linux). Connect with Remote Desktop, copy the folder over, and run
+  `Install-Server.cmd` as above. Also allow UDP 7788 in the hosting company's firewall panel, if there is
+  one.
 
 ### Options
 
 ```text
-odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--rooms 64]
+odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--rooms 64] [--log FILE]
 ```
+
+The server and the trainers must be from versions with the same protocol: 1.1.3B47 moved to protocol
+2, so update the server along with everyone's OdysseyVI.
 
 ## What comes next
 
-1. **Walking and running:** others play their walk instead of sliding, by giving their person a "go to"
-   task with their speed.
-2. **Vehicles:** the other player's vehicle made from its model, with their person seated, and moved with
-   them. The state already carries the vehicle's model and seat.
-3. **Shooting and harm:** aiming and shooting shown, and damage passed on.
-4. **Shared world:** one player's time and weather for everyone, and what each spawns shown to all.
-5. **Room passwords** and a server list, if there's a need.
+1. **Shooting and harm:** aiming and shooting shown, and damage passed on.
+2. **Shared world:** one player's time and weather for everyone, and what each spawns shown to all.
+3. **Vehicle details:** colours and damage, horn and lights.
+4. **Room passwords** and a server list, if there's a need.

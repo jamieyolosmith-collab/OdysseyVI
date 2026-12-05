@@ -6,7 +6,7 @@
 //! trainers. The messages are in `crates/victory-loader/src/mp_proto.rs`, shared with the trainer.
 //!
 //! ```text
-//! odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--rooms 64]
+//! odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--rooms 64] [--log FILE]
 //! ```
 //!
 //! Open the port for UDP on the machine's firewall (and the host's, on a rented server).
@@ -16,8 +16,21 @@
 mod proto;
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::net::{SocketAddr, UdpSocket};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+/// Where the server's lines also go (`--log FILE`; 1.1.3B47: a server started with Windows has no window).
+static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
+
+/// A line to the window and, with `--log`, to the file.
+fn say(line: &str) {
+    println!("{line}");
+    if let Some(f) = LOG.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        let _ = writeln!(f, "{line}");
+    }
+}
 
 use proto::{Msg, ROOM_MAX, TIMEOUT_SECS, clean};
 
@@ -98,7 +111,7 @@ impl Server {
                     return vec![(from, Msg::Refused { reason: "The server has no room for another game".into() })];
                 }
                 let id = self.fresh_id();
-                println!("{name} joined room {room} as player {id} from {from}");
+                say(&format!("{name} joined room {room} as player {id} from {from}"));
                 self.players.insert(from, Player { id, name, room: room.clone(), last_heard: now, last_seq: 0 });
                 let mut out = vec![(from, Msg::Welcome { id, players: (here + 1) as u8 })];
                 out.extend(self.roster(&room));
@@ -128,7 +141,7 @@ impl Server {
             }
             Msg::Bye => match self.players.remove(&from) {
                 Some(p) => {
-                    println!("{} left room {}", p.name, p.room);
+                    say(&format!("{} left room {}", p.name, p.room));
                     self.roster(&p.room)
                 }
                 None => Vec::new(),
@@ -148,7 +161,7 @@ impl Server {
             .collect();
         for a in &quiet {
             if let Some(p) = self.players.remove(a) {
-                println!("{} timed out of room {}", p.name, p.room);
+                say(&format!("{} timed out of room {}", p.name, p.room));
             }
         }
         if now.duration_since(self.last_roster) < Duration::from_secs(1) {
@@ -172,8 +185,16 @@ fn main() {
             "--port" => port = args.next().and_then(|v| v.parse().ok()).unwrap_or(port),
             "--bind" => bind = args.next().unwrap_or(bind),
             "--rooms" => rooms = args.next().and_then(|v| v.parse().ok()).unwrap_or(rooms),
+            "--log" => {
+                if let Some(path) = args.next() {
+                    match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+                        Ok(f) => *LOG.lock().unwrap_or_else(|e| e.into_inner()) = Some(f),
+                        Err(e) => eprintln!("couldn't open the log {path}: {e}"),
+                    }
+                }
+            }
             "--help" | "-h" => {
-                println!("odysseyvi-server [--port {}] [--bind 0.0.0.0] [--rooms 64]", proto::PORT);
+                println!("odysseyvi-server [--port {}] [--bind 0.0.0.0] [--rooms 64] [--log FILE]", proto::PORT);
                 return;
             }
             other => eprintln!("not known, ignored: {other}"),
@@ -190,7 +211,7 @@ fn main() {
         eprintln!("couldn't set the socket's timeout: {e}");
         std::process::exit(1);
     }
-    println!("OdysseyVI multiplayer server (protocol {}) on {bind}:{port} (UDP), up to {rooms} rooms of {ROOM_MAX}", proto::VERSION);
+    say(&format!("OdysseyVI multiplayer server (protocol {}) on {bind}:{port} (UDP), up to {rooms} rooms of {ROOM_MAX}", proto::VERSION));
     let mut server = Server::new(rooms, Instant::now());
     let mut buf = [0u8; 2048];
     loop {
