@@ -1366,21 +1366,49 @@ fn log(line: &str) {
     }
 }
 
+/// OdysseyVI 1.1.3B41: a matrix's position row (16 bytes) on the whole map, as the title reads it: x and y
+/// within a 32 m square, plus 32 times the square's number (the fourth float's low and high halves, as
+/// signed 16-bit numbers); z as it is.
+fn world_position(row: &[u8; 16]) -> Option<(f32, f32, f32)> {
+    let f = |i: usize| f32::from_le_bytes(row[i * 4..i * 4 + 4].try_into().unwrap_or_default());
+    let square_x = i16::from_le_bytes([row[12], row[13]]) as f32;
+    let square_y = i16::from_le_bytes([row[14], row[15]]) as f32;
+    let (x, y, z) = (f(0) + square_x * 32.0, f(1) + square_y * 32.0, f(2));
+    (x.is_finite() && y.is_finite() && z.is_finite()).then_some((x, y, z))
+}
+
+/// OdysseyVI 1.1.3B41: the player's spot added to `saved-spots.txt` (for teleporting, once it's in).
+fn save_spot() -> Result<String, String> {
+    use std::io::Write as _;
+    let (x, y, z) = GAME.get().and_then(Game::position).ok_or("the player's position isn't readable")?;
+    let n = std::fs::read_to_string(out_dir().join("saved-spots.txt")).map(|t| t.lines().count()).unwrap_or(0) + 1;
+    let line = format!("Spot {n}  X {x:.1}  Y {y:.1}  Z {z:.1}");
+    let _ = std::fs::create_dir_all(out_dir());
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(out_dir().join("saved-spots.txt"))
+        .map_err(|e| format!("saved-spots.txt: {e}"))?;
+    writeln!(f, "{line}").map_err(|e| format!("saved-spots.txt: {e}"))?;
+    log(&format!("saved spot: {line}"));
+    Ok(format!("Saved: {line}"))
+}
+
 impl Game {
     fn at(&self, site: Site) -> Option<usize> {
         self.sites.get(site).map(|rva| self.base + rva)
     }
 
-    /// The player's position (the ped's matrix, its fourth row), read through the system.
+    /// The player's position (the ped's matrix, its fourth row), read through the system. 1.1.3B41: on
+    /// the whole map: the row holds a position within a 32 m square and, in its fourth float's two
+    /// halves, which square (the title's own reading of it, `local + square * 32`, see [`world_position`]).
     fn position(&self) -> Option<(f32, f32, f32)> {
         let ped = self.ped()?;
-        let mut b = [0u8; 12];
+        let mut b = [0u8; 16];
         if !read_bytes(ped + PED_POSITION_AT, &mut b) {
             return None;
         }
-        let f = |i: usize| f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap_or_default());
-        let (x, y, z) = (f(0), f(1), f(2));
-        (x.is_finite() && y.is_finite() && z.is_finite()).then_some((x, y, z))
+        world_position(&b)
     }
 
     fn ped(&self) -> Option<usize> {
@@ -1796,6 +1824,47 @@ fn pop_test_next(row: usize) -> String {
     if next < 0 { "let go (the game's own value again)".into() } else { format!("held at {next}") }
 }
 
+/// OdysseyVI 1.1.3B41: the test page's walk-through: each row held at 0 for [`SWEEP_SECONDS`] in turn,
+/// the status line saying which, the others let go; once round, all let go again.
+const SWEEP_SECONDS: u64 = 8;
+static SWEEPING: AtomicBool = AtomicBool::new(false);
+
+fn pop_sweep() -> String {
+    if SWEEPING.swap(true, Ordering::Relaxed) {
+        SWEEPING.store(false, Ordering::Relaxed);
+        return "Walk-through stopping".into();
+    }
+    let _ = std::thread::Builder::new().name("victory-trainer-sweep".into()).spawn(|| {
+        for (row, (label, ..)) in POP_TEST.iter().enumerate() {
+            if !SWEEPING.load(Ordering::Relaxed) {
+                break;
+            }
+            if pop_test_at(row).is_none() {
+                continue;
+            }
+            for hold in &POP_HOLD {
+                hold.store(-1, Ordering::Relaxed);
+            }
+            POP_HOLD[row].store(0, Ordering::Relaxed);
+            log(&format!("traffic walk-through: {label} held at 0"));
+            for left in (1..=SWEEP_SECONDS).rev() {
+                set_status(&format!("Testing {label} ({left} s): are the far-away cars gone?"));
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                if !SWEEPING.load(Ordering::Relaxed) {
+                    break;
+                }
+            }
+        }
+        for hold in &POP_HOLD {
+            hold.store(-1, Ordering::Relaxed);
+        }
+        SWEEPING.store(false, Ordering::Relaxed);
+        set_status("Walk-through done: all let go");
+        log("traffic walk-through: done");
+    });
+    format!("Walk-through started: {SWEEP_SECONDS} s each, watch the far-away cars")
+}
+
 /// OdysseyVI 1.1.3B39: every frame: with No traffic, the population's this-frame traffic multipliers
 /// at 0 (as the title's scripts ask for none, through its own commands); with No pedestrians, its people
 /// multiplier at 0; and the test page's holds.
@@ -1981,6 +2050,10 @@ enum Pick {
     MoneyReset,
     /// OdysseyVI 1.1.3B39: write `model-snapshot.txt`.
     Snapshot,
+    /// OdysseyVI 1.1.3B41: the player's spot to `saved-spots.txt`.
+    SaveSpot,
+    /// OdysseyVI 1.1.3B41: the traffic test page's walk-through, started or stopped.
+    PopSweep,
     /// OdysseyVI 1.1.3B39: the next hold for a population test row (not held, 0, 1).
     PopHold(usize),
     /// A row that only shows something.
@@ -2004,7 +2077,8 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
         }
         Page::Player => {
             let at = GAME.get().and_then(Game::position).map_or("—".to_string(), |(x, y, z)| format!("{x:.1}, {y:.1}, {z:.1}"));
-            add("Position (X, Y, Z)", (at, Pick::Nothing));
+            add("Position on the map (X, Y, Z)", (at, Pick::Nothing));
+            add("Save this spot (saved-spots.txt)", (String::new(), Pick::SaveSpot));
             add("God mode", (on(GOD.load(Ordering::Relaxed)), Pick::God));
             add("Heal now (health and stamina)", (String::new(), Pick::Ask(Request::Cheat(CHEAT_HEALTH))));
             add("Never wanted", (on(NEVER_WANTED.load(Ordering::Relaxed)), Pick::NeverWanted));
@@ -2044,6 +2118,11 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             }
         }
         Page::PopTest => {
+            let sweeping = SWEEPING.load(Ordering::Relaxed);
+            add(
+                "Try each in turn (8 s each)",
+                ((if sweeping { "Running: pick to stop" } else { "Start" }).to_string(), Pick::PopSweep),
+            );
             for (i, (label, value)) in pop_test_rows().into_iter().enumerate() {
                 add(&label, (value, Pick::PopHold(i)));
             }
@@ -2165,6 +2244,13 @@ impl Menu {
                 log(&format!("never wanted {}", if on { "on" } else { "off" }));
                 set_status(&format!("Never wanted {}", if on { "on" } else { "off" }));
             }
+            Pick::PopSweep => {
+                let now = pop_sweep();
+                set_status(&now);
+            }
+            Pick::SaveSpot => match save_spot() {
+                Ok(done) | Err(done) => set_status(&done),
+            },
             Pick::Snapshot => match model_snapshot() {
                 Ok(done) => set_status(&done),
                 Err(why) => set_status(&why),
@@ -3285,5 +3371,16 @@ mod tests {
         assert_eq!(vehicle_kind_label(0), "Type 0");
         assert_eq!(title(Page::VehicleKind(5)), "Helicopters");
         assert_eq!(title(Page::VehicleKind(4)), "Vehicles of type 4");
+    }
+
+    #[test]
+    fn a_position_is_read_on_the_whole_map() {
+        let mut row = [0u8; 16];
+        row[0..4].copy_from_slice(&(-29.25f32).to_le_bytes());
+        row[4..8].copy_from_slice(&3.5f32.to_le_bytes());
+        row[8..12].copy_from_slice(&4.0f32.to_le_bytes());
+        row[12..14].copy_from_slice(&(-10i16).to_le_bytes());
+        row[14..16].copy_from_slice(&7i16.to_le_bytes());
+        assert_eq!(world_position(&row), Some((-29.25 - 320.0, 3.5 + 224.0, 4.0)));
     }
 }

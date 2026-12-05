@@ -1,3 +1,14 @@
+# OdysseyVI 1.1.3B41 (beta)
+
+- **Real map coordinates.** Player → "Position on the map" now shows where you are on the whole map.
+  The game keeps a position as a 32 m square plus a spot within it; earlier builds showed only the spot
+  within the square.
+- **Save this spot.** Player → "Save this spot" adds your map coordinates to `saved-spots.txt` (trainer
+  folder), ready for teleporting once the game's move-the-player code is found.
+- **Traffic test walk-through.** Experimental → Traffic test switches → "Try each in turn" holds each
+  switch at 0 for 8 s, one after another, saying which on the status line: watch the far-away cars and
+  note the one that makes them go.
+
 # OdysseyVI 1.1.3B40 (beta)
 
 - **Vehicle types named.** "All vehicles in the game" now shows Planes, Quad bikes, Helicopters,
