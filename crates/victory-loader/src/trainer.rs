@@ -590,6 +590,26 @@ fn all_vehicles() -> Vec<VehicleModel> {
     all.clone()
 }
 
+/// OdysseyVI 1.1.3B40: what a vehicle type number is, as found in the game by spawning each (B39's list).
+fn vehicle_kind_name(kind: u32) -> Option<&'static str> {
+    Some(match kind {
+        1 => "Planes",
+        2 => "Quad bikes",
+        5 => "Helicopters",
+        7 => "Motorcycles",
+        8 => "Bicycles",
+        9 => "Boats",
+        10 => "Kayaks",
+        12 => "Train cars",
+        13 => "Trains",
+        _ => return None,
+    })
+}
+
+fn vehicle_kind_label(kind: u32) -> String {
+    vehicle_kind_name(kind).map_or_else(|| format!("Type {kind}"), str::to_string)
+}
+
 /// The vehicle type numbers there are, and how many of each.
 fn vehicle_kinds() -> Vec<(u32, usize)> {
     let mut out: Vec<(u32, usize)> = Vec::new();
@@ -653,7 +673,8 @@ fn model_snapshot() -> Result<String, String> {
             vehicle_name(v.hash)
         );
     }
-    let _ = writeln!(t, "\n# type numbers: {:?}", vehicle_kinds());
+    let kinds: Vec<String> = vehicle_kinds().into_iter().map(|(k, n)| format!("{k} {} ({n})", vehicle_kind_label(k))).collect();
+    let _ = writeln!(t, "\n# type numbers: {}", kinds.join(", "));
     for v in all.iter().take(4) {
         let mut info = vec![0u8; DUMP];
         if !read_bytes(v.info, &mut info) {
@@ -2010,7 +2031,7 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
                 add("Not readable yet: load into the game first", (String::new(), Pick::Nothing));
             }
             for (kind, n) in kinds {
-                add(&format!("Type {kind}"), (format!("{n}  ›"), Pick::Open(Page::VehicleKind(kind))));
+                add(&vehicle_kind_label(kind), (format!("{n}  ›"), Pick::Open(Page::VehicleKind(kind))));
             }
         }
         Page::VehicleKind(kind) => {
@@ -2071,7 +2092,7 @@ fn title(page: Page) -> String {
         Page::Hook => "Script hook".into(),
         Page::Experimental => "Experimental".into(),
         Page::AllVehicles => "All vehicles".into(),
-        Page::VehicleKind(kind) => format!("Vehicles of type {kind}"),
+        Page::VehicleKind(kind) => vehicle_kind_name(kind).map_or_else(|| format!("Vehicles of type {kind}"), str::to_string),
         Page::PopTest => "Traffic test switches".into(),
     }
 }
@@ -3255,5 +3276,14 @@ mod tests {
         assert_eq!(pop_test_rows().len(), POP_TEST.len());
         assert_eq!(pop_test_next(0), "not found in this build");
         assert_eq!(POP_HOLD[0].load(Ordering::Relaxed), -1);
+    }
+
+    #[test]
+    fn vehicle_types_are_named_where_known() {
+        assert_eq!(vehicle_kind_label(9), "Boats");
+        assert_eq!(vehicle_kind_label(13), "Trains");
+        assert_eq!(vehicle_kind_label(0), "Type 0");
+        assert_eq!(title(Page::VehicleKind(5)), "Helicopters");
+        assert_eq!(title(Page::VehicleKind(4)), "Vehicles of type 4");
     }
 }

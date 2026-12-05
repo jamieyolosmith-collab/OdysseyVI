@@ -1,3 +1,9 @@
+# OdysseyVI 1.1.3B40 (beta)
+
+- **Vehicle types named.** "All vehicles in the game" now shows Planes, Quad bikes, Helicopters,
+  Motorcycles, Bicycles, Boats, Kayaks, Train cars and Trains (types 1, 2, 5, 7, 8, 9, 10, 12, 13,
+  found by spawning each). The other type numbers still show as "Type N" until they're identified.
+
 # OdysseyVI 1.1.3B39 (beta)
 
 - **All vehicles in the game.** Vehicles → "All vehicles in the game" lists every vehicle model the game
