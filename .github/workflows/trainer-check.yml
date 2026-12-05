@@ -22,5 +22,5 @@ jobs:
         run: cargo test --locked --manifest-path server/Cargo.toml
       - name: Test the menu card
         run: cargo test --locked -p victory-gpu menu
-      - name: Check the launcher (1.1.3B52: it now shares the multiplayer code)
+      - name: Check the launcher (it shares the multiplayer code since 1.1.3B52)
         run: cargo check --locked --manifest-path apps/odysseyvi-launcher/src-tauri/Cargo.toml
