@@ -2078,12 +2078,12 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
         Page::Player => {
             let at = GAME.get().and_then(Game::position).map_or("—".to_string(), |(x, y, z)| format!("{x:.1}, {y:.1}, {z:.1}"));
             add("Position on the map (X, Y, Z)", (at, Pick::Nothing));
-            add("Save this spot (saved-spots.txt)", (String::new(), Pick::SaveSpot));
             add("God mode", (on(GOD.load(Ordering::Relaxed)), Pick::God));
             add("Heal now (health and stamina)", (String::new(), Pick::Ask(Request::Cheat(CHEAT_HEALTH))));
             add("Never wanted", (on(NEVER_WANTED.load(Ordering::Relaxed)), Pick::NeverWanted));
             add("Clear wanted level", (String::new(), Pick::Ask(Request::Wanted(0))));
             add("Wanted level +1", (String::new(), Pick::Ask(Request::WantedUp)));
+            add("Save this spot (saved-spots.txt)", (String::new(), Pick::SaveSpot));
         }
         Page::Vehicles => {
             // Of the title's nine vehicle cheats only the last one's model is in this build (the other eight's
