@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OdzAdmin</title>
+<style>
+:root{
+  --bg:#11131a; --side:#161922; --card:#1c202b; --card2:#222736; --line:#2a3040; --text:#e7e9f0; --muted:#8a93a8;
+  --accent:#ff4f8b; --accent2:#c43c6c; --ok:#3ccf91; --warn:#f5b041; --bad:#f2545b; --info:#5aa9ff;
+  --r:10px; --font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif; --mono:ui-monospace,"Cascadia Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);font:14px/1.45 var(--font);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+a{color:var(--accent)}
+.hidden{display:none!important}
+
+/* Header */
+header{height:56px;display:flex;align-items:center;gap:16px;padding:0 18px;background:var(--side);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:19px;letter-spacing:.2px;white-space:nowrap}
+.brand .mark{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,var(--accent),#8f4dff);display:grid;place-items:center;font-size:15px;color:#fff;box-shadow:0 2px 10px #ff4f8b40}
+.brand b{color:var(--accent)}
+.srv{display:flex;align-items:center;gap:10px;min-width:0;flex:1}
+.srv .name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill{font-size:11.5px;font-weight:700;padding:3px 9px;border-radius:999px;background:#3ccf9122;color:var(--ok);border:1px solid #3ccf9155;white-space:nowrap}
+.pill.off{background:#f2545b22;color:var(--bad);border-color:#f2545b55}
+.count{color:var(--muted);white-space:nowrap}
+.me{display:flex;align-items:center;gap:10px;color:var(--muted);white-space:nowrap}
+.me .av{width:30px;height:30px;border-radius:50%;background:var(--card2);display:grid;place-items:center;color:var(--text);font-weight:700;border:1px solid var(--line)}
+
+/* Layout */
+.shell{display:grid;grid-template-columns:220px minmax(0,1fr) 270px;min-height:calc(100vh - 56px)}
+nav{background:var(--side);border-right:1px solid var(--line);padding:14px 10px}
+nav h6{margin:16px 10px 6px;font-size:11px;color:var(--muted);font-weight:700;letter-spacing:.6px}
+nav button{display:flex;align-items:center;gap:10px;width:100%;padding:9px 12px;border:0;background:none;border-radius:8px;color:#c9cedb;cursor:pointer;text-align:left}
+nav button:hover{background:var(--card)}
+nav button.on{background:linear-gradient(90deg,#ff4f8b26,#ff4f8b08);color:#fff;box-shadow:inset 3px 0 0 var(--accent)}
+nav svg{width:18px;height:18px;flex:none;opacity:.85}
+main{padding:22px 24px;min-width:0}
+main h1{font-size:22px;margin:0 0 4px}
+main .sub{color:var(--muted);margin:0 0 18px}
+aside{background:var(--side);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;max-height:calc(100vh - 56px);position:sticky;top:56px}
+aside .top{padding:14px 14px 10px;border-bottom:1px solid var(--line)}
+aside .top b{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+aside ul{list-style:none;margin:0;padding:6px;overflow:auto;flex:1}
+aside li{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:7px;cursor:pointer}
+aside li:hover{background:var(--card)}
+aside li .id{font-family:var(--mono);font-size:12px;color:var(--muted);min-width:28px}
+aside li .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ping{font-size:11.5px;font-family:var(--mono);color:var(--ok)}
+.ping.mid{color:var(--warn)} .ping.hi{color:var(--bad)}
+.empty{color:var(--muted);text-align:center;padding:26px 10px}
+
+/* Cards and controls */
+.grid{display:grid;gap:16px}
+.stats{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+.card h3{margin:0 0 12px;font-size:15px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.stat .k{color:var(--muted);font-size:12.5px}
+.stat .v{font-size:26px;font-weight:750;margin-top:2px}
+.stat .v small{font-size:14px;color:var(--muted);font-weight:500}
+.stat .v.net{font-size:17px;line-height:1.35;margin-top:6px}
+.stat .v.net span{color:var(--muted);font-size:12px;font-weight:500;margin-left:4px}
+.two{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+input[type=text],input[type=password],input[type=number],select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 11px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px #ff4f8b26}
+textarea{min-height:120px;resize:vertical;font-family:var(--mono);font-size:13px}
+label{display:block;font-size:12.5px;color:var(--muted);margin:12px 0 5px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.row>input{flex:1;min-width:160px}
+.btn{border:1px solid var(--line);background:var(--card2);padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600;white-space:nowrap}
+.btn:hover{border-color:#3a4258;background:#283043}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.pri:hover{background:var(--accent2)}
+.btn.bad{background:#f2545b1f;border-color:#f2545b66;color:#ff8a8f}
+.btn.bad:hover{background:#f2545b33}
+.btn.warn{background:#f5b0411c;border-color:#f5b04166;color:#ffc96b}
+.btn.sm{padding:5px 10px;font-size:12.5px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.switch{display:flex;align-items:center;gap:10px;cursor:pointer;margin-top:12px}
+.switch input{appearance:none;width:38px;height:22px;border-radius:999px;background:var(--line);position:relative;cursor:pointer;transition:.15s}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s}
+.switch input:checked{background:var(--accent)}
+.switch input:checked::after{left:19px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:12.5px}
+tbody tr:hover{background:#ffffff05}
+td.mono,.mono{font-family:var(--mono);font-size:12.5px}
+.tag{display:inline-block;font-size:11.5px;padding:1px 8px;border-radius:999px;background:var(--card2);border:1px solid var(--line);color:var(--muted)}
+.tag.red{color:#ff8a8f;border-color:#f2545b66;background:#f2545b14}
+.tag.green{color:var(--ok);border-color:#3ccf9166;background:#3ccf9114}
+.tag.amber{color:#ffc96b;border-color:#f5b04166;background:#f5b04114}
+.tablewrap{overflow:auto}
+canvas{width:100%;height:190px;display:block}
+
+/* Console */
+.console{background:#0b0c11;border:1px solid var(--line);border-radius:var(--r);height:calc(100vh - 250px);min-height:320px;overflow:auto;padding:12px 14px;font:12.5px/1.6 var(--mono);color:#cfd5e3;white-space:pre-wrap;word-break:break-word}
+.console .t{color:#6c7489}
+.console .chat{color:#9fd7ff}
+.console .adm{color:#ff9ec0}
+.console .bad{color:#ff8a8f}
+.console .join{color:#8be0b9}
+
+/* Modal */
+.veil{position:fixed;inset:0;background:#05060acc;display:grid;place-items:center;z-index:20;padding:16px}
+.modal{width:min(640px,100%);background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 20px 60px #0009;overflow:hidden}
+.modal .mh{display:flex;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line);background:var(--side)}
+.modal .mh h2{margin:0;font-size:18px;flex:1;overflow:hidden;text-overflow:ellipsis}
+.modal .mb{padding:16px 18px}
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.facts div{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.facts span{display:block;color:var(--muted);font-size:11.5px}
+.x{border:0;background:none;color:var(--muted);font-size:22px;cursor:pointer;line-height:1}
+
+/* Login */
+.gate{min-height:100vh;display:grid;place-items:center;padding:20px;background:radial-gradient(900px 500px at 50% -10%,#ff4f8b22,transparent),var(--bg)}
+.gate .card{width:min(380px,100%);padding:26px}
+.gate .brand{justify-content:center;font-size:24px;margin-bottom:6px}
+.gate p{color:var(--muted);text-align:center;margin:0 0 8px}
+.err{color:#ff8a8f;min-height:20px;margin-top:10px;font-size:13px}
+
+/* Toasts */
+.toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:30}
+.toast{background:var(--card2);border:1px solid var(--line);border-left:4px solid var(--ok);padding:10px 14px;border-radius:8px;box-shadow:0 8px 24px #0007;max-width:340px}
+.toast.bad{border-left-color:var(--bad)}
+
+@media (max-width:1150px){.shell{grid-template-columns:200px minmax(0,1fr)} aside{display:none}}
+@media (max-width:760px){
+  .shell{grid-template-columns:1fr}
+  nav{display:flex;overflow-x:auto;padding:8px;gap:4px;border-right:0;border-bottom:1px solid var(--line)}
+  nav h6{display:none} nav button{width:auto;white-space:nowrap}
+  nav button.on{box-shadow:inset 0 -3px 0 var(--accent)}
+  main{padding:16px}
+  .two{grid-template-columns:1fr}
+  header .count,.me span{display:none}
+  .facts{grid-template-columns:1fr 1fr}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<div id="gate" class="gate hidden">
+  <form class="card" id="gateForm" autocomplete="on">
+    <div class="brand"><span class="mark">O</span><span>Odz<b>Admin</b></span></div>
+    <p id="gateText">Log in to manage your server</p>
+    <div id="pinBox" class="hidden">
+      <label for="gPin">PIN (shown in the server's window)</label>
+      <input type="text" id="gPin" inputmode="numeric" autocomplete="off" maxlength="4">
+    </div>
+    <label for="gUser">Username</label>
+    <input type="text" id="gUser" autocomplete="username" required>
+    <label for="gPass">Password</label>
+    <input type="password" id="gPass" autocomplete="current-password" required>
+    <div style="margin-top:18px"><button class="btn pri" style="width:100%" id="gateBtn">Log in</button></div>
+    <div class="err" id="gateErr" role="alert"></div>
+  </form>
+</div>
+
+<div id="app" class="hidden">
+  <header>
+    <div class="brand"><span class="mark">O</span><span>Odz<b>Admin</b></span></div>
+    <div class="srv"><span class="pill" id="hStatus">ONLINE</span><span class="name" id="hName">-</span><span class="count" id="hCount"></span></div>
+    <div class="me"><span id="hUser"></span><div class="av" id="hAv">?</div><button class="btn sm" id="logout">Log out</button></div>
+  </header>
+  <div class="shell">
+    <nav id="nav">
+      <h6>SERVER</h6>
+      <button data-p="dash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>Dashboard</button>
+      <button data-p="console"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 17 6-6-6-6M12 19h8"/></svg>Live Console</button>
+      <h6>PLAYERS</h6>
+      <button data-p="players"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 1 0 0-6M22 21c0-3-2-5-5-5.5"/></svg>Players</button>
+      <button data-p="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg>History</button>
+      <button data-p="bans"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg>Bans</button>
+      <button data-p="whitelist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Whitelist</button>
+      <h6>SETUP</h6>
+      <button data-p="admins"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Admins</button>
+      <button data-p="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
+    </nav>
+
+    <main>
+      <section data-page="dash">
+        <h1>Dashboard</h1><p class="sub">How your server is doing right now.</p>
+        <div class="grid stats">
+          <div class="card stat"><div class="k">Players online</div><div class="v" id="sPlayers">0<small>/32</small></div></div>
+          <div class="card stat"><div class="k">Uptime</div><div class="v" id="sUp">-</div></div>
+          <div class="card stat"><div class="k">Network since start</div><div class="v net" id="sNet">-</div></div>
+          <div class="card stat"><div class="k">Active bans</div><div class="v" id="sBans">0</div></div>
+        </div>
+        <div class="grid two" style="margin-top:16px">
+          <div class="card"><h3>Players over the last 24 hours</h3><canvas id="chart"></canvas></div>
+          <div class="card">
+            <h3>Quick actions</h3>
+            <label for="annText">Announcement to everyone</label>
+            <div class="row"><input type="text" id="annText" maxlength="110" placeholder="Server restarts in 10 minutes"><button class="btn pri" id="annBtn">Send</button></div>
+            <label>The server</label>
+            <div class="row">
+              <span class="tag" id="dProto">protocol</span><span class="tag" id="dList">listed</span><span class="tag" id="dWl">whitelist</span>
+            </div>
+            <label for="kickAllText">Kick everyone</label>
+            <div class="row"><input type="text" id="kickAllText" maxlength="100" placeholder="Reason (optional)"><button class="btn bad" id="kickAllBtn">Kick all</button></div>
+          </div>
+        </div>
+      </section>
+
+      <section data-page="console" class="hidden">
+        <h1>Live Console</h1><p class="sub">Everything the server says, as it happens: joins, chat, spawns and admin actions.</p>
+        <div class="row" style="margin-bottom:12px"><input type="text" id="conFilter" placeholder="Filter lines"><label class="switch" style="margin:0"><input type="checkbox" id="conScroll" checked>Follow</label></div>
+        <div class="console" id="console" aria-live="polite"></div>
+        <div class="row" style="margin-top:12px"><input type="text" id="conSay" maxlength="110" placeholder="Say something to everyone in the game"><button class="btn pri" id="conSayBtn">Announce</button></div>
+      </section>
+
+      <section data-page="players" class="hidden">
+        <h1>Players</h1><p class="sub">Everyone on the server. Click a player for details and actions.</p>
+        <div class="card">
+          <div class="row" style="margin-bottom:10px"><input type="text" id="plFilter" placeholder="Search by name, number or address"></div>
+          <div class="tablewrap"><table><thead><tr><th>#</th><th>Name</th><th>Address</th><th>Ping</th><th>Online</th><th>Health</th><th>Status</th><th></th></tr></thead><tbody id="plBody"></tbody></table></div>
+          <div class="empty hidden" id="plEmpty">Nobody is playing right now.</div>
+        </div>
+      </section>
+
+      <section data-page="history" class="hidden">
+        <h1>History</h1><p class="sub">What admins did, newest first.</p>
+        <div class="card tablewrap"><table><thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Who</th><th>Reason</th></tr></thead><tbody id="hiBody"></tbody></table><div class="empty hidden" id="hiEmpty">Nothing yet.</div></div>
+      </section>
+
+      <section data-page="bans" class="hidden">
+        <h1>Bans</h1><p class="sub">Banned players can't join, by name or by address.</p>
+        <div class="grid two">
+          <div class="card tablewrap"><table><thead><tr><th>Who</th><th>Reason</th><th>By</th><th>Until</th><th></th></tr></thead><tbody id="baBody"></tbody></table><div class="empty hidden" id="baEmpty">No bans.</div></div>
+          <div class="card">
+            <h3>Ban by hand</h3>
+            <label for="bName">Name</label><input type="text" id="bName" maxlength="24">
+            <label for="bIp">IP address</label><input type="text" id="bIp" maxlength="45" placeholder="Optional">
+            <label for="bReason">Reason</label><input type="text" id="bReason" maxlength="100">
+            <label for="bLen">How long</label><select id="bLen"></select>
+            <div style="margin-top:14px"><button class="btn bad" id="bAdd">Ban</button></div>
+          </div>
+        </div>
+      </section>
+
+      <section data-page="whitelist" class="hidden">
+        <h1>Whitelist</h1><p class="sub">When it's on, only these names can join.</p>
+        <div class="card" style="max-width:560px">
+          <label class="switch"><input type="checkbox" id="wOn">Whitelist on</label>
+          <label for="wNames">Names, one a line (as in the launcher's profile)</label>
+          <textarea id="wNames" spellcheck="false"></textarea>
+          <div style="margin-top:14px"><button class="btn pri" id="wSave">Save whitelist</button></div>
+        </div>
+      </section>
+
+      <section data-page="admins" class="hidden">
+        <h1>Admins</h1><p class="sub">Who can log in to OdzAdmin.</p>
+        <div class="grid two">
+          <div class="card tablewrap"><table><thead><tr><th>Username</th><th></th></tr></thead><tbody id="adBody"></tbody></table></div>
+          <div class="grid">
+            <div class="card">
+              <h3>Add an admin</h3>
+              <label for="aUser">Username</label><input type="text" id="aUser" maxlength="24" autocomplete="off">
+              <label for="aPass">Password (8 characters or more)</label><input type="password" id="aPass" autocomplete="new-password">
+              <div style="margin-top:14px"><button class="btn pri" id="aAdd">Add admin</button></div>
+            </div>
+            <div class="card">
+              <h3>Your password</h3>
+              <label for="pOld">Current password</label><input type="password" id="pOld" autocomplete="current-password">
+              <label for="pNew">New password</label><input type="password" id="pNew" autocomplete="new-password">
+              <div style="margin-top:14px"><button class="btn" id="pSave">Change password</button></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section data-page="settings" class="hidden">
+        <h1>Settings</h1><p class="sub">Saved at once; no restart needed.</p>
+        <div class="card" style="max-width:560px">
+          <label for="sName">Server name (as on the server list)</label><input type="text" id="sName" maxlength="32">
+          <label for="sMotd">Message of the day (shown to each player as they join)</label><input type="text" id="sMotd" maxlength="110" placeholder="Welcome! Be nice.">
+          <label for="sMax">Most players</label><input type="number" id="sMax" min="1" max="32">
+          <label class="switch"><input type="checkbox" id="sPrivate">Keep off the server list (friends add it by its address)</label>
+          <div style="margin-top:16px"><button class="btn pri" id="sSave">Save settings</button></div>
+        </div>
+      </section>
+    </main>
+
+    <aside>
+      <div class="top"><b><span>Players</span><span class="count" id="asCount">0</span></b><input type="text" id="asFilter" placeholder="Search players"></div>
+      <ul id="asList"></ul>
+    </aside>
+  </div>
+</div>
+
+<div id="veil" class="veil hidden" role="dialog" aria-modal="true" aria-labelledby="mName">
+  <div class="modal">
+    <div class="mh"><span class="tag" id="mId">#0</span><h2 id="mName">Player</h2><button class="x" id="mClose" aria-label="Close">&times;</button></div>
+    <div class="mb">
+      <div class="facts" id="mFacts"></div>
+      <label for="mText">Message or reason</label>
+      <input type="text" id="mText" maxlength="100" placeholder="Shown to the player">
+      <div class="row" style="margin-top:12px">
+        <button class="btn" id="mDm">Send message</button>
+        <button class="btn warn" id="mWarn">Warn</button>
+        <button class="btn bad" id="mKick">Kick</button>
+      </div>
+      <label for="mLen">Ban</label>
+      <div class="row"><select id="mLen" style="flex:1;min-width:150px"></select><button class="btn bad" id="mBan">Ban</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const LENGTHS = [["2 hours",2],["8 hours",8],["1 day",24],["2 days",48],["1 week",168],["2 weeks",336],["1 month",720],["Permanent",0]];
+let state = null, page = "dash", lastLine = 0, conLines = [], modalId = null, me = "", run = 0;
+
+function api(path, body) {
+  const opts = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json", "X-Odz": "1"}, body: JSON.stringify(body)};
+  return fetch(path, opts).then(r => r.json().catch(() => ({ok: false, error: "The server answered strangely"})).then(j => {
+    if (r.status === 401 && page !== "gate") { showGate(); }
+    if (!r.ok && j.ok === undefined) j.ok = false;
+    return j;
+  })).catch(() => ({ok: false, error: "Can't reach the server"}));
+}
+function toast(text, bad) {
+  const t = document.createElement("div");
+  t.className = "toast" + (bad ? " bad" : "");
+  t.textContent = text;
+  $("toasts").appendChild(t);
+  setTimeout(() => t.remove(), 4200);
+}
+function done(j, okText) { if (j.ok) toast(okText); else toast(j.error || "That didn't work", true); return j.ok; }
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) { if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v); }
+  for (const k of kids) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+}
+function dur(s) {
+  if (s < 60) return s + "s";
+  const m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  if (d) return d + "d " + (h % 24) + "h";
+  if (h) return h + "h " + (m % 60) + "m";
+  return m + "m";
+}
+function bytes(n) { const u = ["B","KB","MB","GB","TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; }
+function when(unix) { if (!unix) return "never"; const d = new Date(unix * 1000); return d.toLocaleDateString(undefined, {day: "numeric", month: "short"}) + " " + d.toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit"}); }
+function pingTag(p) { const s = el("span", {class: "ping" + (p == null ? "" : p > 150 ? " hi" : p > 80 ? " mid" : "")}, p == null ? "-" : p + "ms"); return s; }
+function fillLengths(sel) { sel.replaceChildren(...LENGTHS.map(([t, h]) => el("option", {value: h}, t))); sel.value = "24"; }
+
+// ----- Log in / first admin
+function showGate(setup) {
+  page = "gate";
+  $("app").classList.add("hidden"); $("gate").classList.remove("hidden");
+  $("pinBox").classList.toggle("hidden", !setup);
+  $("gateText").textContent = setup ? "First time: make the first admin account" : "Log in to manage your server";
+  $("gateBtn").textContent = setup ? "Create admin" : "Log in";
+  $("gPass").autocomplete = setup ? "new-password" : "current-password";
+  $("gateForm").dataset.setup = setup ? "1" : "";
+  (setup ? $("gPin") : $("gUser")).focus();
+}
+$("gateForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const setup = $("gateForm").dataset.setup === "1";
+  const body = {user: $("gUser").value.trim(), pass: $("gPass").value};
+  if (setup) body.pin = $("gPin").value.trim();
+  $("gateErr").textContent = "";
+  const j = await api(setup ? "/api/setup" : "/api/login", body);
+  if (j.ok) { $("gPass").value = ""; start(); } else $("gateErr").textContent = j.error || "That didn't work";
+});
+$("logout").onclick = async () => { await api("/api/logout", {}); showGate(false); };
+
+async function start() {
+  const s = await api("/api/status");
+  if (s.setup) return showGate(true);
+  if (!s.user) return showGate(false);
+  me = s.user;
+  $("hUser").textContent = me; $("hAv").textContent = me[0].toUpperCase();
+  $("gate").classList.add("hidden"); $("app").classList.remove("hidden");
+  go(location.hash.slice(1) || "dash");
+  run++; refresh(run); pollLog(run);
+}
+
+// ----- Pages
+function go(p) {
+  if (!document.querySelector(`section[data-page="${p}"]`)) p = "dash";
+  page = p;
+  if (location.hash.slice(1) !== p) history.replaceState(null, "", "#" + p);
+  document.querySelectorAll("main section").forEach(s => s.classList.toggle("hidden", s.dataset.page !== p));
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.p === p));
+  if (p === "history") loadHistory();
+  if (p === "bans") loadBans();
+  if (p === "whitelist" || p === "settings") loadSettings();
+  if (p === "admins") loadAdmins();
+  if (p === "console") { renderConsole(); scrollConsole(); }
+  if (p === "dash") drawChart();
+}
+$("nav").addEventListener("click", e => { const b = e.target.closest("button"); if (b) go(b.dataset.p); });
+
+// ----- Live state
+async function refresh(r) {
+  if (page === "gate" || r !== run) return;
+  const j = await api("/api/state");
+  if (r !== run) return;
+  if (j && j.players) { state = j; render(); }
+  setTimeout(() => refresh(r), 2000);
+}
+function render() {
+  const s = state;
+  $("hName").textContent = s.name;
+  $("hCount").textContent = s.players.length + " / " + s.max + " players";
+  $("sPlayers").replaceChildren(String(s.players.length), el("small", {}, "/" + s.max));
+  $("sUp").textContent = dur(s.uptime);
+  $("sNet").replaceChildren(bytes(s.bytes_in), el("span", {}, "in"), el("br"), bytes(s.bytes_out), el("span", {}, "out"));
+  $("sBans").textContent = s.bans;
+  $("dProto").textContent = "Protocol " + s.protocol + ", port " + s.port;
+  $("dList").textContent = s.private ? "Not on the server list" : "On the server list";
+  $("dList").className = "tag " + (s.private ? "amber" : "green");
+  $("dWl").textContent = s.whitelist_on ? "Whitelist on" : "Whitelist off";
+  $("dWl").className = "tag " + (s.whitelist_on ? "amber" : "");
+  renderSide(); renderPlayers();
+  if (page === "dash") drawChart();
+  if (modalId != null) fillModal();
+}
+function match(p, q) { q = q.trim().toLowerCase(); return !q || p.name.toLowerCase().includes(q) || String(p.id) === q || p.ip.includes(q); }
+function renderSide() {
+  const q = $("asFilter").value, list = state.players.filter(p => match(p, q));
+  $("asCount").textContent = state.players.length;
+  if (!list.length) { $("asList").replaceChildren(el("li", {class: "empty"}, state.players.length ? "No match" : "Nobody online")); return; }
+  $("asList").replaceChildren(...list.map(p => el("li", {onclick: () => openPlayer(p.id), title: p.name},
+    el("span", {class: "id"}, "#" + p.id), el("span", {class: "n"}, p.name), pingTag(p.ping))));
+}
+function renderPlayers() {
+  const list = state.players.filter(p => match(p, $("plFilter").value));
+  $("plEmpty").classList.toggle("hidden", state.players.length > 0);
+  $("plBody").replaceChildren(...list.map(p => el("tr", {},
+    el("td", {class: "mono"}, p.id), el("td", {}, p.name), el("td", {class: "mono"}, p.ip), el("td", {}, pingTag(p.ping)),
+    el("td", {}, dur(p.online)), el("td", {}, p.dead ? el("span", {class: "tag red"}, "Dead") : p.health + "%"),
+    el("td", {}, p.vehicle ? el("span", {class: "tag"}, "Driving") : el("span", {class: "tag"}, "On foot"), " ", p.wanted ? el("span", {class: "tag amber"}, "★".repeat(p.wanted)) : ""),
+    el("td", {}, el("button", {class: "btn sm", onclick: () => openPlayer(p.id)}, "Manage")))));
+}
+$("asFilter").oninput = renderSide;
+$("plFilter").oninput = renderPlayers;
+
+function drawChart() {
+  const c = $("chart"); if (!state || !c.offsetWidth) return;
+  const dpr = window.devicePixelRatio || 1, w = c.offsetWidth, h = c.offsetHeight;
+  c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+  const data = state.counts.length ? state.counts.concat([state.players.length]) : [state.players.length, state.players.length];
+  const max = Math.max(4, Math.ceil((Math.max(...data) + 1) / 4) * 4);
+  const pad = {l: 28, r: 8, t: 10, b: 20}, iw = w - pad.l - pad.r, ih = h - pad.t - pad.b;
+  g.font = "11px system-ui"; g.fillStyle = "#8a93a8"; g.strokeStyle = "#2a3040"; g.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const v = Math.round(max * i / 4), y = pad.t + ih - ih * i / 4;
+    g.beginPath(); g.moveTo(pad.l, y + .5); g.lineTo(w - pad.r, y + .5); g.stroke(); g.fillText(v, 4, y + 4);
+  }
+  const span = data.length - 1;
+  g.fillText(span > 60 ? Math.round(span / 60) + "h ago" : span + "m ago", pad.l, h - 5);
+  g.textAlign = "right"; g.fillText("now", w - pad.r, h - 5); g.textAlign = "left";
+  const x = i => pad.l + (span ? iw * i / span : iw), y = v => pad.t + ih - ih * v / max;
+  const grad = g.createLinearGradient(0, pad.t, 0, pad.t + ih); grad.addColorStop(0, "#ff4f8b55"); grad.addColorStop(1, "#ff4f8b00");
+  g.beginPath(); g.moveTo(x(0), y(data[0])); data.forEach((v, i) => g.lineTo(x(i), y(v)));
+  g.lineTo(x(span), pad.t + ih); g.lineTo(x(0), pad.t + ih); g.closePath(); g.fillStyle = grad; g.fill();
+  g.beginPath(); g.moveTo(x(0), y(data[0])); data.forEach((v, i) => g.lineTo(x(i), y(v))); g.strokeStyle = "#ff4f8b"; g.lineWidth = 2; g.stroke();
+}
+window.addEventListener("resize", () => page === "dash" && drawChart());
+
+// ----- Console
+async function pollLog(r) {
+  if (page === "gate" || r !== run) return;
+  const j = await api("/api/log?after=" + lastLine);
+  if (r !== run) return;
+  if (j && j.lines) {
+    if (j.last < lastLine) { conLines = []; }
+    lastLine = j.last;
+    if (j.lines.length) { conLines.push(...j.lines.map(l => l[1])); if (conLines.length > 2000) conLines = conLines.slice(-2000); if (page === "console") { renderConsole(); scrollConsole(); } }
+  }
+  setTimeout(() => pollLog(r), page === "console" ? 1000 : 4000);
+}
+function lineClass(t) {
+  if (t.includes("OdzAdmin:") || t.includes("put off the server")) return "adm";
+  if (/ joined as player | left \(| timed out /.test(t)) return "join";
+  if (/turned away|couldn't|can't/.test(t)) return "bad";
+  if (/^\[[^\]]+\] [^:]{1,24}: /.test(t) && !t.includes("Running:")) return "chat";
+  return "";
+}
+function renderConsole() {
+  const q = $("conFilter").value.toLowerCase();
+  const box = $("console");
+  box.replaceChildren(...conLines.filter(t => !q || t.toLowerCase().includes(q)).slice(-800).map(t => {
+    const m = t.match(/^(\[[^\]]+\]) ?(.*)$/);
+    return el("div", {class: lineClass(t)}, el("span", {class: "t"}, m ? m[1] + " " : ""), m ? m[2] : t);
+  }));
+}
+function scrollConsole() { if ($("conScroll").checked) $("console").scrollTop = $("console").scrollHeight; }
+$("conFilter").oninput = renderConsole;
+async function announce(input) {
+  const text = input.value.trim(); if (!text) return;
+  if (done(await api("/api/announce", {text}), "Announced to everyone")) input.value = "";
+}
+$("annBtn").onclick = () => announce($("annText"));
+$("conSayBtn").onclick = () => announce($("conSay"));
+$("annText").onkeydown = e => e.key === "Enter" && announce($("annText"));
+$("conSay").onkeydown = e => e.key === "Enter" && announce($("conSay"));
+$("kickAllBtn").onclick = async () => {
+  if (!state || !state.players.length) return toast("Nobody to kick", true);
+  if (!confirm("Kick all " + state.players.length + " players?")) return;
+  if (done(await api("/api/kick_all", {text: $("kickAllText").value.trim()}), "Everyone was kicked")) { $("kickAllText").value = ""; }
+};
+
+// ----- Player window
+function openPlayer(id) { modalId = id; $("mText").value = ""; fillLengths($("mLen")); fillModal(); $("veil").classList.remove("hidden"); $("mText").focus(); }
+function closePlayer() { modalId = null; $("veil").classList.add("hidden"); }
+function fillModal() {
+  const p = state && state.players.find(p => p.id === modalId);
+  if (!p) { $("mName").textContent = "Left the server"; $("mFacts").replaceChildren(); return; }
+  $("mId").textContent = "#" + p.id; $("mName").textContent = p.name;
+  const f = (k, v) => el("div", {}, el("span", {}, k), v);
+  $("mFacts").replaceChildren(f("IP address", p.ip), f("Ping", p.ping == null ? "-" : p.ping + " ms"), f("Online for", dur(p.online)),
+    f("Health", p.dead ? "Dead" : p.health + "%"), f("Wanted", p.wanted ? "★".repeat(p.wanted) : "None"), f("Where", p.vehicle ? "Driving" : "On foot"),
+    f("X", p.x), f("Y", p.y), f("Z", p.z));
+}
+async function act(action) {
+  const text = $("mText").value.trim();
+  if ((action === "dm" || action === "warn") && !text) return toast("Write the message first", true);
+  const p = state.players.find(p => p.id === modalId); if (!p) return;
+  const body = {id: p.id, action, text};
+  if (action === "ban") { body.hours = Number($("mLen").value); if (!confirm("Ban " + p.name + " (" + $("mLen").selectedOptions[0].text + ")?")) return; }
+  if (action === "kick" && !confirm("Kick " + p.name + "?")) return;
+  const words = {dm: "Message sent", warn: "Warned " + p.name, kick: "Kicked " + p.name, ban: "Banned " + p.name};
+  if (done(await api("/api/player", body), words[action])) { $("mText").value = ""; if (action === "kick" || action === "ban") closePlayer(); }
+}
+$("mDm").onclick = () => act("dm"); $("mWarn").onclick = () => act("warn"); $("mKick").onclick = () => act("kick"); $("mBan").onclick = () => act("ban");
+$("mClose").onclick = closePlayer;
+$("veil").addEventListener("click", e => { if (e.target === $("veil")) closePlayer(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && modalId != null) closePlayer(); });
+
+// ----- History, bans, whitelist, settings, admins
+async function loadHistory() {
+  const j = await api("/api/history"); if (!j.history) return;
+  $("hiEmpty").classList.toggle("hidden", j.history.length > 0);
+  $("hiBody").replaceChildren(...j.history.map(a => el("tr", {}, el("td", {class: "mono"}, when(a.when)), el("td", {}, a.admin), el("td", {}, a.what), el("td", {}, a.target), el("td", {}, a.reason))));
+}
+async function loadBans() {
+  const j = await api("/api/bans"); if (!j.bans) return;
+  $("baEmpty").classList.toggle("hidden", j.bans.length > 0);
+  $("baBody").replaceChildren(...j.bans.map(b => el("tr", {},
+    el("td", {}, b.name || "-", el("div", {class: "mono", style: "color:var(--muted)"}, b.ip || "")),
+    el("td", {}, b.reason), el("td", {}, b.by),
+    el("td", {}, b.active ? (b.until ? when(b.until) : el("span", {class: "tag red"}, "Permanent")) : el("span", {class: "tag"}, "Ended")),
+    el("td", {}, el("button", {class: "btn sm", onclick: async () => { if (confirm("Lift this ban?") && done(await api("/api/unban", {id: b.id}), "Ban lifted")) loadBans(); }}, "Lift")))));
+}
+fillLengths($("bLen"));
+$("bAdd").onclick = async () => {
+  const body = {name: $("bName").value.trim(), ip: $("bIp").value.trim(), reason: $("bReason").value.trim(), hours: Number($("bLen").value)};
+  if (done(await api("/api/ban_add", body), "Banned")) { ["bName", "bIp", "bReason"].forEach(i => $(i).value = ""); loadBans(); }
+};
+async function loadSettings() {
+  const j = await api("/api/settings"); if (j.name === undefined) return;
+  $("sName").value = j.name; $("sMotd").value = j.motd; $("sMax").value = j.max_players; $("sPrivate").checked = j.private;
+  $("wOn").checked = j.whitelist_on; $("wNames").value = j.whitelist.join("\n");
+}
+$("sSave").onclick = async () => {
+  const body = {name: $("sName").value.trim(), motd: $("sMotd").value, max_players: Number($("sMax").value) || 32, private: $("sPrivate").checked};
+  if (done(await api("/api/settings", body), "Settings saved")) loadSettings();
+};
+$("wSave").onclick = async () => {
+  const names = $("wNames").value.split("\n").map(n => n.trim()).filter(Boolean);
+  if (done(await api("/api/settings", {whitelist_on: $("wOn").checked, whitelist: names}), "Whitelist saved")) loadSettings();
+};
+async function loadAdmins() {
+  const j = await api("/api/admins"); if (!j.admins) return;
+  $("adBody").replaceChildren(...j.admins.map(a => el("tr", {}, el("td", {}, a, a.toLowerCase() === j.me.toLowerCase() ? el("span", {class: "tag green", style: "margin-left:8px"}, "You") : ""),
+    el("td", {style: "text-align:right"}, a.toLowerCase() === j.me.toLowerCase() ? "" : el("button", {class: "btn sm bad", onclick: async () => { if (confirm("Remove the admin " + a + "?") && done(await api("/api/admins_remove", {user: a}), "Removed " + a)) loadAdmins(); }}, "Remove")))));
+}
+$("aAdd").onclick = async () => {
+  if (done(await api("/api/admins_add", {user: $("aUser").value.trim(), pass: $("aPass").value}), "Admin added")) { $("aUser").value = ""; $("aPass").value = ""; loadAdmins(); }
+};
+$("pSave").onclick = async () => {
+  if (done(await api("/api/password", {old: $("pOld").value, new: $("pNew").value}), "Password changed")) { $("pOld").value = ""; $("pNew").value = ""; }
+};
+
+window.addEventListener("hashchange", () => page !== "gate" && go(location.hash.slice(1)));
+start();
+</script>
+</body>
+</html>

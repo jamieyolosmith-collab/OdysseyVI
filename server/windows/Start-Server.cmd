@@ -20,6 +20,12 @@ if errorlevel 1 (
   echo Letting the server through Windows Firewall ^(UDP %PORT%^). Windows will ask for permission...
   powershell -NoProfile -Command "Start-Process netsh -Verb RunAs -Wait -ArgumentList 'advfirewall firewall add rule name=OdysseyVI-Server dir=in action=allow protocol=UDP localport=%PORT%'"
 )
+rem 1.1.3B58: OdzAdmin, the web admin panel (TCP 40120).
+netsh advfirewall firewall show rule name=OdysseyVI-Admin >nul 2>&1
+if errorlevel 1 (
+  echo Letting the admin panel OdzAdmin through Windows Firewall ^(TCP 40120^). Windows will ask for permission...
+  powershell -NoProfile -Command "Start-Process netsh -Verb RunAs -Wait -ArgumentList 'advfirewall firewall add rule name=OdysseyVI-Admin dir=in action=allow protocol=TCP localport=40120'"
+)
 
 echo.
 echo  It shows on everyone's server list in the launcher (Multiplayer page) within 20 seconds.
@@ -31,6 +37,9 @@ echo  Friends in your home:
 for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4"') do echo                                  %%a
 echo  Friends anywhere else:
 powershell -NoProfile -Command "try { '                                  ' + (Invoke-RestMethod -TimeoutSec 5 https://api.ipify.org) + '   (at home, your router must forward UDP %PORT% to this PC)' } catch { '                                  (couldn''t look it up: search what is my IP)' }"
+echo.
+echo  Admin panel (OdzAdmin): http://localhost:40120 on this PC, or http://THIS-PC'S-ADDRESS:40120 from anywhere.
+echo  The first time, it asks for the PIN shown below.
 echo.
 echo  Up to 32 players. Close this window to stop the server.
 echo  ------------------------------------------------------------------------------------------

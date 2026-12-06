@@ -12,6 +12,7 @@ schtasks /delete /tn "OdysseyVI Server" /f >nul 2>&1
 schtasks /delete /tn "OdysseyVI Server Window" /f >nul 2>&1
 taskkill /im odysseyvi-server.exe /f >nul 2>&1
 netsh advfirewall firewall delete rule name=OdysseyVI-Server >nul 2>&1
+netsh advfirewall firewall delete rule name=OdysseyVI-Admin >nul 2>&1
 echo The OdysseyVI server is stopped and won't start by itself any more.
 echo (Close its window too, if one is open: it would start it again.)
 pause

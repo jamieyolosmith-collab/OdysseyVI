@@ -22,6 +22,8 @@ set "PORT=7788"
 if not "%~1"=="" set "PORT=%~1"
 netsh advfirewall firewall delete rule name=OdysseyVI-Server >nul 2>&1
 netsh advfirewall firewall add rule name=OdysseyVI-Server dir=in action=allow protocol=UDP localport=%PORT% >nul
+netsh advfirewall firewall delete rule name=OdysseyVI-Admin >nul 2>&1
+netsh advfirewall firewall add rule name=OdysseyVI-Admin dir=in action=allow protocol=TCP localport=40120 >nul
 rem A background server set up before (1.1.3B47) is stopped and removed: this one takes the port.
 schtasks /end /tn "OdysseyVI Server" >nul 2>&1
 schtasks /delete /tn "OdysseyVI Server" /f >nul 2>&1
@@ -39,6 +41,7 @@ echo.
 echo Done: the server is running in its own window now, and opens again whenever you log in.
 echo On a rented server, disconnecting Remote Desktop (rather than signing out) keeps it running.
 echo After the server machine restarts, log in once (Remote Desktop) and it starts again.
-echo On a rented server, also allow UDP %PORT% in the hosting company's own firewall, if it has one.
+echo On a rented server, also allow UDP %PORT% and TCP 40120 in the hosting company's own firewall, if it has one.
+echo Admin panel (OdzAdmin): http://THIS-SERVER'S-ADDRESS:40120 - the first time, use the PIN the server shows.
 echo Uninstall-Server.cmd removes it.
 pause

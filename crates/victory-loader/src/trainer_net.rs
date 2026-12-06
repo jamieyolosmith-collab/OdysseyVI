@@ -285,7 +285,23 @@ pub(crate) const BEHIND: Duration = Duration::from_millis(120);
 /// Another player's room event (1.1.3B51): used once (its copies are dropped), then shown or queued.
 fn take_event(e: Event) {
     let mut s = shared();
-    if e.from == s.my_id || e.from == 0 {
+    if e.from == 0 {
+        // 1.1.3B58: from the server itself (its admins on OdzAdmin): an announcement, a message to this
+        // player, a warning or the message of the day, in the chat.
+        drop(s);
+        if let What::Chat(text) = e.what {
+            let mut last = SERVER_SAID.lock().unwrap_or_else(|e| e.into_inner());
+            if e.n <= *last && *last - e.n < 1000 {
+                return;
+            }
+            *last = e.n;
+            drop(last);
+            log(&format!("multiplayer: the server says: {text}"));
+            victory_core::chat::push("Server", &text, false);
+        }
+        return;
+    }
+    if e.from == s.my_id {
         return;
     }
     let r = s.remotes.entry(e.from).or_insert_with(|| Remote::new(format!("Player {}", e.from)));
@@ -318,6 +334,15 @@ fn take_event(e: Event) {
             log(&format!("multiplayer: {name} {}", if kind == proto::PING_WAYPOINT { "shared their waypoint" } else { "pinged" }));
         }
     }
+}
+
+/// 1.1.3B58: the last of the server's own lines shown (each comes three times).
+static SERVER_SAID: Mutex<u32> = Mutex::new(0);
+
+/// 1.1.3B58: whether a refusal means stay out until this player connects again by hand (kicked or banned by
+/// an admin), rather than join again by itself.
+pub(crate) fn put_off(reason: &str) -> bool {
+    reason.starts_with("Kicked") || reason.starts_with("Banned")
 }
 
 /// Says a chat line or anything else to the room (1.1.3B51), when in one.
@@ -385,6 +410,8 @@ fn net_main(cfg: Config) {
     let start = Instant::now();
     let mut server: Option<SocketAddr> = None;
     let mut joined = false;
+    // 1.1.3B58: kicked or banned: no joining again until this player reconnects.
+    let mut put_out = false;
     let mut seq: u32 = 0;
     let (mut last_hello, mut last_send, mut last_ping, mut last_heard) = (None::<Instant>, Instant::now(), Instant::now(), Instant::now());
     let mut wait_until = Instant::now();
@@ -399,6 +426,7 @@ fn net_main(cfg: Config) {
                 let _ = socket.send_to(&Msg::Bye.encode(), at);
             }
             joined = false;
+            put_out = false;
             server = None;
             last_hello = None;
             wait_until = now;
@@ -420,7 +448,7 @@ fn net_main(cfg: Config) {
             std::thread::sleep(Duration::from_millis(100));
             continue;
         };
-        if !joined && now >= wait_until && last_hello.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1)) {
+        if !joined && !put_out && now >= wait_until && last_hello.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1)) {
             last_hello = Some(now);
             let hello = Msg::Hello { name: cfg.name.clone(), game: 0 };
             let _ = socket.send_to(&hello.encode(), at);
@@ -502,8 +530,19 @@ fn net_main(cfg: Config) {
                     s.my_id = id;
                 }
                 Msg::Refused { reason } => {
+                    if put_out {
+                        continue;
+                    }
                     log(&format!("multiplayer: refused: {reason}"));
-                    if joined {
+                    if put_off(&reason) {
+                        // 1.1.3B58: an admin kicked or banned this player: out, told why, until they reconnect.
+                        put_out = true;
+                        joined = false;
+                        victory_core::chat::push("Server", &reason, false);
+                        let mut s = shared();
+                        s.status = Status::Refused(reason);
+                        s.remotes.clear();
+                    } else if joined {
                         // The server forgot this player (it restarted): join again now.
                         joined = false;
                         last_hello = None;
@@ -2222,6 +2261,12 @@ mod tests {
         assert_eq!(walk_aim(at, v3(0.1, 0.0, 0.0)), at);
         let ahead = walk_aim(at, v3(6.0, 0.0, 0.0));
         assert!((ahead.x - 16.0).abs() < 1e-4 && ahead.y == 2.0 && ahead.z == 3.0);
+    }
+
+    #[test]
+    fn kicks_and_bans_keep_a_player_out_and_other_refusals_retry() {
+        assert!(put_off("Kicked: be nice") && put_off("Banned: griefing") && put_off("Banned until 2026-12-08 13:00 UTC: x"));
+        assert!(!put_off("The server is full (32 players)") && !put_off("Not joined: joining again") && !put_off("This server is whitelisted: ask an admin to add Jamie"));
     }
 
     #[test]

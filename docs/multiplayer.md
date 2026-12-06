@@ -147,6 +147,18 @@ It only links OdysseyVI players to a server you run. The game's own online servi
     taken out (`CLEAR_ROOM_FOR_ENTITY`) when they leave it.
   - *Vehicle weapons:* with nothing in hand in a vehicle, the vehicle's weapon is sent as the weapon. Shots
     from a vehicle start 3 m out from it towards the aim.
+- **OdzAdmin (1.1.3B58, `server/src/admin.rs`, `admin.html`):** the server serves a web panel on TCP 40120
+  (`--admin-port`, `--no-admin`): a standard-library HTTP server, one built-in page, and a JSON API behind a
+  session cookie (HttpOnly, SameSite=Strict). Changes also need the `X-Odz: 1` header. Logins are limited
+  to 8 failures per address per 15 minutes. The first admin is made with a PIN printed by the server.
+  Admins are stored with PBKDF2-SHA256 (20,000 rounds, 16-byte salt). Bans (name and/or address, until a
+  time or for ever), whitelist, settings (message of the day, most players) and history are kept in
+  `odzadmin/` beside the server.
+  - The server sends its own lines as `Relay` chat events from player 0 (three copies, its own count). The
+    trainer shows them as "Server". A `Refused` starting with "Kicked" or "Banned" stops the trainer
+    joining again until it reconnects.
+  - The server pings each player every 5 s (`Ping` with its own clock; the trainer's `Pong`) for the ping
+    shown, and counts players each minute for the chart.
 - **Log:** every 10 seconds, log.txt gets a "multiplayer:" line with the send rate and, for each player,
   updates a second, how far they're drawn from where they are, and whether their legs move or their
   vehicle is there.

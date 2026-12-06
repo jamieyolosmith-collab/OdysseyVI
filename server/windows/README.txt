@@ -33,6 +33,20 @@ ON A PC OR RENTED WINDOWS SERVER THAT STAYS ON
   (as administrator) instead; Watch-Server.cmd then shows what it's doing.
   Uninstall-Server.cmd (as administrator) removes either.
 
+ADMIN PANEL (OdzAdmin)
+  The server has a web admin panel, like txAdmin: open http://localhost:40120 on the server's PC, or
+  http://the-server's-address:40120 from any browser (TCP 40120 must be allowed through the firewall,
+  and on a rented server through the hosting company's firewall too).
+  - The first time, it asks for a PIN: the server's window (or server-log.txt) shows it. Then make your
+    admin account. Add more admins on the Admins page.
+  - Dashboard: players online, uptime, traffic, a 24-hour chart, announcements, kick everyone.
+  - Live Console: everything the server says, as it happens, and announcements.
+  - Players: click a player to message, warn, kick or ban them (by name and address; 2 hours to
+    permanent). Bans, History (what every admin did), Whitelist, Settings (name, message of the day,
+    most players, on or off the server list) and Admins pages.
+  - What it keeps is in the odzadmin folder beside the server. Passwords are stored salted and hashed.
+  - It's plain HTTP: use a strong password. To turn it off: --no-admin. Another port: --admin-port 40200.
+
 Notes
   - Up to 32 players on a server. Everyone on it plays together.
   - Everyone needs the same OdysseyVI version.

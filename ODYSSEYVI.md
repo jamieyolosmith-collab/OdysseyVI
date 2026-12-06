@@ -1,3 +1,32 @@
+# OdysseyVI 1.1.3B58 (beta)
+
+**OdzAdmin**, a web admin panel for your server, in the style of txAdmin. It's built into the server: open
+http://localhost:40120 on the server's PC, or http://your-server's-address:40120 from any browser.
+
+- **First time:** the server's window (and server-log.txt) shows a PIN. Enter it in the panel and make your
+  admin account. Add more admins on the Admins page.
+- **Dashboard:** players online, uptime, network traffic, a 24-hour player chart, announcements and "kick
+  everyone".
+- **Live Console:** everything the server says as it happens (joins, chat, spawns, admin actions), with a
+  filter, and announcements from there too.
+- **Players:** a live list on the right of every page, plus a full table. Click a player to see their
+  address, ping, time online, health, wanted level and where they are, and to message, warn, kick or ban
+  them (2 hours to permanent).
+- **Bans:** by name and by address (except the server's own machine), lifted any time, and added by hand.
+  A banned player is told why and until when.
+- **Whitelist:** only listed names can join while it's on.
+- **Settings:** server name, message of the day (shown to each player as they join), most players, and on
+  or off the server list. All saved at once, with no restart.
+- **History:** every admin action, who did it and when.
+- In the game: announcements, messages and warnings show in the chat as "Server". A kicked or banned
+  player stays out until they reconnect, instead of joining again by themselves.
+- What the panel keeps is in the `odzadmin` folder beside the server. Passwords are stored salted and
+  hashed (PBKDF2-SHA256). It's plain HTTP, so use a strong password. `--no-admin` turns it off, and
+  `--admin-port` moves it.
+- The server scripts now also open TCP 40120. On a rented server, allow TCP 40120 in the hosting
+  company's firewall too.
+- Same multiplayer protocol as B57 (8). Update the server to get the panel.
+
 # OdysseyVI 1.1.3B57 (beta)
 
 More sync work: smoother, fairer and lighter on the network. Nothing new to switch on.
