@@ -1,3 +1,18 @@
+# OdysseyVI 1.1.3B60 (beta)
+
+**One shared world**, like FiveM's OneSync: players near each other see the same traffic, pedestrians,
+parked cars and police. Update everyone and the server (multiplayer version 10).
+
+- **Same street for everyone:** where players are together (within 300 m), only one game makes the traffic
+  and pedestrians: the lowest player number's. The others make none there, clear their own, and draw copies
+  of that player's cars (with their drivers) and people, moving as they do.
+- **Every game shares what it made:** each player's game sends the cars and people around them (within
+  150 m), so the police chasing a wanted player, and the parked cars they shove, are the same for all.
+- **Kills and wrecks for everyone:** shooting a copied pedestrian or wrecking a copied car is sent to the
+  game it belongs to, which does the same, so everyone sees it dead or burning.
+- **How far:** copies are drawn within 200 m, up to 48 at once. Nothing to switch on.
+- **Not shared yet:** smashed street furniture and fires (only what explodes with a car or a person).
+
 # OdysseyVI 1.1.3B59 (beta)
 
 Safer servers, more for admins, and a scoreboard. Update everyone and the server (multiplayer version 9).

@@ -171,6 +171,19 @@ It only links OdysseyVI players to a server you run. The game's own online servi
     UTC; a restart puts everyone off with a reason their trainers join again after), timed messages
     (`messages.txt`, `message_every=` minutes), rules (`no_god`, `no_invisible`: a warning, then a kick
     after 30 s) and alerts (rules, moves over 150 m faster than 250 m/s, restarts).
+- **Shared world (1.1.3B60, protocol 10, `trainer_world.rs`):** each player's game sends its world things,
+  every 0.2 s (looked for every 0.4 s), as `World` datagrams of up to 12. These are the vehicles (with
+  driver model) and people on foot within 150 m that aren't mission entities, players or the trainer's. The
+  server passes them to players within 400 m of the sender.
+  - *Copies:* receivers draw copies within 200 m (at most 48; not where a copy of a player's own vehicle of
+    the same model is), made by `Job::WorldCopy` and kept as mission entities. They're moved like players'
+    vehicles and people (velocity, nudges, snaps, rotation blend, walks), and put away 2 s after their
+    owner stops sending them.
+  - *Who makes traffic:* the game makes none (all density multipliers 0 each frame) while a lower-numbered
+    player is within 300 m (again past 350 m). Its own cars and people within 150 m are then cleared every
+    2 s, unless the player is wanted (the police stay).
+  - *Kills and wrecks:* a copy killed or wrecked here while alive at its owner's is sent as a `WorldHit`
+    room event. The owner kills or explodes the real one, and the dead flag carries it to everyone.
 - **Log:** every 10 seconds, log.txt gets a "multiplayer:" line with the send rate and, for each player,
   updates a second, how far they're drawn from where they are, and whether their legs move or their
   vehicle is there.
@@ -249,7 +262,7 @@ odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--name "My server"] [--private]
 `--rooms` (before 1.1.3B52) is still accepted and does nothing.
 
 The server and the trainers must be from versions with the same protocol: 1.1.3B47 moved to protocol
-2, 1.1.3B49 to 3, 1.1.3B51 to 4, 1.1.3B52 to 5, 1.1.3B55 to 6, 1.1.3B56 to 7, 1.1.3B57 to 8 and 1.1.3B59 to 9, so update the server along with
+2, 1.1.3B49 to 3, 1.1.3B51 to 4, 1.1.3B52 to 5, 1.1.3B55 to 6, 1.1.3B56 to 7, 1.1.3B57 to 8, 1.1.3B59 to 9 and 1.1.3B60 to 10, so update the server along with
 everyone's OdysseyVI.
 
 ## What comes next

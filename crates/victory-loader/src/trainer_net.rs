@@ -19,6 +19,9 @@ pub(crate) mod proto;
 // OdysseyVI 1.1.3B55: moves, hits, aiming, wrecks, animations, bodyguards and markers shared.
 #[path = "trainer_sync.rs"]
 pub(crate) mod sync;
+// 1.1.3B60: the shared world (others' traffic, people and police drawn here).
+#[path = "trainer_world.rs"]
+pub(crate) mod world;
 
 use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -227,6 +230,8 @@ struct Shared {
     /// 1.1.3B51: room events this player has to send (chat lines, spawns), and other players' spawns
     /// and clears to carry out here.
     outbox: Vec<What>,
+    /// 1.1.3B60: this player's world things to send.
+    world_out: Vec<Msg>,
     spawns: VecDeque<Spawned>,
     unspawns: Vec<u16>,
     /// 1.1.3B59: each player's delay to the server (ms), from the server.
@@ -375,8 +380,14 @@ fn take_event(e: Event) {
                 sync::hit_taken(e.from, amount);
             }
         }
-        // 1.1.3B60: the shared world (in progress): kills and wrecks of world things, not used yet.
-        What::WorldHit { .. } => {}
+        // 1.1.3B60: one of this player's world things killed or wrecked by another: done here too.
+        What::WorldHit { owner, id, kind } => {
+            if owner == s.my_id {
+                drop(s);
+                world::hit(id, kind);
+            }
+            return;
+        }
         What::Ping { kind, x, y, z } => {
             drop(s);
             sync::marker(e.from, &name, kind, v3(x, y, z));
@@ -545,6 +556,10 @@ fn net_main(cfg: Config) {
                 log(&format!("multiplayer chat: {} (you): {line}", cfg.name));
                 send_event(What::Chat(line));
             }
+            // 1.1.3B60: this player's world things.
+            for m in std::mem::take(&mut shared().world_out) {
+                let _ = socket.send_to(&m.encode(), at);
+            }
             // 1.1.3B51: room events, each sent three times (at once, then 0.15 s and 0.4 s later).
             let new: Vec<What> = std::mem::take(&mut shared().outbox);
             for what in new {
@@ -668,8 +683,12 @@ fn net_main(cfg: Config) {
                     let mut s = shared();
                     s.pings = list.into_iter().collect();
                 }
-                // 1.1.3B60: the shared world (in progress): others' world things, not drawn yet.
-                Msg::World { .. } => {}
+                // 1.1.3B60: others' world things.
+                Msg::World { from, things } => {
+                    if from != 0 {
+                        world::receive(from, things);
+                    }
+                }
                 Msg::Admin { kind, x, y, z } => {
                     ADMIN_ORDERS.lock().unwrap_or_else(|e| e.into_inner()).push((kind, v3(x, y, z)));
                 }
@@ -1786,6 +1805,20 @@ pub(crate) fn frame(me: Thing) {
         .chain((driving && seat == -1).then_some((at, my_vehicle_model)))
         .collect();
     let my_ride = vehicle_of(me);
+    // 1.1.3B60: the shared world: which game makes the traffic here, this player's world things sent, the
+    // others' drawn (not over a copy of a player's own vehicle).
+    if connected {
+        let taken: Vec<(V3, u64)> = avatars
+            .values()
+            .flat_map(|a| [(a.vehicle, a.vehicle_model), (a.parked, a.vehicle_model)])
+            .filter(|(v, _)| exists(*v))
+            .map(|(v, m)| (position(v), m))
+            .collect();
+        let others: Vec<(u16, f32)> = remotes.iter().map(|(id, _, sm)| (*id, length(minus(v3(sm.x, sm.y, sm.z), at)))).collect();
+        world::frame(me, my_id, at, &others, &taken, wanted > 0, now, dt);
+    } else {
+        world::clear();
+    }
     for (id, st, sm) in remotes {
         // 1.1.3B57: their person is drawn only within 400 m (and taken away past 450 m, unless this player
         // rides in their vehicle); further, they're on the radar.

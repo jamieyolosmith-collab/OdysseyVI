@@ -159,6 +159,8 @@ pub(crate) enum Job {
     AvatarWeapon(u16),
     /// OdysseyVI 1.1.3B51: make the next thing another player spawned.
     RemoteSpawn,
+    /// 1.1.3B60: a copy of another player's world thing (a car or a person).
+    WorldCopy,
     /// OdysseyVI 1.1.3B55: make one of the bodyguards of the other player of this number.
     AvatarGuard(u16),
     /// OdysseyVI 1.1.3B53: the wardrobe: read it, put a piece on (true) or off, take everything off, save
@@ -1410,6 +1412,7 @@ fn run(job: Job) -> String {
         Job::AvatarVehicle(n) => net::make_avatar_vehicle(n),
         Job::AvatarWeapon(n) => net::arm_avatar(n),
         Job::RemoteSpawn => net::make_remote_spawn(),
+        Job::WorldCopy => net::world::make_job(),
         Job::AvatarGuard(n) => net::sync::make_guard(n),
         Job::WardrobeRead => story::read_job(),
         Job::Wear(item, on) => story::wear_job(item, on),
@@ -1422,7 +1425,7 @@ fn run(job: Job) -> String {
 
 /// Every command number here is a known one (for the hook's check).
 pub(super) fn all_ids() -> Vec<u64> {
-    id::ALL.iter().chain(net::IDS.iter()).chain(net::sync::IDS.iter()).chain(story::ids().iter()).copied().collect()
+    id::ALL.iter().chain(net::IDS.iter()).chain(net::sync::IDS.iter()).chain(net::world::IDS.iter()).chain(story::ids().iter()).copied().collect()
 }
 
 #[cfg(test)]
