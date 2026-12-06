@@ -41,8 +41,19 @@ pub const MAGIC: [u8; 4] = *b"OVMP";
 /// carry when they were taken (the sender's clock) and the room they're in; the server sends far players less
 /// often and settles two players in one seat. 9 (1.1.3B59): a hello carries the player's own key (their lasting
 /// identity) and the server's password; players' pings and admins' commands go to the players; a server says
-/// whether it has a password.
-pub const VERSION: u8 = 9;
+/// whether it has a password. 10 (1.1.3B60): the shared world: each player's game sends the cars and people it
+/// made (traffic, pedestrians, police) and the others draw them; kills and wrecks of them go back.
+pub const VERSION: u8 = 10;
+/// The most world things in one datagram, and how far from their owner they're shared (1.1.3B60).
+pub const WORLD_CHUNK: usize = 12;
+pub const WORLD_METRES: f32 = 150.0;
+/// World things: a vehicle or a person; flags: dead or wrecked, has a driver (1.1.3B60).
+pub const WORLD_VEHICLE: u8 = 1;
+pub const WORLD_PERSON: u8 = 2;
+pub const WORLD_DEAD: u8 = 1;
+pub const WORLD_DRIVEN: u8 = 2;
+/// What a player did to another's world thing (1.1.3B60).
+pub const WORLD_KILLED: u8 = 1;
 /// Within this many metres of a player, the others' states go to them in full; further, a few a second
 /// (1.1.3B57). Their people are drawn within it too.
 pub const NEAR_METRES: f32 = 400.0;
@@ -194,6 +205,8 @@ pub enum What {
     Unspawn,
     /// This player hurt player `target` (melee, a vehicle, anything but a bullet) by `amount` (version 6).
     Hit { target: u16, amount: u16 },
+    /// 1.1.3B60: this player killed or wrecked ([`WORLD_KILLED`]) world thing `id` of player `owner` (version 10).
+    WorldHit { owner: u16, id: u16, kind: u8 },
     /// A marker: a ping where they pointed ([`PING_HERE`]) or their map waypoint ([`PING_WAYPOINT`])
     /// (version 6).
     Ping { kind: u8, x: f32, y: f32, z: f32 },
@@ -261,6 +274,32 @@ pub enum Msg {
     Pings(Vec<(u16, u16)>),
     /// Server -> trainer: an admin's command for this player ([`ADMIN_TELEPORT`] and the rest) (version 9).
     Admin { kind: u8, x: f32, y: f32, z: f32 },
+    /// Trainer -> server, server -> trainer: world things a player's game made, near them (`from` is filled
+    /// in by the server) (version 10).
+    World { from: u16, things: Vec<WorldThing> },
+}
+
+/// 1.1.3B60: one world thing (a car or a person the game made) as its owner's game has it.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct WorldThing {
+    /// Its number in its owner's game (kept while it lives there).
+    pub id: u16,
+    pub kind: u8,
+    pub flags: u8,
+    /// Health, 0-100.
+    pub health: u8,
+    pub model: u64,
+    /// A vehicle's driver's model (0: none).
+    pub driver: u64,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub heading: f32,
+    pub vx: f32,
+    pub vy: f32,
+    pub vz: f32,
+    pub pitch: f32,
+    pub roll: f32,
 }
 
 pub const ADMIN_TELEPORT: u8 = 1;
@@ -287,6 +326,7 @@ const LIST: u8 = 16;
 const SEAT_TAKEN: u8 = 17;
 const PINGS: u8 = 18;
 const ADMIN: u8 = 19;
+const WORLD: u8 = 20;
 
 /// A server's name as it is sent: printable ASCII and spaces, trimmed, at most [`SERVER_NAME_MAX`] bytes;
 /// "OdysseyVI server" when that leaves nothing.
@@ -305,6 +345,7 @@ const WHAT_SPAWN: u8 = 2;
 const WHAT_UNSPAWN: u8 = 3;
 const WHAT_HIT: u8 = 4;
 const WHAT_PING: u8 = 5;
+const WHAT_WORLD_HIT: u8 = 6;
 
 fn put_event(out: &mut Vec<u8>, e: &Event) {
     out.extend_from_slice(&e.from.to_le_bytes());
@@ -329,6 +370,12 @@ fn put_event(out: &mut Vec<u8>, e: &Event) {
             out.push(WHAT_HIT);
             out.extend_from_slice(&target.to_le_bytes());
             out.extend_from_slice(&amount.to_le_bytes());
+        }
+        What::WorldHit { owner, id, kind } => {
+            out.push(WHAT_WORLD_HIT);
+            out.extend_from_slice(&owner.to_le_bytes());
+            out.extend_from_slice(&id.to_le_bytes());
+            out.push(*kind);
         }
         What::Ping { kind, x, y, z } => {
             out.push(WHAT_PING);
@@ -478,6 +525,21 @@ impl Msg {
                     out.extend_from_slice(&ms.to_le_bytes());
                 }
             }
+            Msg::World { from, things } => {
+                out.push(WORLD);
+                out.extend_from_slice(&from.to_le_bytes());
+                let n = things.len().min(WORLD_CHUNK);
+                out.push(n as u8);
+                for t in &things[..n] {
+                    out.extend_from_slice(&t.id.to_le_bytes());
+                    out.extend_from_slice(&[t.kind, t.flags, t.health]);
+                    out.extend_from_slice(&t.model.to_le_bytes());
+                    out.extend_from_slice(&t.driver.to_le_bytes());
+                    for v in [t.x, t.y, t.z, t.heading, t.vx, t.vy, t.vz, t.pitch, t.roll] {
+                        out.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+            }
             Msg::Admin { kind, x, y, z } => {
                 out.push(ADMIN);
                 out.push(*kind);
@@ -560,6 +622,34 @@ impl Msg {
                 Msg::Pings(list)
             }
             ADMIN => Msg::Admin { kind: r.u8()?, x: r.f32()?, y: r.f32()?, z: r.f32()? },
+            WORLD => {
+                let from = r.u16()?;
+                let n = usize::from(r.u8()?);
+                if n > WORLD_CHUNK {
+                    return None;
+                }
+                let mut things = Vec::with_capacity(n);
+                for _ in 0..n {
+                    things.push(WorldThing {
+                        id: r.u16()?,
+                        kind: r.u8()?,
+                        flags: r.u8()?,
+                        health: r.u8()?,
+                        model: r.u64()?,
+                        driver: r.u64()?,
+                        x: r.f32()?,
+                        y: r.f32()?,
+                        z: r.f32()?,
+                        heading: r.f32()?,
+                        vx: r.f32()?,
+                        vy: r.f32()?,
+                        vz: r.f32()?,
+                        pitch: r.f32()?,
+                        roll: r.f32()?,
+                    });
+                }
+                Msg::World { from, things }
+            }
             _ => return None,
         };
         // Nothing left over: a datagram is one message.
@@ -668,6 +758,7 @@ impl<'a> Reader<'a> {
             WHAT_UNSPAWN => What::Unspawn,
             WHAT_HIT => What::Hit { target: self.u16()?, amount: self.u16()? },
             WHAT_PING => What::Ping { kind: self.u8()?, x: self.f32()?, y: self.f32()?, z: self.f32()? },
+            WHAT_WORLD_HIT => What::WorldHit { owner: self.u16()?, id: self.u16()?, kind: self.u8()? },
             _ => return None,
         };
         Some(Event { from, n, what })
@@ -756,6 +847,13 @@ mod tests {
             Msg::SeatTaken { by: 31 },
             Msg::Pings((0..MAX_PLAYERS as u16).map(|n| (n, n * 7)).collect()),
             Msg::Admin { kind: ADMIN_TELEPORT, x: 1.5, y: -2.0, z: 30.25 },
+            Msg::World {
+                from: 7,
+                things: (0..WORLD_CHUNK as u16)
+                    .map(|n| WorldThing { id: n, kind: WORLD_VEHICLE, flags: WORLD_DRIVEN, health: 90, model: 0xABCD, driver: 0x1234, x: f32::from(n), y: -1.0, z: 2.0, heading: 0.5, vx: 3.0, vy: 0.0, vz: 0.0, pitch: 1.0, roll: -2.0 })
+                    .collect(),
+            },
+            Msg::Relay(Event { from: 2, n: 9, what: What::WorldHit { owner: 3, id: 400, kind: WORLD_KILLED } }),
         ];
         for m in all {
             let bytes = m.encode();

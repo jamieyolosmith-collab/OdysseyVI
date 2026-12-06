@@ -375,6 +375,8 @@ fn take_event(e: Event) {
                 sync::hit_taken(e.from, amount);
             }
         }
+        // 1.1.3B60: the shared world (in progress): kills and wrecks of world things, not used yet.
+        What::WorldHit { .. } => {}
         What::Ping { kind, x, y, z } => {
             drop(s);
             sync::marker(e.from, &name, kind, v3(x, y, z));
@@ -666,6 +668,8 @@ fn net_main(cfg: Config) {
                     let mut s = shared();
                     s.pings = list.into_iter().collect();
                 }
+                // 1.1.3B60: the shared world (in progress): others' world things, not drawn yet.
+                Msg::World { .. } => {}
                 Msg::Admin { kind, x, y, z } => {
                     ADMIN_ORDERS.lock().unwrap_or_else(|e| e.into_inner()).push((kind, v3(x, y, z)));
                 }

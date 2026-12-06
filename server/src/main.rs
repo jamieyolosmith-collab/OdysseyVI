@@ -699,7 +699,7 @@ impl Server {
                         }
                         What::Unspawn => say(&format!("{} cleared what they spawned", p.name)),
                         // 1.1.3B55: hits and markers pass quietly (they come often).
-                        What::Hit { .. } | What::Ping { .. } => {}
+                        What::Hit { .. } | What::Ping { .. } | What::WorldHit { .. } => {}
                     }
                 }
                 let relay = Msg::Relay(Event { from: p.id, n: e.n, what: e.what });
@@ -719,6 +719,21 @@ impl Server {
                 }
                 None => Vec::new(),
             },
+            // 1.1.3B60: the world things a player's game made, to the players near them (within the near range).
+            Msg::World { things, .. } => {
+                let Some(p) = self.players.get_mut(&from) else { return Vec::new() };
+                p.last_heard = now;
+                let (id, here) = (p.id, p.at);
+                let msg = Msg::World { from: id, things };
+                self.players
+                    .iter()
+                    .filter(|(a, q)| **a != from && match (here, q.at) {
+                        (Some(h), Some(t)) => apart(h, t) <= NEAR_METRES,
+                        _ => false,
+                    })
+                    .map(|(a, _)| (*a, msg.clone()))
+                    .collect()
+            }
             // 1.1.3B58: a player answering the server's own ping (their delay, for OdzAdmin).
             Msg::Pong(t) => {
                 if let Some(p) = self.players.get_mut(&from) {
@@ -1168,6 +1183,19 @@ mod tests {
         assert!(said(&s.sweep(t0 + Duration::from_secs(61))).contains(&"One".to_string()));
         s.handle(addr(1), Msg::Ping(2), t0 + Duration::from_secs(120));
         assert!(said(&s.sweep(t0 + Duration::from_secs(122))).contains(&"Two".to_string()));
+    }
+
+    #[test]
+    fn world_things_go_to_the_players_near_their_owner() {
+        let t0 = Instant::now();
+        let mut s = server(t0);
+        for (n, x) in [(1u16, 0.0f32), (2, 100.0), (3, 5000.0)] {
+            s.handle(addr(n), hello_with(&format!("P{n}"), n as u8, ""), t0);
+            s.handle(addr(n), Msg::State(State { seq: 1, x, ..State::default() }), t0);
+        }
+        let things = vec![proto::WorldThing { id: 4, kind: proto::WORLD_PERSON, ..Default::default() }];
+        let out = s.handle(addr(1), Msg::World { from: 0, things: things.clone() }, t0);
+        assert_eq!(out, vec![(addr(2), Msg::World { from: 1, things })]);
     }
 
     #[test]
