@@ -1580,6 +1580,27 @@ fn learn_rotation_units(yaw: f32, heading: f32) {
     }
 }
 
+/// 1.1.3B63: (entity, world vector in radians a second): its turning speed.
+const ANGULAR_VELOCITY: u64 = 0x6C02_4422_F1CA_C1EA;
+/// (entity, relative) -> vector: its velocity.
+const SPEED_VECTOR: u64 = 0x95BE_623A_0D24_F67E;
+/// (vehicle, metres a second, bool): its speed along where it faces, wheels and all.
+const FORWARD_SPEED: u64 = 0x60ED_0918_0606_D50B;
+/// (vehicle, bool): its handbrake.
+const HANDBRAKE: u64 = 0x3B16_68EF_6E41_AE51;
+
+/// The way from `from` to `to` round the short side, signed (`turn` a full turn).
+pub(crate) fn signed_turn(from: f32, to: f32, turn: f32) -> f32 {
+    let d = (to - from).rem_euclid(turn);
+    if d > turn / 2.0 { d - turn } else { d }
+}
+
+/// The turning speed (radians a second, left positive) that closes a heading gap in about a fifth of a
+/// second, at most 4 radians a second.
+pub(crate) fn yaw_rate(off: f32, turn: f32) -> f32 {
+    (off * std::f32::consts::TAU / turn * 5.0).clamp(-4.0, 4.0)
+}
+
 /// A full turn in the rotation's units.
 fn rotation_turn() -> f32 {
     if ROTATION_RADIANS.load(Ordering::Relaxed) { std::f32::consts::TAU } else { 360.0 }
@@ -2146,8 +2167,31 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
         // 1.1.3B49: pulled along too, so it keeps up even if the velocity it's given doesn't take.
         nudge(v, plus(cur, off, pull(dt)));
     }
-    blend_rotation(v, st, gap > SNAP_DRIVING, dt);
-    set_velocity(v, drive_velocity(v3(st.vx, st.vy, st.vz), if gap > SNAP_DRIVING { V3::default() } else { off }));
+    // 1.1.3B63: turned by a turning speed and moved by a speed, so the game's own physics carry it: its
+    // wheels roll, its springs work and it settles on the ground. B62 and before set its rotation and its
+    // whole velocity (up and down too) every frame, which held it off its springs and its wheels still:
+    // it floated along. Its rotation is still set outright when far off (a crash, a flip, a teleport).
+    let turn = rotation_turn();
+    let cur_rot = super::super::from_cells(&call(super::super::id::ROTATION, &with(v, &[i(2)])));
+    let tilt_off = angle_apart(cur_rot.x, st.pitch, turn).max(angle_apart(cur_rot.y, st.roll, turn));
+    let yaw_off = signed_turn(cur_rot.z, st.yaw, turn);
+    if gap > SNAP_DRIVING || tilt_off > turn / 8.0 || yaw_off.abs() > turn / 8.0 || !yaw_off.is_finite() {
+        blend_rotation(v, st, true, dt);
+    } else {
+        let [w0, w1] = cells(v3(0.0, 0.0, yaw_rate(yaw_off, turn)));
+        call(ANGULAR_VELOCITY, &with(v, &[w0, w1]));
+    }
+    let mut vel = drive_velocity(v3(st.vx, st.vy, st.vz), if gap > SNAP_DRIVING { V3::default() } else { off });
+    // Up and down left to the springs and gravity, unless they're well above or below (a jump, a ramp, a drop).
+    if off.z.abs() < 1.0 && st.vz.abs() < 3.0 {
+        vel.z = super::super::from_cells(&call(SPEED_VECTOR, &with(v, &[b(false)]))).z;
+    }
+    // Its wheels turned at the speed it goes (the driver here would otherwise hold it braked), then the
+    // whole velocity given.
+    let ahead = super::super::from_cells(&call(super::super::id::FORWARD, &with(v, &[])));
+    call(FORWARD_SPEED, &with(v, &[f(vel.x * ahead.x + vel.y * ahead.y + vel.z * ahead.z), b(false)]));
+    call(HANDBRAKE, &with(v, &[b(false)]));
+    set_velocity(v, vel);
     gap
 }
 
@@ -2445,6 +2489,16 @@ mod tests {
         assert_eq!(turn_share(5.0, 360.0, 0.001), 0.25);
         assert_eq!(turn_share(0.1, std::f32::consts::TAU, 0.1), 0.7);
         assert!((angle_apart(179.0, -179.0, 360.0) - 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn vehicles_turn_the_short_way_at_a_turning_speed() {
+        assert_eq!(signed_turn(350.0, 10.0, 360.0), 20.0);
+        assert_eq!(signed_turn(10.0, 350.0, 360.0), -20.0);
+        assert!((signed_turn(0.1, -0.1, std::f32::consts::TAU) + 0.2).abs() < 1e-5);
+        assert!((yaw_rate(9.0, 360.0) - 9f32.to_radians() * 5.0).abs() < 1e-5);
+        assert_eq!(yaw_rate(90.0, 360.0), 4.0);
+        assert_eq!(yaw_rate(-90.0, 360.0), -4.0);
     }
 
     #[test]

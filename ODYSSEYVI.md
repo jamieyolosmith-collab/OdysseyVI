@@ -7,6 +7,11 @@ Players only (the server stays on B61).
   read a time limit of 0 and dropped the walk at once. That's why the walk never showed since B47 (B62's
   log: "move ratio 0.0" every time). The walk now gets them as the game reads them, so other players'
   legs and arms move as they walk, run and sprint.
+- **Other players' vehicles drive instead of floating.** Their vehicle had its rotation and its whole
+  velocity (up and down too) set every frame, which held it off its springs with its wheels still. Now
+  it's turned by a turning speed and moved by a speed, so the game's own physics carry it: wheels roll at
+  the speed it goes (and it isn't held braked by the driver), the springs work and it sits on the road.
+  Its rotation is only set outright when it's far off (a crash, a flip, a teleport).
 - **No more remaking a player over and over.** B62's log showed a player's person made again several
   times in 10 seconds ("they changed character"). A change of character now has to last 1.5 seconds, and
   the log says which models it was between.
