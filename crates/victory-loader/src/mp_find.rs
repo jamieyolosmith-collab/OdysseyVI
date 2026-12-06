@@ -24,6 +24,8 @@ pub struct Found {
     pub ping_ms: Option<u32>,
     /// On the home network.
     pub lan: bool,
+    /// 1.1.3B59: it needs a password.
+    pub locked: bool,
 }
 
 /// Where to look.
@@ -74,7 +76,7 @@ pub fn find(search: &Search) -> Vec<Found> {
     // Each address asked, when; what the list said about each; what each answered.
     let mut asked: HashMap<SocketAddrV4, Instant> = HashMap::new();
     let mut listed: HashMap<SocketAddrV4, proto::Listed> = HashMap::new();
-    let mut answered: HashMap<SocketAddrV4, (String, u8, u8, u32)> = HashMap::new();
+    let mut answered: HashMap<SocketAddrV4, (String, u8, u8, u32, bool)> = HashMap::new();
     let mut broadcast_at: Option<Instant> = None;
     let ask = |at: SocketAddrV4, asked: &mut HashMap<SocketAddrV4, Instant>| {
         if !asked.contains_key(&at) {
@@ -119,23 +121,24 @@ pub fn find(search: &Search) -> Vec<Found> {
                     ask(at, &mut asked);
                 }
             }
-            Some(Msg::Info { t: got, name, players, max }) if got == t => {
+            Some(Msg::Info { t: got, name, players, max, locked }) if got == t => {
                 let sent = asked.get(&from).copied().or(broadcast_at).unwrap_or(start);
                 let ms = sent.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
-                answered.entry(from).or_insert((name, players, max, ms));
+                answered.entry(from).or_insert((name, players, max, ms, locked));
             }
             _ => {}
         }
     }
     let mut out: Vec<Found> = answered
         .iter()
-        .map(|(at, (name, players, max, ms))| Found {
+        .map(|(at, (name, players, max, ms, locked))| Found {
             name: name.clone(),
             address: at.to_string(),
             players: *players,
             max: *max,
             ping_ms: Some(*ms),
             lan: is_lan(*at.ip()),
+            locked: *locked,
         })
         .collect();
     for (at, l) in &listed {
@@ -147,7 +150,7 @@ pub fn find(search: &Search) -> Vec<Found> {
         if out.iter().any(|f| f.lan && f.name == l.name && f.address.ends_with(&format!(":{}", at.port()))) {
             continue;
         }
-        out.push(Found { name: l.name.clone(), address: at.to_string(), players: l.players, max: l.max, ping_ms: None, lan: is_lan(*at.ip()) });
+        out.push(Found { name: l.name.clone(), address: at.to_string(), players: l.players, max: l.max, ping_ms: None, lan: is_lan(*at.ip()), locked: false });
     }
     out.sort_by(|a, b| match (a.ping_ms, b.ping_ms) {
         (Some(x), Some(y)) => x.cmp(&y).then_with(|| a.name.cmp(&b.name)),

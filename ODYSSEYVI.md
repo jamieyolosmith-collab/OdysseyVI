@@ -1,3 +1,32 @@
+# OdysseyVI 1.1.3B59 (beta)
+
+Safer servers, more for admins, and a scoreboard. Update everyone and the server (multiplayer version 9).
+
+- **Lasting player IDs (licenses):** each OdysseyVI install now has its own key, kept in
+  `%LOCALAPPDATA%\victory\data\multiplayer-key.txt`. Servers know a player by it, like FiveM's `license:`,
+  whatever name they use. Bans and the whitelist can go by license, so changing your profile name no longer
+  gets round a ban.
+- **Server passwords:** set one in OdzAdmin's Settings. The launcher's server list shows a Password badge
+  and a box to type it in before Join.
+- **A line when full:** players wait their turn ("you're 2 of 3 in line") instead of being turned away; the
+  first in line gets the next free place.
+- **Scoreboard:** hold **Page Up** in the game to see everyone on the server, with their number and ping.
+- **OdzAdmin:**
+  - *Player actions:* teleport a player to another player, freeze, unfreeze and heal them (their game does
+    it at once and tells them in the chat).
+  - *Player List:* everyone who has played here, by license, with first and last seen, time played and
+    joins. Any of them can be banned by license even when they're offline.
+  - *Notes and history:* each player's window has admin notes and everything admins did with them.
+  - *Restarts & Messages:* daily restart times (UTC) and "restart in 1, 5 or 15 minutes, or now", counted
+    down in the game's chat. Everyone's game joins again by itself. Plus timed messages, said in turn.
+  - *Rules and alerts:* turn off trainer god mode and invisibility on your server (players are warned,
+    then kicked after 30 seconds). Alerts for broken rules, players moving impossibly fast (often a trainer
+    teleport), and restarts.
+  - The first-time PIN now shows on its own lines in the server's window.
+- **Game file check:** before Play, the launcher checks the game folder. Downloads that haven't finished
+  (like `movies.rpf.!ut`), missing files and, for build 1.0.2.1, files of the wrong size are listed plainly,
+  instead of the game stopping itself a second in.
+
 # OdysseyVI 1.1.3B58 (beta)
 
 **OdzAdmin**, a web admin panel for your server, in the style of txAdmin. It's built into the server: open

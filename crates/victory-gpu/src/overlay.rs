@@ -1110,6 +1110,46 @@ pub(crate) fn render_radar(dots: &[victory_core::menu::Dot], frame_h: usize) -> 
     Some(bm)
 }
 
+/// OdysseyVI 1.1.3B59: the scoreboard (PageUp held): the server and its count, then each player's number,
+/// name and delay, this player's in amber.
+pub(crate) fn render_board(title: &str, rows: &[victory_core::menu::BoardRow], frame_h: usize) -> Option<Bitmap> {
+    let s = scale(frame_h);
+    let px = |v: f32| (v * s).round() as i32;
+    let g = Gdi::new(s)?;
+    let (pad, w) = (px(16.0), px(420.0));
+    let line_h = g.measure(ROW, "Ag").1 + px(6.0);
+    let head_h = g.measure(VALUE, "Ag").1 + px(10.0);
+    let shown = rows.len().min(32);
+    let h = pad + head_h + px(4.0) + shown as i32 * line_h + pad;
+    let mut bm = Bitmap::new(w as usize, h as usize);
+    bm.fill_round((0, 0, w as usize, h as usize), 12.0 * s, CARD, 215);
+    let count = format!("{} playing", rows.len());
+    g.draw(&mut bm, VALUE, title, pad, pad, WHITE);
+    let (cw, _) = g.measure(SMALL, &count);
+    g.draw(&mut bm, SMALL, &count, w - pad - cw, pad + px(4.0), DIM);
+    let rule_y = (pad + head_h) as usize;
+    bm.fill_round((pad as usize, rule_y, (w - 2 * pad) as usize, px(1.0).max(1) as usize), 0.0, WHITE, 40);
+    let mut y = pad + head_h + px(6.0);
+    for r in rows.iter().take(shown) {
+        let colour = if r.me { ACCENT[1] } else { WHITE };
+        let id = format!("{}", r.id);
+        g.draw(&mut bm, ROW, &id, pad, y, DIM);
+        let name: String = r.name.chars().take(24).collect();
+        g.draw(&mut bm, ROW, &name, pad + px(44.0), y, colour);
+        let ping = r.ping.map_or("-".to_string(), |p| format!("{p} ms"));
+        let (pw, _) = g.measure(ROW, &ping);
+        let ping_colour = match r.ping {
+            Some(p) if p > 150 => [242, 84, 91],
+            Some(p) if p > 80 => ACCENT[1],
+            Some(_) => [60, 207, 145],
+            None => DIM,
+        };
+        g.draw(&mut bm, ROW, &ping, w - pad - pw, y, ping_colour);
+        y += line_h;
+    }
+    Some(bm)
+}
+
 /// The chat keys (1.1.3B51): while the chat's typing line is open, every key goes to it and none to the
 /// game (or anything else); T opens it while the game is in front and chat is on. A low-level keyboard
 /// hook on the overlay's thread, which runs its message loop.
@@ -1408,6 +1448,8 @@ fn run(game: HWND, adapter: Option<IDXGIAdapter3>) {
         };
         let chat_window = make_card();
         let radar_window = make_card();
+        // OdysseyVI 1.1.3B59: the scoreboard's window (while PageUp is held).
+        let board_window = make_card();
         let chat_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(chat_keys::hook), instance, 0);
         if chat_hook.is_null() {
             tracing::warn!("overlay: the chat's keyboard hook wasn't set; chat can't be typed");
@@ -1466,6 +1508,46 @@ fn run(game: HWND, adapter: Option<IDXGIAdapter3>) {
             let at = POINT { x: origin.x + client.right - bm.w as i32 - m * 3, y: origin.y + client.bottom - bm.h as i32 - m * 6 };
             present(radar_window, &bm, at);
             SetWindowPos(radar_window, HWND_TOPMOST, at.x, at.y, bm.w as i32, bm.h as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        };
+        // What the scoreboard last showed (nothing: hidden).
+        let mut board_seen: Option<(String, Vec<victory_core::menu::BoardRow>, i32)> = None;
+        let board_refresh = |seen: &mut Option<(String, Vec<victory_core::menu::BoardRow>, i32)>| {
+            if board_window.is_null() {
+                return;
+            }
+            const VK_PRIOR: i32 = 0x21;
+            let held = GetAsyncKeyState(VK_PRIOR) as u16 & 0x8000 != 0;
+            let mut client = std::mem::zeroed::<RECT>();
+            let mut origin = POINT { x: 0, y: 0 };
+            let board = victory_core::menu::board();
+            let up = held
+                && board.is_some()
+                && IsWindow(game) != 0
+                && IsIconic(game) == 0
+                && ours_in_front()
+                && GetClientRect(game, &mut client) != 0
+                && ClientToScreen(game, &mut origin) != 0;
+            let Some((title, rows)) = board.filter(|_| up) else {
+                if seen.take().is_some() {
+                    ShowWindow(board_window, SW_HIDE);
+                }
+                return;
+            };
+            let now = Some((title.clone(), rows.clone(), client.bottom));
+            if now == *seen {
+                return;
+            }
+            *seen = now;
+            let frame_h = client.bottom.max(1) as usize;
+            let Some(bm) = render_board(&title, &rows, frame_h) else {
+                ShowWindow(board_window, SW_HIDE);
+                return;
+            };
+            // Across the top middle of the picture.
+            let m = margin(frame_h) as i32;
+            let at = POINT { x: origin.x + (client.right - bm.w as i32) / 2, y: origin.y + m * 6 };
+            present(board_window, &bm, at);
+            SetWindowPos(board_window, HWND_TOPMOST, at.x, at.y, bm.w as i32, bm.h as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         };
         let mut radar_tick = 0u32;
         // OdysseyVI 1.1.3B49: a small window for each name over another player, made when first needed;
@@ -1588,6 +1670,8 @@ fn run(game: HWND, adapter: Option<IDXGIAdapter3>) {
                     tags_refresh(&mut tag_windows);
                     // The radar ten times a second.
                     radar_tick = radar_tick.wrapping_add(1);
+                    // 1.1.3B59: the scoreboard as often as the timer runs (so PageUp shows it at once).
+                    board_refresh(&mut board_seen);
                     if radar_tick % 3 == 0 {
                         radar_refresh();
                     }

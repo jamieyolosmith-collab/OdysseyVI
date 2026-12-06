@@ -159,6 +159,18 @@ It only links OdysseyVI players to a server you run. The game's own online servi
     joining again until it reconnects.
   - The server pings each player every 5 s (`Ping` with its own clock; the trainer's `Pong`) for the ping
     shown, and counts players each minute for the chart.
+- **Licenses, passwords, queue, scoreboard, admin commands (1.1.3B59, protocol 9):** `Hello` carries the
+  install's 16-byte key (`%LOCALAPPDATA%\victory\data\multiplayer-key.txt`) and the password
+  (`VICTORY_MP_PASSWORD` from the launcher). The server knows the player as `license:` plus the first 20 hex
+  digits of the key's SHA-256. `Info` says whether a password is needed. When full, players queue by license
+  (dropped after 15 s without asking), and the first in line takes the next free place. `Pings` (each
+  player's delay, measured by the server) goes to everyone each second for the scoreboard (PageUp, drawn by
+  the overlay). `Admin { kind, x, y, z }` teleports, freezes, unfreezes or heals the player, sent three times.
+  - *OdzAdmin:* the player list (`odzadmin/players.txt`: license, last name, first and last seen, time
+    played, joins, notes), bans by license (an eighth column in `bans.txt`), restarts (`restarts=` times in
+    UTC; a restart puts everyone off with a reason their trainers join again after), timed messages
+    (`messages.txt`, `message_every=` minutes), rules (`no_god`, `no_invisible`: a warning, then a kick
+    after 30 s) and alerts (rules, moves over 150 m faster than 250 m/s, restarts).
 - **Log:** every 10 seconds, log.txt gets a "multiplayer:" line with the send rate and, for each player,
   updates a second, how far they're drawn from where they are, and whether their legs move or their
   vehicle is there.
@@ -237,7 +249,7 @@ odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--name "My server"] [--private]
 `--rooms` (before 1.1.3B52) is still accepted and does nothing.
 
 The server and the trainers must be from versions with the same protocol: 1.1.3B47 moved to protocol
-2, 1.1.3B49 to 3, 1.1.3B51 to 4, 1.1.3B52 to 5, 1.1.3B55 to 6, 1.1.3B56 to 7 and 1.1.3B57 to 8, so update the server along with
+2, 1.1.3B49 to 3, 1.1.3B51 to 4, 1.1.3B52 to 5, 1.1.3B55 to 6, 1.1.3B56 to 7, 1.1.3B57 to 8 and 1.1.3B59 to 9, so update the server along with
 everyone's OdysseyVI.
 
 ## What comes next

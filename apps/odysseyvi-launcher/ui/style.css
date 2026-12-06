@@ -1285,7 +1285,10 @@ body.has-photo .bg-shade {
 .srv-ping.slow { color: var(--warn); }
 .srv-ping.none { color: var(--faint); }
 .srv .btn { justify-self: end; }
+/* 1.1.3B59: a server with a password: its box before the numbers */
+.srv.has-pw { grid-template-columns: 1fr 150px 74px 82px 86px; }
+.srv-pw { width: 100%; min-width: 0; padding: 6px 9px; font-size: 12.5px; }
 @media (max-width: 760px) {
-  .srv { grid-template-columns: 1fr auto; }
+  .srv, .srv.has-pw { grid-template-columns: 1fr auto; }
   .srv-players, .srv-ping { text-align: left; }
 }

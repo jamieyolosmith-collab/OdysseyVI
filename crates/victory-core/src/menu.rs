@@ -113,6 +113,31 @@ pub fn radar() -> Option<Vec<Dot>> {
     }
 }
 
+/// OdysseyVI 1.1.3B59: one row of the multiplayer scoreboard (shown while PageUp is held): a player's number,
+/// name and delay to the server (ms), and whether it's this player.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoardRow {
+    pub id: u16,
+    pub name: String,
+    pub ping: Option<u16>,
+    pub me: bool,
+}
+
+/// The scoreboard: its title (the server) and rows, while the trainer is on a server.
+static BOARD: Mutex<Option<(std::time::Instant, String, Vec<BoardRow>)>> = Mutex::new(None);
+
+pub fn set_board(board: Option<(String, Vec<BoardRow>)>) {
+    *BOARD.lock().unwrap_or_else(|e| e.into_inner()) = board.map(|(t, r)| (std::time::Instant::now(), t, r));
+}
+
+/// The scoreboard, while it's being set (it goes a second after it isn't).
+pub fn board() -> Option<(String, Vec<BoardRow>)> {
+    match BOARD.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some((when, t, rows)) if when.elapsed() < std::time::Duration::from_secs(1) => Some((t.clone(), rows.clone())),
+        _ => None,
+    }
+}
+
 /// OdysseyVI 1.1.3B53: typing a search for a long menu page. The trainer opens it ([`search_open`]); the
 /// overlay's keyboard hook types into it ([`search_type`], [`search_back`]) and closes it ([`search_submit`]
 /// on Enter, [`search_cancel`] on Esc); the trainer filters its rows by [`search_poll`] as it's typed.

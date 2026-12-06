@@ -350,6 +350,8 @@ pub struct Ban {
     pub id: u32,
     pub name: String,
     pub ip: String,
+    /// 1.1.3B59: the player's lasting ID ("license:..."), empty when not known.
+    pub license: String,
     pub reason: String,
     pub by: String,
     pub when: u64,
@@ -360,8 +362,10 @@ impl Ban {
     pub fn active(&self, now: u64) -> bool {
         self.until == 0 || now < self.until
     }
-    pub fn matches(&self, name: &str, ip: &str) -> bool {
-        (!self.name.is_empty() && self.name.eq_ignore_ascii_case(name)) || (!self.ip.is_empty() && self.ip == ip)
+    pub fn matches(&self, name: &str, ip: &str, license: &str) -> bool {
+        (!self.name.is_empty() && self.name.eq_ignore_ascii_case(name))
+            || (!self.ip.is_empty() && self.ip == ip)
+            || (!self.license.is_empty() && self.license == license)
     }
 }
 
@@ -374,12 +378,106 @@ pub struct Settings {
     pub whitelist: Vec<String>,
     /// The most players let in (up to 32).
     pub max_players: usize,
+    /// 1.1.3B59: the password players need (empty: none).
+    pub password: String,
+    /// 1.1.3B59: when the server restarts each day (hour, minute, UTC), with warnings beforehand.
+    pub restarts: Vec<(u8, u8)>,
+    /// 1.1.3B59: messages said to everyone in turn, one every `message_every` minutes (0: never).
+    pub messages: Vec<String>,
+    pub message_every: u32,
+    /// 1.1.3B59: trainer god mode and invisibility not allowed (warned, then kicked after 30 s).
+    pub no_god: bool,
+    pub no_invisible: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { motd: String::new(), whitelist_on: false, whitelist: Vec::new(), max_players: MAX_PLAYERS }
+        Settings {
+            motd: String::new(),
+            whitelist_on: false,
+            whitelist: Vec::new(),
+            max_players: MAX_PLAYERS,
+            password: String::new(),
+            restarts: Vec::new(),
+            messages: Vec::new(),
+            message_every: 0,
+            no_god: false,
+            no_invisible: false,
+        }
     }
+}
+
+/// "06:00, 18:30" as times of day (bad ones left out, at most 12, in order).
+pub fn parse_times(text: &str) -> Vec<(u8, u8)> {
+    let mut all: Vec<(u8, u8)> = text
+        .split([',', ' ', ';'])
+        .filter_map(|t| {
+            let (h, m) = t.trim().split_once(':')?;
+            let (h, m) = (h.trim().parse::<u8>().ok()?, m.trim().parse::<u8>().ok()?);
+            (h < 24 && m < 60).then_some((h, m))
+        })
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all.truncate(12);
+    all
+}
+
+pub fn times_text(times: &[(u8, u8)]) -> String {
+    times.iter().map(|(h, m)| format!("{h:02}:{m:02}")).collect::<Vec<_>>().join(", ")
+}
+
+/// 1.1.3B59: a player the server has seen: their lasting ID, last name, first and last time here, time played,
+/// times joined, and admins' notes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Known {
+    pub license: String,
+    pub name: String,
+    pub first: u64,
+    pub last: u64,
+    pub played: u64,
+    pub joins: u32,
+    pub notes: String,
+}
+
+pub fn load_known(dir: &Option<PathBuf>) -> HashMap<String, Known> {
+    read_lines(dir, "players.txt")
+        .iter()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f.len() >= 7).then(|| Known {
+                license: f[0].into(),
+                name: f[1].into(),
+                first: f[2].parse().unwrap_or(0),
+                last: f[3].parse().unwrap_or(0),
+                played: f[4].parse().unwrap_or(0),
+                joins: f[5].parse().unwrap_or(0),
+                notes: f[6].replace("\\n", "\n"),
+            })
+        })
+        .map(|k| (k.license.clone(), k))
+        .collect()
+}
+
+pub fn save_known(dir: &Option<PathBuf>, all: &HashMap<String, Known>) {
+    let mut list: Vec<&Known> = all.values().collect();
+    list.sort_by(|a, b| b.last.cmp(&a.last));
+    let text: String = list
+        .iter()
+        .map(|k| {
+            format!(
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                field(&k.license),
+                field(&k.name),
+                k.first,
+                k.last,
+                k.played,
+                k.joins,
+                field(&k.notes.replace('\n', "\\n"))
+            )
+        })
+        .collect();
+    write_file(dir, "players.txt", &text);
 }
 
 /// One thing an admin did.
@@ -420,6 +518,7 @@ pub fn load_bans(dir: &Option<PathBuf>) -> Vec<Ban> {
                 id: f[0].parse().unwrap_or(0),
                 name: f[1].into(),
                 ip: f[2].into(),
+                license: f.get(7).map(|l| l.to_string()).unwrap_or_default(),
                 reason: f[3].into(),
                 by: f[4].into(),
                 when: f[5].parse().unwrap_or(0),
@@ -432,7 +531,7 @@ pub fn load_bans(dir: &Option<PathBuf>) -> Vec<Ban> {
 pub fn save_bans(dir: &Option<PathBuf>, bans: &[Ban]) {
     let text: String = bans
         .iter()
-        .map(|b| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\n", b.id, field(&b.name), field(&b.ip), field(&b.reason), field(&b.by), b.when, b.until))
+        .map(|b| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", b.id, field(&b.name), field(&b.ip), field(&b.reason), field(&b.by), b.when, b.until, field(&b.license)))
         .collect();
     write_file(dir, "bans.txt", &text);
 }
@@ -445,11 +544,17 @@ pub fn load_settings(dir: &Option<PathBuf>) -> Settings {
                 "motd" => s.motd = v.trim().to_string(),
                 "whitelist" => s.whitelist_on = v.trim() == "on",
                 "max_players" => s.max_players = v.trim().parse().unwrap_or(MAX_PLAYERS).clamp(1, MAX_PLAYERS),
+                "password" => s.password = v.trim().to_string(),
+                "restarts" => s.restarts = parse_times(v),
+                "message_every" => s.message_every = v.trim().parse().unwrap_or(0).min(1440),
+                "no_god" => s.no_god = v.trim() == "on",
+                "no_invisible" => s.no_invisible = v.trim() == "on",
                 _ => {}
             }
         }
     }
     s.whitelist = read_lines(dir, "whitelist.txt").into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+    s.messages = read_lines(dir, "messages.txt").into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).take(50).collect();
     s
 }
 
@@ -457,8 +562,19 @@ pub fn save_settings(dir: &Option<PathBuf>, s: &Settings) {
     write_file(
         dir,
         "settings.txt",
-        &format!("motd={}\nwhitelist={}\nmax_players={}\n", field(&s.motd), if s.whitelist_on { "on" } else { "off" }, s.max_players),
+        &format!(
+            "motd={}\nwhitelist={}\nmax_players={}\npassword={}\nrestarts={}\nmessage_every={}\nno_god={}\nno_invisible={}\n",
+            field(&s.motd),
+            if s.whitelist_on { "on" } else { "off" },
+            s.max_players,
+            field(&s.password),
+            times_text(&s.restarts),
+            s.message_every,
+            if s.no_god { "on" } else { "off" },
+            if s.no_invisible { "on" } else { "off" }
+        ),
     );
+    write_file(dir, "messages.txt", &s.messages.iter().map(|m| format!("{}\n", field(m))).collect::<String>());
     write_file(dir, "whitelist.txt", &s.whitelist.iter().map(|n| format!("{}\n", field(n))).collect::<String>());
 }
 
@@ -595,7 +711,12 @@ pub fn start(bind: &str, port: u16, server: Arc<Mutex<Server>>, socket: Arc<UdpS
     };
     let panel = Panel::load(dir);
     if panel.admins.is_empty() {
-        super::say(&format!("OdzAdmin: open http://<this machine's address>:{port} in a browser and use PIN {} to make the first admin account", panel.pin));
+        // 1.1.3B59: the PIN on lines of its own, so it can't be missed.
+        super::say("==================================================================");
+        super::say(&format!("  OdzAdmin PIN:  {}", panel.pin));
+        super::say(&format!("  Open http://localhost:{port} (or http://this-server's-address:{port}),"));
+        super::say("  type the PIN and make your admin account.");
+        super::say("==================================================================");
     } else {
         super::say(&format!("OdzAdmin: the admin panel is on http://<this machine's address>:{port} ({} admin accounts)", panel.admins.len()));
     }
@@ -857,10 +978,31 @@ fn signed_in(req: &Request, body: &J, user: &str, ctx: &Ctx) -> Response {
             let action = body.get("action").str();
             let text = text_of(body.get("text"), 100);
             let mut s = ctx.server.lock().unwrap_or_else(|e| e.into_inner());
-            let Some((addr, name)) = s.players.iter().find(|(_, p)| p.id == id).map(|(a, p)| (*a, p.name.clone())) else {
+            let Some((addr, name, license)) = s.players.iter().find(|(_, p)| p.id == id).map(|(a, p)| (*a, p.name.clone(), p.license.clone())) else {
                 return fail("404 Not Found", "That player isn't on the server any more");
             };
+            // 1.1.3B59: an admin command for the player, three times (a datagram can be lost; each is harmless twice).
+            let order = |kind: u8, at: [f32; 3]| -> Vec<(SocketAddr, super::proto::Msg)> {
+                (0..3).map(|_| (addr, super::proto::Msg::Admin { kind, x: at[0], y: at[1], z: at[2] })).collect()
+            };
             let (out, what) = match action.as_str() {
+                // Moved to another player (by number) or to a spot.
+                "teleport" => {
+                    let to = match body.get("to").num() {
+                        Some(other) => match s.players.values().find(|p| p.id == other as u16).and_then(|p| p.at) {
+                            Some(at) => [at[0] + 1.5, at[1], at[2] + 0.5],
+                            None => return fail("404 Not Found", "That other player isn't here, or hasn't moved yet"),
+                        },
+                        None => match (body.get("x").num(), body.get("y").num(), body.get("z").num()) {
+                            (Some(x), Some(y), Some(z)) if x.abs() < 1e5 && y.abs() < 1e5 && z.abs() < 1e4 => [x as f32, y as f32, z as f32],
+                            _ => return fail("400 Bad Request", "Where to? Pick a player or give X, Y and Z"),
+                        },
+                    };
+                    (order(super::proto::ADMIN_TELEPORT, to), "Teleported")
+                }
+                "freeze" => (order(super::proto::ADMIN_FREEZE, [0.0; 3]), "Froze"),
+                "unfreeze" => (order(super::proto::ADMIN_UNFREEZE, [0.0; 3]), "Unfroze"),
+                "heal" => (order(super::proto::ADMIN_HEAL, [0.0; 3]), "Healed"),
                 "dm" if !text.is_empty() => (s.server_chat(Some(addr), &format!("(admin to you) {text}")), "Messaged"),
                 "warn" if !text.is_empty() => (s.server_chat(Some(addr), &format!("WARNING: {text}")), "Warned"),
                 "kick" => (s.kick(addr, &format!("Kicked: {}", if text.is_empty() { "no reason given" } else { &text })), "Kicked"),
@@ -870,7 +1012,7 @@ fn signed_in(req: &Request, body: &J, user: &str, ctx: &Ctx) -> Response {
                     let reason = if text.is_empty() { "no reason given".to_string() } else { text.clone() };
                     // By name, and by address unless they play on the server's own machine (which would ban the host).
                     let ip = if addr.ip().is_loopback() { String::new() } else { addr.ip().to_string() };
-                    s.add_ban(&name, &ip, &reason, user, until);
+                    s.add_ban(&name, &ip, &license, &reason, user, until);
                     (s.kick(addr, &super::ban_text(&reason, until)), "Banned")
                 }
                 "dm" | "warn" => return fail("400 Bad Request", "Write the message"),
@@ -879,7 +1021,45 @@ fn signed_in(req: &Request, body: &J, user: &str, ctx: &Ctx) -> Response {
             drop(s);
             send(ctx, out);
             let reason = if what == "Banned" { format!("{text} ({})", ban_length(body.get("hours").num().unwrap_or(0.0))) } else { text };
-            history(ctx, user, what, &format!("{name} (#{id})"), &reason);
+            let who = if license.is_empty() { format!("{name} (#{id})") } else { format!("{name} (#{id}, {license})") };
+            history(ctx, user, what, &who, &reason);
+            ok()
+        }
+        // 1.1.3B59: restart in so many minutes (0: at once), counted down in the game's chat.
+        ("POST", "/api/restart") => {
+            let minutes = body.get("minutes").num().unwrap_or(0.0).clamp(0.0, 120.0) as u64;
+            let mut s = ctx.server.lock().unwrap_or_else(|e| e.into_inner());
+            s.restart_at = Some(unix_now() + minutes * 60);
+            s.warned.clear();
+            drop(s);
+            history(ctx, user, "Restarted the server", &if minutes == 0 { "now".to_string() } else { format!("in {minutes} minutes") }, "");
+            ok()
+        }
+        ("POST", "/api/restart_cancel") => {
+            let mut s = ctx.server.lock().unwrap_or_else(|e| e.into_inner());
+            let had = s.restart_at.take().is_some();
+            drop(s);
+            if !had {
+                return fail("409 Conflict", "No restart is coming");
+            }
+            let out = ctx.server.lock().unwrap_or_else(|e| e.into_inner()).server_chat(None, "The restart is off");
+            send(ctx, out);
+            history(ctx, user, "Called off the restart", "", "");
+            ok()
+        }
+        ("GET", "/api/alerts") => json("200 OK", ctx.server.lock().unwrap_or_else(|e| e.into_inner()).alerts_json()),
+        ("GET", "/api/known") => json("200 OK", ctx.server.lock().unwrap_or_else(|e| e.into_inner()).known_json()),
+        ("POST", "/api/notes") => {
+            let license = body.get("license").str();
+            let notes: String = body.get("notes").str().chars().filter(|c| *c == '\n' || !c.is_control()).take(2000).collect();
+            let mut s = ctx.server.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(k) = s.known.get_mut(&license) else { return fail("404 Not Found", "No such player") };
+            k.notes = notes;
+            let name = k.name.clone();
+            let dir = s.data_dir.clone();
+            save_known(&dir, &s.known);
+            drop(s);
+            history(ctx, user, "Wrote notes on", &format!("{name} ({license})"), "");
             ok()
         }
         ("POST", "/api/kick_all") => {
@@ -897,9 +1077,12 @@ fn signed_in(req: &Request, body: &J, user: &str, ctx: &Ctx) -> Response {
         }
         ("GET", "/api/bans") => json("200 OK", ctx.server.lock().unwrap_or_else(|e| e.into_inner()).bans_json()),
         ("POST", "/api/ban_add") => {
-            let (name, ip) = (text_of(body.get("name"), 24), text_of(body.get("ip"), 45));
-            if name.is_empty() && ip.is_empty() {
-                return fail("400 Bad Request", "Give a name, an address or both");
+            let (name, ip, license) = (text_of(body.get("name"), 24), text_of(body.get("ip"), 45), text_of(body.get("license"), 40));
+            if name.is_empty() && ip.is_empty() && license.is_empty() {
+                return fail("400 Bad Request", "Give a name, an address or a license");
+            }
+            if !license.is_empty() && !license.starts_with("license:") {
+                return fail("400 Bad Request", "A license looks like license:0123abcd... (from the player list)");
             }
             if !ip.is_empty() && ip.parse::<IpAddr>().is_err() {
                 return fail("400 Bad Request", "That isn't an IP address");
@@ -909,16 +1092,17 @@ fn signed_in(req: &Request, body: &J, user: &str, ctx: &Ctx) -> Response {
             let reason = text_of(body.get("reason"), 100);
             let reason = if reason.is_empty() { "no reason given".to_string() } else { reason };
             let mut s = ctx.server.lock().unwrap_or_else(|e| e.into_inner());
-            s.add_ban(&name, &ip, &reason, user, until);
+            s.add_ban(&name, &ip, &license, &reason, user, until);
             // Anyone on now who matches goes.
-            let on: Vec<SocketAddr> = s.players.iter().filter(|(a, p)| s.bans.last().is_some_and(|b| b.matches(&p.name, &a.ip().to_string()))).map(|(a, _)| *a).collect();
+            let on: Vec<SocketAddr> =
+                s.players.iter().filter(|(a, p)| s.bans.last().is_some_and(|b| b.matches(&p.name, &a.ip().to_string(), &p.license))).map(|(a, _)| *a).collect();
             let mut out = Vec::new();
             for a in on {
                 out.extend(s.kick(a, &super::ban_text(&reason, until)));
             }
             drop(s);
             send(ctx, out);
-            history(ctx, user, "Banned", &[name, ip].iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(" / "), &format!("{reason} ({})", ban_length(hours)));
+            history(ctx, user, "Banned", &[name, ip, license].iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(" / "), &format!("{reason} ({})", ban_length(hours)));
             ok()
         }
         ("POST", "/api/unban") => {
@@ -929,14 +1113,16 @@ fn signed_in(req: &Request, body: &J, user: &str, ctx: &Ctx) -> Response {
             let dir = s.data_dir.clone();
             save_bans(&dir, &s.bans);
             drop(s);
-            history(ctx, user, "Lifted the ban on", &[b.name, b.ip].iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(" / "), "");
+            history(ctx, user, "Lifted the ban on", &[b.name, b.ip, b.license].iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(" / "), "");
             ok()
         }
         ("GET", "/api/settings") => json("200 OK", ctx.server.lock().unwrap_or_else(|e| e.into_inner()).settings_json()),
         ("POST", "/api/settings") => {
             let mut s = ctx.server.lock().unwrap_or_else(|e| e.into_inner());
             let mut changed = Vec::new();
-            let name = super::proto::clean_server_name(&body.get("name").str());
+            // Only when a name was given (an empty one would become the default name).
+            let given = body.get("name").str();
+            let name = if given.trim().is_empty() { String::new() } else { super::proto::clean_server_name(&given) };
             if !name.is_empty() && name != s.name {
                 s.name = name.clone();
                 if let Ok(exe) = std::env::current_exe() {
@@ -971,10 +1157,48 @@ fn signed_in(req: &Request, body: &J, user: &str, ctx: &Ctx) -> Response {
                 }
             }
             if let J::Arr(names) = body.get("whitelist") {
-                let list: Vec<String> = names.iter().map(|n| text_of(n, 24)).filter(|n| !n.is_empty()).take(1000).collect();
+                let list: Vec<String> = names.iter().map(|n| text_of(n, 40)).filter(|n| !n.is_empty()).take(1000).collect();
                 if list != s.settings.whitelist {
                     s.settings.whitelist = list;
                     changed.push("whitelist names".into());
+                }
+            }
+            // 1.1.3B59: password, restarts, timed messages, rules.
+            if let J::Str(pw) = body.get("password") {
+                let pw = super::proto::clean(pw);
+                if pw != s.settings.password {
+                    changed.push(if pw.is_empty() { "no password".into() } else { "a new password".to_string() });
+                    s.settings.password = pw;
+                }
+            }
+            if let J::Str(t) = body.get("restarts") {
+                let times = parse_times(t);
+                if times != s.settings.restarts {
+                    changed.push(if times.is_empty() { "no set restarts".into() } else { format!("restarts at {} UTC", times_text(&times)) });
+                    s.settings.restarts = times;
+                }
+            }
+            if let J::Arr(list) = body.get("messages") {
+                let list: Vec<String> = list.iter().map(|m| text_of(m, 110)).filter(|m| !m.is_empty()).take(50).collect();
+                if list != s.settings.messages {
+                    s.settings.messages = list;
+                    changed.push("timed messages".into());
+                }
+            }
+            if let Some(n) = body.get("message_every").num() {
+                let n = (n.max(0.0) as u32).min(1440);
+                if n != s.settings.message_every {
+                    s.settings.message_every = n;
+                    changed.push(if n == 0 { "timed messages off".into() } else { format!("a timed message every {n} minutes") });
+                }
+            }
+            for (key, what) in [("no_god", "god mode"), ("no_invisible", "invisibility")] {
+                if let J::Bool(v) = body.get(key) {
+                    let slot = if key == "no_god" { &mut s.settings.no_god } else { &mut s.settings.no_invisible };
+                    if *v != *slot {
+                        *slot = *v;
+                        changed.push(format!("{what} {}", if *v { "not allowed" } else { "allowed" }));
+                    }
                 }
             }
             let dir = s.data_dir.clone();
@@ -1086,25 +1310,45 @@ mod tests {
 
     #[test]
     fn bans_match_by_name_or_address_until_they_end() {
-        let b = Ban { id: 1, name: "Jamie".into(), ip: "1.2.3.4".into(), reason: "x".into(), by: "a".into(), when: 0, until: 100 };
-        assert!(b.matches("jamie", "9.9.9.9") && b.matches("Other", "1.2.3.4") && !b.matches("Other", "9.9.9.9"));
+        let b = Ban { id: 1, name: "Jamie".into(), ip: "1.2.3.4".into(), license: "license:ab".into(), reason: "x".into(), by: "a".into(), when: 0, until: 100 };
+        assert!(b.matches("jamie", "9.9.9.9", "") && b.matches("Other", "1.2.3.4", "") && !b.matches("Other", "9.9.9.9", "license:cd"));
+        assert!(b.matches("Renamed", "8.8.8.8", "license:ab"));
         assert!(b.active(99) && !b.active(100));
         let forever = Ban { until: 0, ..b.clone() };
         assert!(forever.active(u64::MAX));
         let no_ip = Ban { ip: String::new(), ..b };
-        assert!(!no_ip.matches("x", ""));
+        let no_ip = Ban { license: String::new(), ..no_ip };
+        assert!(!no_ip.matches("x", "", ""));
     }
 
     #[test]
     fn what_the_panel_keeps_is_written_and_read_back() {
         let dir = Some(std::env::temp_dir().join(format!("odzadmin-test-{}", hex(&random()[..6]))));
-        let bans = vec![Ban { id: 3, name: "A\tB".into(), ip: "1.2.3.4".into(), reason: "line\nbreak".into(), by: "me".into(), when: 5, until: 0 }];
+        let bans = vec![Ban { id: 3, name: "A\tB".into(), ip: "1.2.3.4".into(), license: "license:12".into(), reason: "line\nbreak".into(), by: "me".into(), when: 5, until: 0 }];
         save_bans(&dir, &bans);
         let back = load_bans(&dir);
         assert_eq!((back[0].id, back[0].name.as_str(), back[0].reason.as_str()), (3, "A B", "line break"));
-        let s = Settings { motd: "Hi".into(), whitelist_on: true, whitelist: vec!["Ann".into(), "Bo".into()], max_players: 12 };
+        let s = Settings {
+            motd: "Hi".into(),
+            whitelist_on: true,
+            whitelist: vec!["Ann".into(), "license:0123456789abcdef0123".into()],
+            max_players: 12,
+            password: "pw 1".into(),
+            restarts: vec![(6, 0), (18, 30)],
+            messages: vec!["Be nice".into(), "Join our Discord".into()],
+            message_every: 15,
+            no_god: true,
+            no_invisible: false,
+        };
         save_settings(&dir, &s);
         assert_eq!(load_settings(&dir), s);
+        assert_eq!(load_bans(&dir)[0].license, "license:12");
+        let mut known = HashMap::new();
+        known.insert("license:aa".to_string(), Known { license: "license:aa".into(), name: "Ann".into(), first: 1, last: 2, played: 3, joins: 4, notes: "two\nlines".into() });
+        save_known(&dir, &known);
+        assert_eq!(load_known(&dir), known);
+        assert_eq!(parse_times("18:30, 6:00 25:00 x 06:00"), vec![(6, 0), (18, 30)]);
+        assert_eq!(times_text(&[(6, 0), (18, 30)]), "06:00, 18:30");
         let mut h = VecDeque::new();
         add_history(&dir, &mut h, Action { when: 1, admin: "me".into(), what: "Kicked".into(), target: "x".into(), reason: "y".into() });
         assert_eq!(load_history(&dir), h);

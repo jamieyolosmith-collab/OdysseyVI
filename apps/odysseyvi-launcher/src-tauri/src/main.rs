@@ -16,6 +16,8 @@ mod proto;
 mod mp_find;
 mod cli;
 mod discord;
+// 1.1.3B59: the game folder checked before playing.
+mod gamefiles;
 mod health;
 mod hotkey;
 mod keys;
@@ -447,6 +449,7 @@ async fn mp_servers(extra: Vec<String>) -> R<Vec<serde_json::Value>> {
                 "max": f.max,
                 "ping": f.ping_ms,
                 "lan": f.lan,
+                "locked": f.locked,
             })
         })
         .collect())
@@ -1033,7 +1036,7 @@ fn lossless_start() -> R<()> {
 
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.1.3B58";
+const BUILD_NAME: &str = "OdysseyVI 1.1.3B59";
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -1171,6 +1174,12 @@ fn ports_save(name: String, exe: String) -> R<()> {
 #[tauri::command]
 fn ports_forget(exe: String) -> R<()> {
     market::forget_engine(&exe)
+}
+
+/// 1.1.3B59: what's wrong with the game folder (downloads not finished, files missing or the wrong size).
+#[tauri::command]
+async fn game_files(game_exe: String) -> R<Vec<String>> {
+    blocking(move || gamefiles::check(std::path::Path::new(&game_exe))).await
 }
 
 #[tauri::command]
@@ -1492,6 +1501,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             mp_servers,
+            game_files,
             trainer_info,
             trainer_download,
             pick_zip,

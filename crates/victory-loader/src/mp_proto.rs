@@ -39,8 +39,10 @@ pub const MAGIC: [u8; 4] = *b"OVMP";
 /// wanted level, moves, the animation playing and bodyguards; hits and pings as events. 7 (1.1.3B56): states
 /// carry their vehicle's doors, tyres and windows, and the parachute and reload moves. 8 (1.1.3B57): states
 /// carry when they were taken (the sender's clock) and the room they're in; the server sends far players less
-/// often and settles two players in one seat.
-pub const VERSION: u8 = 8;
+/// often and settles two players in one seat. 9 (1.1.3B59): a hello carries the player's own key (their lasting
+/// identity) and the server's password; players' pings and admins' commands go to the players; a server says
+/// whether it has a password.
+pub const VERSION: u8 = 9;
 /// Within this many metres of a player, the others' states go to them in full; further, a few a second
 /// (1.1.3B57). Their people are drawn within it too.
 pub const NEAR_METRES: f32 = 400.0;
@@ -220,8 +222,10 @@ pub fn clean_chat(text: &str) -> String {
 /// One message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
-    /// Trainer -> server: join as this name. `game` is the game's build stamp (0: unknown).
-    Hello { name: String, game: u32 },
+    /// Trainer -> server: join as this name. `game` is the game's build stamp (0: unknown). `key`: this
+    /// install's own random key, kept for good (the server knows the player by it); `password`: the server's,
+    /// when it has one (version 9).
+    Hello { name: String, game: u32, key: [u8; 16], password: String },
     /// Server -> trainer: joined, as this player number; how many are in the room.
     Welcome { id: u16, players: u8 },
     /// Server -> trainer: not joined, and why.
@@ -244,7 +248,7 @@ pub enum Msg {
     /// Anyone -> server: tell me about yourself (answered with the same number) (version 5).
     InfoQuery(u64),
     /// Server -> anyone: its name and players (version 5).
-    Info { t: u64, name: String, players: u8, max: u8 },
+    Info { t: u64, name: String, players: u8, max: u8, locked: bool },
     /// Server -> list host: I'm here, on this port (version 5).
     Announce { name: String, port: u16, players: u8, max: u8 },
     /// Launcher -> list host: every server you know (version 5).
@@ -253,7 +257,16 @@ pub enum Msg {
     List { t: u64, servers: Vec<Listed> },
     /// Server -> trainer: the seat this player is in is player `by`'s, who was in it first: move (version 8).
     SeatTaken { by: u16 },
+    /// Server -> trainer: each player's delay in ms, for the scoreboard (version 9).
+    Pings(Vec<(u16, u16)>),
+    /// Server -> trainer: an admin's command for this player ([`ADMIN_TELEPORT`] and the rest) (version 9).
+    Admin { kind: u8, x: f32, y: f32, z: f32 },
 }
+
+pub const ADMIN_TELEPORT: u8 = 1;
+pub const ADMIN_FREEZE: u8 = 2;
+pub const ADMIN_UNFREEZE: u8 = 3;
+pub const ADMIN_HEAL: u8 = 4;
 
 const HELLO: u8 = 1;
 const WELCOME: u8 = 2;
@@ -272,6 +285,8 @@ const ANNOUNCE: u8 = 14;
 const LIST_QUERY: u8 = 15;
 const LIST: u8 = 16;
 const SEAT_TAKEN: u8 = 17;
+const PINGS: u8 = 18;
+const ADMIN: u8 = 19;
 
 /// A server's name as it is sent: printable ASCII and spaces, trimmed, at most [`SERVER_NAME_MAX`] bytes;
 /// "OdysseyVI server" when that leaves nothing.
@@ -375,10 +390,12 @@ impl Msg {
         out.extend_from_slice(&MAGIC);
         out.push(VERSION);
         match self {
-            Msg::Hello { name, game } => {
+            Msg::Hello { name, game, key, password } => {
                 out.push(HELLO);
                 put_text(&mut out, name);
                 out.extend_from_slice(&game.to_le_bytes());
+                out.extend_from_slice(key);
+                put_text(&mut out, password);
             }
             Msg::Welcome { id, players } => {
                 out.push(WELCOME);
@@ -429,12 +446,13 @@ impl Msg {
                 out.push(INFO_QUERY);
                 out.extend_from_slice(&t.to_le_bytes());
             }
-            Msg::Info { t, name, players, max } => {
+            Msg::Info { t, name, players, max, locked } => {
                 out.push(INFO);
                 out.extend_from_slice(&t.to_le_bytes());
                 put_server_name(&mut out, name);
                 out.push(*players);
                 out.push(*max);
+                out.push(u8::from(*locked));
             }
             Msg::Announce { name, port, players, max } => {
                 out.push(ANNOUNCE);
@@ -450,6 +468,22 @@ impl Msg {
             Msg::SeatTaken { by } => {
                 out.push(SEAT_TAKEN);
                 out.extend_from_slice(&by.to_le_bytes());
+            }
+            Msg::Pings(list) => {
+                out.push(PINGS);
+                let n = list.len().min(MAX_PLAYERS);
+                out.push(n as u8);
+                for (id, ms) in &list[..n] {
+                    out.extend_from_slice(&id.to_le_bytes());
+                    out.extend_from_slice(&ms.to_le_bytes());
+                }
+            }
+            Msg::Admin { kind, x, y, z } => {
+                out.push(ADMIN);
+                out.push(*kind);
+                for v in [x, y, z] {
+                    out.extend_from_slice(&v.to_le_bytes());
+                }
             }
             Msg::List { t, servers } => {
                 out.push(LIST);
@@ -475,7 +509,7 @@ impl Msg {
             return None;
         }
         let msg = match r.u8()? {
-            HELLO => Msg::Hello { name: r.text()?, game: r.u32()? },
+            HELLO => Msg::Hello { name: r.text()?, game: r.u32()?, key: r.take(16)?.try_into().ok()?, password: r.text()? },
             WELCOME => Msg::Welcome { id: r.u16()?, players: r.u8()? },
             REFUSED => Msg::Refused { reason: r.text()? },
             STATE => Msg::State(r.state()?),
@@ -497,7 +531,7 @@ impl Msg {
             EVENT => Msg::Event(r.event()?),
             RELAY => Msg::Relay(r.event()?),
             INFO_QUERY => Msg::InfoQuery(r.u64()?),
-            INFO => Msg::Info { t: r.u64()?, name: r.server_name()?, players: r.u8()?, max: r.u8()? },
+            INFO => Msg::Info { t: r.u64()?, name: r.server_name()?, players: r.u8()?, max: r.u8()?, locked: r.u8()? != 0 },
             ANNOUNCE => Msg::Announce { name: r.server_name()?, port: r.u16()?, players: r.u8()?, max: r.u8()? },
             LIST_QUERY => Msg::ListQuery(r.u64()?),
             LIST => {
@@ -514,6 +548,18 @@ impl Msg {
                 Msg::List { t, servers }
             }
             SEAT_TAKEN => Msg::SeatTaken { by: r.u16()? },
+            PINGS => {
+                let n = usize::from(r.u8()?);
+                if n > MAX_PLAYERS {
+                    return None;
+                }
+                let mut list = Vec::with_capacity(n);
+                for _ in 0..n {
+                    list.push((r.u16()?, r.u16()?));
+                }
+                Msg::Pings(list)
+            }
+            ADMIN => Msg::Admin { kind: r.u8()?, x: r.f32()?, y: r.f32()?, z: r.f32()? },
             _ => return None,
         };
         // Nothing left over: a datagram is one message.
@@ -677,7 +723,7 @@ mod tests {
     #[test]
     fn every_message_goes_and_comes_back_the_same() {
         let all = [
-            Msg::Hello { name: "Jamie".into(), game: 1_794_606_036 },
+            Msg::Hello { name: "Jamie".into(), game: 1_794_606_036, key: [7; 16], password: "secret pass".into() },
             Msg::Welcome { id: 9, players: 2 },
             Msg::Refused { reason: "The room is full".into() },
             Msg::State(sample()),
@@ -697,7 +743,7 @@ mod tests {
             Msg::Event(Event { from: 0, n: 7, what: What::Hit { target: 3, amount: 45 } }),
             Msg::Relay(Event { from: 2, n: 8, what: What::Ping { kind: PING_WAYPOINT, x: 1.5, y: -2.0, z: 30.0 } }),
             Msg::InfoQuery(5),
-            Msg::Info { t: 5, name: "Jamie's server".into(), players: 3, max: 32 },
+            Msg::Info { t: 5, name: "Jamie's server".into(), players: 3, max: 32, locked: true },
             Msg::Announce { name: "x".repeat(SERVER_NAME_MAX), port: 7788, players: 0, max: 32 },
             Msg::ListQuery(9),
             Msg::List {
@@ -708,6 +754,8 @@ mod tests {
             },
             Msg::Roster((0..MAX_PLAYERS as u16).map(|n| (n, "z".repeat(NAME_MAX))).collect()),
             Msg::SeatTaken { by: 31 },
+            Msg::Pings((0..MAX_PLAYERS as u16).map(|n| (n, n * 7)).collect()),
+            Msg::Admin { kind: ADMIN_TELEPORT, x: 1.5, y: -2.0, z: 30.25 },
         ];
         for m in all {
             let bytes = m.encode();

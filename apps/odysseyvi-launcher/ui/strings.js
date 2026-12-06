@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B58",
+    version: "1.1.3B59",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -170,7 +170,7 @@ window.STR = {
       "Fights are real: punches, rams and explosions hurt the other player, and their health and wanted stars show with their name. Num / pings where you point; the Multiplayer page in game shares your map waypoint.",
       "Press T in the game to chat (Enter sends, Esc cancels). The others' shots are seen and can hurt you (switch that off on the in-game Multiplayer page). Vehicles and people you spawn appear for everyone.",
       "Everyone shares one time of day and weather: the first player on the server sets it for the rest. Turn it off on the in-game Multiplayer page if you'd rather keep your own.",
-      "Everyone needs the same OdysseyVI version (and the server from the same version) with the trainer on. 1.1.3B57 changed how players talk to the server, so update the server too. Takes effect the next time the game starts.",
+      "Everyone needs the same OdysseyVI version (and the server from the same version) with the trainer on. 1.1.3B59 changed how players talk to the server, so update the server too. Takes effect the next time the game starts.",
     ],
     moneyCard: "Money",
     money: [
@@ -206,6 +206,15 @@ window.STR = {
       "Single player only: nothing here touches anything online.",
     ],
   },
+  // OdysseyVI 1.1.3B59: the game folder checked before playing.
+  gameFiles: {
+    title: "The game's files aren't complete",
+    lead: "OdysseyVI checked the game folder before starting and found:",
+    then: "The game stops itself at start-up when files are missing or unfinished. Finish the download (or copy the folder again), then press Play.",
+    more: "…and {n} more",
+    cancel: "Cancel",
+    playAnyway: "Play anyway",
+  },
   multiplayer: {
     title: "Multiplayer",
     lead: "Play in the same world as your friends: pick a server and press Join, and the game starts on it. Up to 32 players on each.",
@@ -226,6 +235,9 @@ window.STR = {
     yours: "Joined",
     join: "Join",
     full: "Full",
+    locked: "Password",
+    passwordPlaceholder: "Server password",
+    passwordNeeded: "This server needs a password: type it in first.",
     leave: "Leave",
     joinedToast: "Joined {name}: it takes effect the next time the game starts",
     joiningToast: "Joining {name}: starting the game…",

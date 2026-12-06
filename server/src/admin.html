@@ -106,6 +106,7 @@ canvas{width:100%;height:190px;display:block}
 
 /* Modal */
 .veil{position:fixed;inset:0;background:#05060acc;display:grid;place-items:center;z-index:20;padding:16px}
+.modal .mb{max-height:calc(100vh - 120px);overflow:auto}
 .modal{width:min(640px,100%);background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 20px 60px #0009;overflow:hidden}
 .modal .mh{display:flex;align-items:center;gap:12px;padding:16px 18px;border-bottom:1px solid var(--line);background:var(--side)}
 .modal .mh h2{margin:0;font-size:18px;flex:1;overflow:hidden;text-overflow:ellipsis}
@@ -163,7 +164,7 @@ canvas{width:100%;height:190px;display:block}
 <div id="app" class="hidden">
   <header>
     <div class="brand"><span class="mark">O</span><span>Odz<b>Admin</b></span></div>
-    <div class="srv"><span class="pill" id="hStatus">ONLINE</span><span class="name" id="hName">-</span><span class="count" id="hCount"></span></div>
+    <div class="srv"><span class="pill" id="hStatus">ONLINE</span><span class="name" id="hName">-</span><span class="count" id="hCount"></span><span class="pill off hidden" id="hRestart"></span></div>
     <div class="me"><span id="hUser"></span><div class="av" id="hAv">?</div><button class="btn sm" id="logout">Log out</button></div>
   </header>
   <div class="shell">
@@ -173,11 +174,14 @@ canvas{width:100%;height:190px;display:block}
       <button data-p="console"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 17 6-6-6-6M12 19h8"/></svg>Live Console</button>
       <h6>PLAYERS</h6>
       <button data-p="players"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M17 11a3 3 0 1 0 0-6M22 21c0-3-2-5-5-5.5"/></svg>Players</button>
+      <button data-p="known"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/></svg>Player List</button>
       <button data-p="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg>History</button>
       <button data-p="bans"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/></svg>Bans</button>
+      <button data-p="alerts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/></svg>Alerts <span class="tag red hidden" id="alertCount" style="margin-left:auto"></span></button>
       <button data-p="whitelist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Whitelist</button>
       <h6>SETUP</h6>
       <button data-p="admins"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Admins</button>
+      <button data-p="schedule"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>Restarts &amp; Messages</button>
       <button data-p="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
     </nav>
 
@@ -222,6 +226,42 @@ canvas{width:100%;height:190px;display:block}
         </div>
       </section>
 
+      <section data-page="known" class="hidden">
+        <h1>Player List</h1><p class="sub">Everyone who has played here, known by their license (their install's lasting ID), whatever name they use.</p>
+        <div class="card">
+          <div class="row" style="margin-bottom:10px"><input type="text" id="knFilter" placeholder="Search by name or license"></div>
+          <div class="tablewrap"><table><thead><tr><th>Name</th><th>License</th><th>First seen</th><th>Last seen</th><th>Played</th><th>Joins</th><th></th></tr></thead><tbody id="knBody"></tbody></table></div>
+          <div class="empty hidden" id="knEmpty">Nobody has played yet.</div>
+        </div>
+      </section>
+
+      <section data-page="alerts" class="hidden">
+        <h1>Alerts</h1><p class="sub">Things admins may want to look at: rules broken, players moving impossibly fast (often a trainer teleport), restarts.</p>
+        <div class="card tablewrap"><table><thead><tr><th>When</th><th>What</th></tr></thead><tbody id="alBody"></tbody></table><div class="empty hidden" id="alEmpty">No alerts.</div></div>
+      </section>
+
+      <section data-page="schedule" class="hidden">
+        <h1>Restarts &amp; Messages</h1><p class="sub">Restart the server on a schedule or now, and say things to everyone on a timer.</p>
+        <div class="grid two">
+          <div class="card">
+            <h3>Restarts</h3>
+            <p class="sub" style="margin:0">A restart puts everyone off for a moment; their games join again by themselves. The chat warns them 15, 10, 5 and 1 minutes before, and 10 seconds before.</p>
+            <label for="rTimes">Every day at (UTC, comma between times)</label>
+            <div class="row"><input type="text" id="rTimes" placeholder="06:00, 18:00"><button class="btn pri" id="rSave">Save</button></div>
+            <label>Restart now</label>
+            <div class="row"><button class="btn" data-restart="1">In 1 minute</button><button class="btn" data-restart="5">In 5 minutes</button><button class="btn" data-restart="15">In 15 minutes</button><button class="btn bad" data-restart="0">Now</button></div>
+            <div class="row" style="margin-top:10px"><span class="tag" id="rNext">No restart coming</span><button class="btn sm hidden" id="rCancel">Call it off</button></div>
+          </div>
+          <div class="card">
+            <h3>Timed messages</h3>
+            <label for="tMsgs">Messages, one a line (said in turn)</label>
+            <textarea id="tMsgs" spellcheck="true" placeholder="Join our Discord: discord.gg/...&#10;Be nice to each other"></textarea>
+            <label for="tEvery">One every (minutes; 0: off)</label>
+            <div class="row"><input type="number" id="tEvery" min="0" max="1440" style="max-width:120px"><button class="btn pri" id="tSave">Save messages</button></div>
+          </div>
+        </div>
+      </section>
+
       <section data-page="history" class="hidden">
         <h1>History</h1><p class="sub">What admins did, newest first.</p>
         <div class="card tablewrap"><table><thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Who</th><th>Reason</th></tr></thead><tbody id="hiBody"></tbody></table><div class="empty hidden" id="hiEmpty">Nothing yet.</div></div>
@@ -235,6 +275,7 @@ canvas{width:100%;height:190px;display:block}
             <h3>Ban by hand</h3>
             <label for="bName">Name</label><input type="text" id="bName" maxlength="24">
             <label for="bIp">IP address</label><input type="text" id="bIp" maxlength="45" placeholder="Optional">
+            <label for="bLicense">License</label><input type="text" id="bLicense" maxlength="40" placeholder="Optional: license:... from the Player List">
             <label for="bReason">Reason</label><input type="text" id="bReason" maxlength="100">
             <label for="bLen">How long</label><select id="bLen"></select>
             <div style="margin-top:14px"><button class="btn bad" id="bAdd">Ban</button></div>
@@ -246,7 +287,7 @@ canvas{width:100%;height:190px;display:block}
         <h1>Whitelist</h1><p class="sub">When it's on, only these names can join.</p>
         <div class="card" style="max-width:560px">
           <label class="switch"><input type="checkbox" id="wOn">Whitelist on</label>
-          <label for="wNames">Names, one a line (as in the launcher's profile)</label>
+          <label for="wNames">Names or licenses, one a line (a license, from the Player List, holds whatever name they use)</label>
           <textarea id="wNames" spellcheck="false"></textarea>
           <div style="margin-top:14px"><button class="btn pri" id="wSave">Save whitelist</button></div>
         </div>
@@ -280,6 +321,11 @@ canvas{width:100%;height:190px;display:block}
           <label for="sMotd">Message of the day (shown to each player as they join)</label><input type="text" id="sMotd" maxlength="110" placeholder="Welcome! Be nice.">
           <label for="sMax">Most players</label><input type="number" id="sMax" min="1" max="32">
           <label class="switch"><input type="checkbox" id="sPrivate">Keep off the server list (friends add it by its address)</label>
+          <label for="sPass">Password to join <span id="sPassNow"></span></label>
+          <div class="row"><input type="password" id="sPass" maxlength="24" autocomplete="new-password" placeholder="Leave empty to keep it as it is"><button class="btn sm" id="sPassClear" type="button">No password</button></div>
+          <label>Rules (players get a warning, then are kicked after 30 seconds)</label>
+          <label class="switch" style="margin-top:4px"><input type="checkbox" id="sNoGod">No trainer god mode</label>
+          <label class="switch"><input type="checkbox" id="sNoInvis">No trainer invisibility</label>
           <div style="margin-top:16px"><button class="btn pri" id="sSave">Save settings</button></div>
         </div>
       </section>
@@ -297,15 +343,28 @@ canvas{width:100%;height:190px;display:block}
     <div class="mh"><span class="tag" id="mId">#0</span><h2 id="mName">Player</h2><button class="x" id="mClose" aria-label="Close">&times;</button></div>
     <div class="mb">
       <div class="facts" id="mFacts"></div>
-      <label for="mText">Message or reason</label>
-      <input type="text" id="mText" maxlength="100" placeholder="Shown to the player">
-      <div class="row" style="margin-top:12px">
-        <button class="btn" id="mDm">Send message</button>
-        <button class="btn warn" id="mWarn">Warn</button>
-        <button class="btn bad" id="mKick">Kick</button>
+      <div class="mono" id="mLicense" style="color:var(--muted);margin-top:8px;word-break:break-all"></div>
+      <div id="mOnline">
+        <label for="mText">Message or reason</label>
+        <input type="text" id="mText" maxlength="100" placeholder="Shown to the player">
+        <div class="row" style="margin-top:12px">
+          <button class="btn" id="mDm">Send message</button>
+          <button class="btn warn" id="mWarn">Warn</button>
+          <button class="btn bad" id="mKick">Kick</button>
+        </div>
+        <label for="mTo">Move them</label>
+        <div class="row"><select id="mTo" style="flex:1;min-width:150px"></select><button class="btn" id="mTp">Teleport</button></div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="mFreeze">Freeze</button><button class="btn" id="mUnfreeze">Unfreeze</button><button class="btn" id="mHeal">Heal</button></div>
       </div>
       <label for="mLen">Ban</label>
       <div class="row"><select id="mLen" style="flex:1;min-width:150px"></select><button class="btn bad" id="mBan">Ban</button></div>
+      <div id="mNotesBox">
+        <label for="mNotes">Notes (only admins see them)</label>
+        <textarea id="mNotes" style="min-height:70px;font-family:var(--font)"></textarea>
+        <div style="margin-top:8px"><button class="btn sm" id="mNotesSave">Save notes</button></div>
+      </div>
+      <label>What admins did with them</label>
+      <div id="mHistory" class="mono" style="font-size:12px;max-height:130px;overflow:auto;color:var(--muted)"></div>
     </div>
   </div>
 </div>
@@ -317,6 +376,7 @@ canvas{width:100%;height:190px;display:block}
 const $ = id => document.getElementById(id);
 const LENGTHS = [["2 hours",2],["8 hours",8],["1 day",24],["2 days",48],["1 week",168],["2 weeks",336],["1 month",720],["Permanent",0]];
 let state = null, page = "dash", lastLine = 0, conLines = [], modalId = null, me = "", run = 0;
+let knownList = [], modalLicense = null, modalHistory = [];
 
 function api(path, body) {
   const opts = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json", "X-Odz": "1"}, body: JSON.stringify(body)};
@@ -396,6 +456,9 @@ function go(p) {
   if (p === "bans") loadBans();
   if (p === "whitelist" || p === "settings") loadSettings();
   if (p === "admins") loadAdmins();
+  if (p === "known") loadKnown();
+  if (p === "alerts") loadAlerts();
+  if (p === "schedule") loadSettings();
   if (p === "console") { renderConsole(); scrollConsole(); }
   if (p === "dash") drawChart();
 }
@@ -413,6 +476,13 @@ function render() {
   const s = state;
   $("hName").textContent = s.name;
   $("hCount").textContent = s.players.length + " / " + s.max + " players";
+  // A restart coming, and alerts.
+  const rs = s.restart_in;
+  $("hRestart").classList.toggle("hidden", rs == null);
+  if (rs != null) $("hRestart").textContent = "RESTART IN " + (rs >= 60 ? Math.ceil(rs / 60) + " MIN" : rs + " S");
+  $("rNext").textContent = rs == null ? "No restart coming" : "Restart in " + dur(rs);
+  $("rCancel").classList.toggle("hidden", rs == null);
+  $("alertCount").textContent = s.alerts; $("alertCount").classList.toggle("hidden", !s.alerts);
   $("sPlayers").replaceChildren(String(s.players.length), el("small", {}, "/" + s.max));
   $("sUp").textContent = dur(s.uptime);
   $("sNet").replaceChildren(bytes(s.bytes_in), el("span", {}, "in"), el("br"), bytes(s.bytes_out), el("span", {}, "out"));
@@ -513,32 +583,117 @@ $("kickAllBtn").onclick = async () => {
   if (done(await api("/api/kick_all", {text: $("kickAllText").value.trim()}), "Everyone was kicked")) { $("kickAllText").value = ""; }
 };
 
-// ----- Player window
-function openPlayer(id) { modalId = id; $("mText").value = ""; fillLengths($("mLen")); fillModal(); $("veil").classList.remove("hidden"); $("mText").focus(); }
-function closePlayer() { modalId = null; $("veil").classList.add("hidden"); }
+// ----- Player window: someone on now (by number), or anyone from the Player List (by license)
+async function openPlayer(id) { modalId = id; modalLicense = null; await openWindow(); }
+async function openKnown(license) {
+  const on = state && state.players.find(p => p.license === license);
+  if (on) return openPlayer(on.id);
+  modalId = null; modalLicense = license; await openWindow();
+}
+async function openWindow() {
+  $("mText").value = ""; fillLengths($("mLen"));
+  if (!knownList.length) await loadKnown();
+  const h = await api("/api/history"); modalHistory = h.history || [];
+  fillModal(); $("veil").classList.remove("hidden");
+}
+function closePlayer() { modalId = null; modalLicense = null; $("veil").classList.add("hidden"); }
+function currentLicense() {
+  const p = modalId != null && state && state.players.find(p => p.id === modalId);
+  return p ? p.license : modalLicense;
+}
 function fillModal() {
-  const p = state && state.players.find(p => p.id === modalId);
-  if (!p) { $("mName").textContent = "Left the server"; $("mFacts").replaceChildren(); return; }
-  $("mId").textContent = "#" + p.id; $("mName").textContent = p.name;
-  const f = (k, v) => el("div", {}, el("span", {}, k), v);
-  $("mFacts").replaceChildren(f("IP address", p.ip), f("Ping", p.ping == null ? "-" : p.ping + " ms"), f("Online for", dur(p.online)),
-    f("Health", p.dead ? "Dead" : p.health + "%"), f("Wanted", p.wanted ? "★".repeat(p.wanted) : "None"), f("Where", p.vehicle ? "Driving" : "On foot"),
-    f("X", p.x), f("Y", p.y), f("Z", p.z));
+  const p = modalId != null && state ? state.players.find(p => p.id === modalId) : null;
+  const lic = currentLicense();
+  const k = lic ? knownList.find(k => k.license === lic) : null;
+  const f = (key, v) => el("div", {}, el("span", {}, key), v);
+  $("mOnline").classList.toggle("hidden", !p);
+  if (p) {
+    $("mId").textContent = "#" + p.id; $("mName").textContent = p.name;
+    $("mFacts").replaceChildren(f("IP address", p.ip), f("Ping", p.ping == null ? "-" : p.ping + " ms"), f("Online for", dur(p.online)),
+      f("Health", p.dead ? "Dead" : p.health + "%"), f("Wanted", p.wanted ? "★".repeat(p.wanted) : "None"), f("Where", p.vehicle ? "Driving" : "On foot"),
+      f("X", p.x), f("Y", p.y), f("Z", p.z));
+    const sel = $("mTo"), keep = sel.value;
+    sel.replaceChildren(...state.players.filter(o => o.id !== p.id).map(o => el("option", {value: o.id}, "To " + o.name + " (#" + o.id + ")")));
+    if (!sel.options.length) sel.append(el("option", {value: ""}, "Nobody else to move them to"));
+    if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+  } else if (k) {
+    $("mId").textContent = "Offline"; $("mName").textContent = k.name;
+    $("mFacts").replaceChildren(f("First seen", when(k.first)), f("Last seen", when(k.last)), f("Played", dur(k.played)), f("Joins", k.joins), f("Banned", k.banned ? "Yes" : "No"), f("", ""));
+  } else {
+    $("mName").textContent = "Left the server"; $("mFacts").replaceChildren();
+  }
+  $("mLicense").textContent = lic ? lic : "No license (an older OdysseyVI): bans go by name and address";
+  $("mNotesBox").classList.toggle("hidden", !k);
+  if (k && document.activeElement !== $("mNotes")) $("mNotes").value = k.notes || "";
+  const name = p ? p.name : k ? k.name : "";
+  const mine = modalHistory.filter(a => (lic && a.target.includes(lic)) || (name && a.target.startsWith(name + " (")));
+  $("mHistory").replaceChildren(...(mine.length ? mine.slice(0, 50).map(a => el("div", {}, when(a.when) + "  " + a.admin + ": " + a.what + (a.reason ? " (" + a.reason + ")" : ""))) : [el("div", {}, "Nothing yet")]));
 }
 async function act(action) {
   const text = $("mText").value.trim();
   if ((action === "dm" || action === "warn") && !text) return toast("Write the message first", true);
-  const p = state.players.find(p => p.id === modalId); if (!p) return;
+  const p = modalId != null && state.players.find(p => p.id === modalId);
+  if (action === "ban" && !p) {
+    const k = knownList.find(k => k.license === modalLicense); if (!k) return;
+    if (!confirm("Ban " + k.name + " (" + $("mLen").selectedOptions[0].text + ")?")) return;
+    if (done(await api("/api/ban_add", {name: "", ip: "", license: k.license, reason: $("mText").value.trim(), hours: Number($("mLen").value)}), "Banned " + k.name)) { await loadKnown(); fillModal(); }
+    return;
+  }
+  if (!p) return;
   const body = {id: p.id, action, text};
   if (action === "ban") { body.hours = Number($("mLen").value); if (!confirm("Ban " + p.name + " (" + $("mLen").selectedOptions[0].text + ")?")) return; }
   if (action === "kick" && !confirm("Kick " + p.name + "?")) return;
-  const words = {dm: "Message sent", warn: "Warned " + p.name, kick: "Kicked " + p.name, ban: "Banned " + p.name};
-  if (done(await api("/api/player", body), words[action])) { $("mText").value = ""; if (action === "kick" || action === "ban") closePlayer(); }
+  if (action === "teleport") { if (!$("mTo").value) return toast("Nobody else to move them to", true); body.to = Number($("mTo").value); }
+  const words = {dm: "Message sent", warn: "Warned " + p.name, kick: "Kicked " + p.name, ban: "Banned " + p.name, teleport: "Moved " + p.name, freeze: "Froze " + p.name, unfreeze: "Unfroze " + p.name, heal: "Healed " + p.name};
+  if (done(await api("/api/player", body), words[action])) {
+    $("mText").value = "";
+    if (action === "kick" || action === "ban") return closePlayer();
+    await refreshHistory();
+  }
 }
+async function refreshHistory() { const h = await api("/api/history"); modalHistory = h.history || []; fillModal(); }
 $("mDm").onclick = () => act("dm"); $("mWarn").onclick = () => act("warn"); $("mKick").onclick = () => act("kick"); $("mBan").onclick = () => act("ban");
+$("mTp").onclick = () => act("teleport"); $("mFreeze").onclick = () => act("freeze"); $("mUnfreeze").onclick = () => act("unfreeze"); $("mHeal").onclick = () => act("heal");
+$("mNotesSave").onclick = async () => {
+  const lic = currentLicense(); if (!lic) return;
+  if (done(await api("/api/notes", {license: lic, notes: $("mNotes").value}), "Notes saved")) { await loadKnown(); await refreshHistory(); }
+};
 $("mClose").onclick = closePlayer;
 $("veil").addEventListener("click", e => { if (e.target === $("veil")) closePlayer(); });
-document.addEventListener("keydown", e => { if (e.key === "Escape" && modalId != null) closePlayer(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && (modalId != null || modalLicense)) closePlayer(); });
+
+// ----- Player List, alerts, restarts and timed messages
+async function loadKnown() {
+  const j = await api("/api/known"); if (!j.players) return;
+  knownList = j.players; renderKnown();
+}
+function renderKnown() {
+  const q = $("knFilter").value.trim().toLowerCase();
+  const list = knownList.filter(k => !q || k.name.toLowerCase().includes(q) || k.license.includes(q));
+  $("knEmpty").classList.toggle("hidden", knownList.length > 0);
+  $("knBody").replaceChildren(...list.map(k => el("tr", {},
+    el("td", {}, k.name, " ", k.online != null ? el("span", {class: "tag green"}, "Online #" + k.online) : "", " ", k.banned ? el("span", {class: "tag red"}, "Banned") : ""),
+    el("td", {class: "mono"}, k.license), el("td", {class: "mono"}, when(k.first)), el("td", {class: "mono"}, when(k.last)),
+    el("td", {}, dur(k.played)), el("td", {}, k.joins),
+    el("td", {}, el("button", {class: "btn sm", onclick: () => openKnown(k.license)}, "Open")))));
+}
+$("knFilter").oninput = renderKnown;
+async function loadAlerts() {
+  const j = await api("/api/alerts"); if (!j.alerts) return;
+  $("alEmpty").classList.toggle("hidden", j.alerts.length > 0);
+  $("alBody").replaceChildren(...j.alerts.map(a => el("tr", {}, el("td", {class: "mono"}, when(a.when)), el("td", {}, a.text))));
+}
+document.querySelectorAll("[data-restart]").forEach(b => b.onclick = async () => {
+  const m = Number(b.dataset.restart);
+  if (!confirm(m ? "Restart the server in " + m + " minute" + (m > 1 ? "s" : "") + "?" : "Restart the server now? Everyone is put off and joins again.")) return;
+  done(await api("/api/restart", {minutes: m}), m ? "Restart in " + m + " min" : "Restarting");
+});
+$("rCancel").onclick = async () => done(await api("/api/restart_cancel", {}), "Restart called off");
+$("rSave").onclick = async () => { if (done(await api("/api/settings", {restarts: $("rTimes").value}), "Restart times saved")) loadSettings(); };
+$("tSave").onclick = async () => {
+  const messages = $("tMsgs").value.split("\n").map(m => m.trim()).filter(Boolean);
+  if (done(await api("/api/settings", {messages, message_every: Number($("tEvery").value) || 0}), "Timed messages saved")) loadSettings();
+};
 
 // ----- History, bans, whitelist, settings, admins
 async function loadHistory() {
@@ -550,24 +705,33 @@ async function loadBans() {
   const j = await api("/api/bans"); if (!j.bans) return;
   $("baEmpty").classList.toggle("hidden", j.bans.length > 0);
   $("baBody").replaceChildren(...j.bans.map(b => el("tr", {},
-    el("td", {}, b.name || "-", el("div", {class: "mono", style: "color:var(--muted)"}, b.ip || "")),
+    el("td", {}, b.name || "-", el("div", {class: "mono", style: "color:var(--muted)"}, [b.ip, b.license].filter(Boolean).join("  "))),
     el("td", {}, b.reason), el("td", {}, b.by),
     el("td", {}, b.active ? (b.until ? when(b.until) : el("span", {class: "tag red"}, "Permanent")) : el("span", {class: "tag"}, "Ended")),
     el("td", {}, el("button", {class: "btn sm", onclick: async () => { if (confirm("Lift this ban?") && done(await api("/api/unban", {id: b.id}), "Ban lifted")) loadBans(); }}, "Lift")))));
 }
 fillLengths($("bLen"));
 $("bAdd").onclick = async () => {
-  const body = {name: $("bName").value.trim(), ip: $("bIp").value.trim(), reason: $("bReason").value.trim(), hours: Number($("bLen").value)};
-  if (done(await api("/api/ban_add", body), "Banned")) { ["bName", "bIp", "bReason"].forEach(i => $(i).value = ""); loadBans(); }
+  const body = {name: $("bName").value.trim(), ip: $("bIp").value.trim(), license: $("bLicense").value.trim(), reason: $("bReason").value.trim(), hours: Number($("bLen").value)};
+  if (done(await api("/api/ban_add", body), "Banned")) { ["bName", "bIp", "bLicense", "bReason"].forEach(i => $(i).value = ""); loadBans(); }
 };
 async function loadSettings() {
   const j = await api("/api/settings"); if (j.name === undefined) return;
   $("sName").value = j.name; $("sMotd").value = j.motd; $("sMax").value = j.max_players; $("sPrivate").checked = j.private;
   $("wOn").checked = j.whitelist_on; $("wNames").value = j.whitelist.join("\n");
+  $("sPassNow").textContent = j.has_password ? "(one is set)" : "(none set)";
+  $("sNoGod").checked = j.no_god; $("sNoInvis").checked = j.no_invisible;
+  $("rTimes").value = j.restarts; $("tMsgs").value = j.messages.join("\n"); $("tEvery").value = j.message_every;
 }
 $("sSave").onclick = async () => {
-  const body = {name: $("sName").value.trim(), motd: $("sMotd").value, max_players: Number($("sMax").value) || 32, private: $("sPrivate").checked};
-  if (done(await api("/api/settings", body), "Settings saved")) loadSettings();
+  const body = {name: $("sName").value.trim(), motd: $("sMotd").value, max_players: Number($("sMax").value) || 32, private: $("sPrivate").checked,
+    no_god: $("sNoGod").checked, no_invisible: $("sNoInvis").checked};
+  if ($("sPass").value) body.password = $("sPass").value;
+  if (done(await api("/api/settings", body), "Settings saved")) { $("sPass").value = ""; loadSettings(); }
+};
+$("sPassClear").onclick = async () => {
+  if (!confirm("Take the password off? Anyone can join then.")) return;
+  if (done(await api("/api/settings", {password: ""}), "No password now")) loadSettings();
 };
 $("wSave").onclick = async () => {
   const names = $("wNames").value.split("\n").map(n => n.trim()).filter(Boolean);

@@ -2790,6 +2790,27 @@
   async function startFlow(fromCommandLine) {
     if (st.run && st.run.running) return;
     st.userStopped = false;
+    // OdysseyVI 1.1.3B59: a game folder that isn't complete (a download not finished, a file missing or
+    // the wrong size) is said plainly, rather than the game stopping itself a second in.
+    if (!fromCommandLine && st.profile && st.profile.game_exe && !st.gameFilesOk) {
+      let problems = [];
+      try { problems = await invoke("game_files", { gameExe: st.profile.game_exe }); } catch {}
+      if (problems.length) {
+        const G = S.gameFiles;
+        const shown = problems.slice(0, 8).map((x) => "• " + x);
+        if (problems.length > 8) shown.push(fmt(G.more, { n: problems.length - 8 }));
+        choose({
+          iconName: "warn",
+          title: G.title,
+          lines: [G.lead, ...shown, G.then],
+          choices: [
+            [G.cancel, true, () => {}],
+            [G.playAnyway, false, () => { st.gameFilesOk = true; startFlow(fromCommandLine); }],
+          ],
+        });
+        return;
+      }
+    }
     if (fromCommandLine || store.get("skipChecks") === "1") return startFlowInner(fromCommandLine);
     const R = S.ready;
     const p = st.profile;
@@ -4250,13 +4271,15 @@
     const trainerOn = !!(p.community && p.community.trainer);
     // OdysseyVI 1.1.3B54: Join picks the server and starts the game on it (or, with the game running,
     // offers to restart it there).
-    const join = async (address, name) => {
+    const join = async (address, name, password) => {
       if (!trainerOn) {
         toast(M.needTrainer, true);
         return;
       }
       const label = name || address;
       p.extra_env.VICTORY_MP_SERVER = address;
+      // OdysseyVI 1.1.3B59: a server's password goes to the trainer with it (none: none).
+      if (password) p.extra_env.VICTORY_MP_PASSWORD = password; else delete p.extra_env.VICTORY_MP_PASSWORD;
       mpStore.setJoinedName(label);
       syncMpName();
       if (isGameRunning()) {
@@ -4282,6 +4305,7 @@
     };
     const leave = () => {
       delete p.extra_env.VICTORY_MP_SERVER;
+      delete p.extra_env.VICTORY_MP_PASSWORD;
       mpStore.setJoinedName("");
       changed(true, true);
       toast(M.leftToast);
@@ -4290,15 +4314,24 @@
       const on = srv.address === joined;
       const full = srv.players >= srv.max;
       const ping = srv.ping == null ? M.noAnswer : fmt(M.ms, { n: srv.ping });
-      return h("div", { class: "srv" + (on ? " on" : "") },
+      // OdysseyVI 1.1.3B59: a server with a password asks for it beside Join.
+      const pw = srv.locked && !on ? h("input", { class: "mk-input srv-pw", type: "password", maxlength: "24", placeholder: M.passwordPlaceholder, "aria-label": M.passwordPlaceholder }) : null;
+      const go = () => {
+        const v = pw ? pw.value.trim() : "";
+        if (pw && !v) { toast(M.passwordNeeded, true); pw.focus(); return; }
+        join(srv.address, srv.name, v);
+      };
+      if (pw) pw.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+      return h("div", { class: "srv" + (on ? " on" : "") + (pw ? " has-pw" : "") },
         h("div", { class: "srv-main" },
-          h("div", { class: "srv-name" }, srv.name, srv.lan ? h("span", { class: "badge later" }, M.lan) : null, on ? h("span", { class: "badge ok" }, M.yours) : null),
+          h("div", { class: "srv-name" }, srv.name, srv.lan ? h("span", { class: "badge later" }, M.lan) : null, srv.locked ? h("span", { class: "badge warn" }, M.locked) : null, on ? h("span", { class: "badge ok" }, M.yours) : null),
           h("div", { class: "srv-addr mono" }, srv.address)),
+        pw,
         h("div", { class: "srv-players" + (full ? " full" : "") }, fmt(M.players, { n: srv.players, max: srv.max })),
         h("div", { class: "srv-ping" + (srv.ping == null ? " none" : srv.ping > 150 ? " slow" : "") }, ping),
         on
           ? h("button", { class: "btn small", type: "button", onclick: leave }, M.leave)
-          : h("button", { class: "btn small primary", type: "button", disabled: full, onclick: () => join(srv.address, srv.name) }, full ? M.full : M.join));
+          : h("button", { class: "btn small primary", type: "button", disabled: full, onclick: go }, full ? M.full : M.join));
     };
     // A joined server that isn't in the list (not answering, or added by hand) still shows, to leave it.
     const list = sv.list.slice();

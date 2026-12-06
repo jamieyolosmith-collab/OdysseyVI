@@ -46,6 +46,9 @@ ADMIN PANEL (OdzAdmin)
     most players, on or off the server list) and Admins pages.
   - What it keeps is in the odzadmin folder beside the server. Passwords are stored salted and hashed.
   - It's plain HTTP: use a strong password. To turn it off: --no-admin. Another port: --admin-port 40200.
+  - Also: teleport, freeze and heal players; a player list by license (a lasting ID per install) with
+    notes; bans by license; a join password; daily restarts and timed messages; rules against trainer
+    god mode and invisibility; alerts.
 
 Notes
   - Up to 32 players on a server. Everyone on it plays together.

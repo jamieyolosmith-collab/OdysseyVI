@@ -86,6 +86,12 @@ struct Player {
     joined_at: Instant,
     last: Option<proto::State>,
     ping_ms: Option<u32>,
+    /// 1.1.3B59: their lasting ID ("license:" and their key's hash); since when they've had god mode or
+    /// invisibility on (where it isn't allowed); where they last were and when (for teleport alerts).
+    license: String,
+    god_since: Option<Instant>,
+    invisible_since: Option<Instant>,
+    was: Option<([f32; 3], Instant)>,
 }
 
 impl Player {
@@ -105,6 +111,10 @@ impl Player {
             joined_at: now,
             last: None,
             ping_ms: None,
+            license: String::new(),
+            god_since: None,
+            invisible_since: None,
+            was: None,
         }
     }
 }
@@ -161,6 +171,22 @@ struct Server {
     started: Instant,
     /// When each address was last said to be turned away.
     turned_away: HashMap<IpAddr, Instant>,
+    /// 1.1.3B59: everyone the server has seen (by license); the line for a full server (license, last asked);
+    /// alerts for admins (when, text); the restart coming (when, unix) and the warnings given for it; the
+    /// timed messages' turn and when the last was said.
+    known: HashMap<String, admin::Known>,
+    queue: Vec<(String, Instant)>,
+    alerts: VecDeque<(u64, String)>,
+    restart_at: Option<u64>,
+    warned: Vec<u64>,
+    next_message: usize,
+    last_message: Instant,
+}
+
+/// A player's lasting ID from their key: "license:" and the first 20 hex digits of its SHA-256 (the key itself
+/// never shown), or none for a key of zeros (an older trainer).
+fn license_of(key: &[u8; 16]) -> String {
+    if *key == [0; 16] { String::new() } else { format!("license:{}", &admin::hex(&admin::sha256(key))[..20]) }
 }
 
 impl Server {
@@ -183,7 +209,33 @@ impl Server {
             last_ping: now,
             started: now,
             turned_away: HashMap::new(),
+            known: HashMap::new(),
+            queue: Vec::new(),
+            alerts: VecDeque::new(),
+            restart_at: None,
+            warned: Vec::new(),
+            next_message: 0,
+            last_message: now,
         }
+    }
+
+    /// 1.1.3B59: an alert for admins (the panel and the window).
+    fn alert(&mut self, text: String) {
+        say(&format!("Alert: {text}"));
+        self.alerts.push_back((admin::unix_now(), text));
+        while self.alerts.len() > 200 {
+            self.alerts.pop_front();
+        }
+    }
+
+    /// 1.1.3B59: a player leaving, kept in the player list (their time played).
+    fn gone(&mut self, p: &Player, now: Instant) {
+        if let Some(k) = self.known.get_mut(&p.license) {
+            k.played += now.duration_since(p.joined_at).as_secs();
+            k.last = admin::unix_now();
+            admin::save_known(&self.data_dir, &self.known);
+        }
+        self.queue.retain(|(l, _)| *l != p.license);
     }
 
     /// The panel's settings, bans and history read from `dir`, kept there from now on.
@@ -192,6 +244,7 @@ impl Server {
         self.settings = admin::load_settings(&d);
         self.bans = admin::load_bans(&d);
         self.history = admin::load_history(&d);
+        self.known = admin::load_known(&d);
         self.data_dir = d;
     }
 
@@ -213,29 +266,62 @@ impl Server {
     /// A player put off the server, told why (three times); the roster to the rest.
     fn kick(&mut self, addr: SocketAddr, reason: &str) -> Vec<(SocketAddr, Msg)> {
         let Some(p) = self.players.remove(&addr) else { return Vec::new() };
+        self.gone(&p, Instant::now());
         say(&format!("{} was put off the server: {reason} ({} of {MAX_PLAYERS})", p.name, self.players.len()));
         let mut out: Vec<(SocketAddr, Msg)> = (0..3).map(|_| (addr, Msg::Refused { reason: reason.to_string() })).collect();
         out.extend(self.roster());
         out
     }
 
-    fn add_ban(&mut self, name: &str, ip: &str, reason: &str, by: &str, until: u64) {
+    fn add_ban(&mut self, name: &str, ip: &str, license: &str, reason: &str, by: &str, until: u64) {
         let id = self.bans.iter().map(|b| b.id).max().unwrap_or(0) + 1;
-        self.bans.push(admin::Ban { id, name: name.into(), ip: ip.into(), reason: reason.into(), by: by.into(), when: admin::unix_now(), until });
+        self.bans.push(admin::Ban {
+            id,
+            name: name.into(),
+            ip: ip.into(),
+            license: license.into(),
+            reason: reason.into(),
+            by: by.into(),
+            when: admin::unix_now(),
+            until,
+        });
         admin::save_bans(&self.data_dir, &self.bans);
     }
 
-    /// Why a player can't join, if they can't: banned, not on the whitelist, or full.
-    fn refusal(&self, name: &str, ip: &str) -> Option<String> {
-        let now = admin::unix_now();
-        if let Some(b) = self.bans.iter().find(|b| b.active(now) && b.matches(name, ip)) {
+    /// Why a player can't join, if they can't: banned, wrong password, not on the whitelist (by name or
+    /// license), or full (1.1.3B59: then they wait in line, and the first in line gets the next place).
+    fn refusal(&mut self, name: &str, ip: &str, license: &str, password: &str, now: Instant) -> Option<String> {
+        let unix = admin::unix_now();
+        if let Some(b) = self.bans.iter().find(|b| b.active(unix) && b.matches(name, ip, license)) {
             return Some(ban_text(&b.reason, b.until));
         }
-        if self.settings.whitelist_on && !self.settings.whitelist.iter().any(|w| w.eq_ignore_ascii_case(name)) {
+        if !self.settings.password.is_empty() && password != self.settings.password {
+            return Some(if password.is_empty() { "Password needed: this server has one".into() } else { "Password wrong for this server".into() });
+        }
+        if self.settings.whitelist_on && !self.settings.whitelist.iter().any(|w| w.eq_ignore_ascii_case(name) || (!license.is_empty() && w == license)) {
             return Some(format!("This server is whitelisted: ask an admin to add {name}"));
         }
         let most = self.settings.max_players.clamp(1, MAX_PLAYERS);
-        (self.players.len() >= most).then(|| format!("The server is full ({most} players)"))
+        // The line: those who stopped asking (15 s) leave it; newcomers join its end (by license, else name).
+        let who = if license.is_empty() { format!("name:{name}") } else { license.to_string() };
+        self.queue.retain(|(_, t)| now.duration_since(*t) < Duration::from_secs(15));
+        let free = most.saturating_sub(self.players.len());
+        let place = match self.queue.iter().position(|(l, _)| *l == who) {
+            Some(at) => {
+                self.queue[at].1 = now;
+                at
+            }
+            None if free > 0 && self.queue.is_empty() => return None,
+            None => {
+                self.queue.push((who.clone(), now));
+                self.queue.len() - 1
+            }
+        };
+        if place < free {
+            self.queue.remove(place);
+            return None;
+        }
+        Some(format!("The server is full ({most} players): you're {} of {} in line", place + 1, self.queue.len()))
     }
 
     /// The dashboard and players, for the panel.
@@ -248,8 +334,9 @@ impl Server {
             .map(|(a, p)| {
                 let st = p.last.unwrap_or_default();
                 format!(
-                    "{{\"id\":{},\"name\":{},\"ip\":{},\"ping\":{},\"online\":{},\"health\":{},\"wanted\":{},\"vehicle\":{},\"dead\":{},\"x\":{:.1},\"y\":{:.1},\"z\":{:.1}}}",
+                    "{{\"id\":{},\"license\":{},\"name\":{},\"ip\":{},\"ping\":{},\"online\":{},\"health\":{},\"wanted\":{},\"vehicle\":{},\"dead\":{},\"x\":{:.1},\"y\":{:.1},\"z\":{:.1}}}",
                     p.id,
+                    admin::esc(&p.license),
                     admin::esc(&p.name),
                     admin::esc(&a.ip().to_string()),
                     p.ping_ms.map_or("null".into(), |m| m.to_string()),
@@ -267,7 +354,9 @@ impl Server {
         let counts: Vec<String> = self.counts.iter().map(u8::to_string).collect();
         let now_unix = admin::unix_now();
         format!(
-            "{{\"name\":{},\"port\":{game_port},\"protocol\":{},\"uptime\":{},\"max\":{},\"private\":{},\"whitelist_on\":{},\"bans\":{},\"bytes_in\":{},\"bytes_out\":{},\"counts\":[{}],\"players\":[{}]}}",
+            "{{\"restart_in\":{},\"alerts\":{},\"name\":{},\"port\":{game_port},\"protocol\":{},\"uptime\":{},\"max\":{},\"private\":{},\"whitelist_on\":{},\"bans\":{},\"bytes_in\":{},\"bytes_out\":{},\"counts\":[{}],\"players\":[{}]}}",
+            self.restart_at.map_or("null".to_string(), |at| at.saturating_sub(now_unix).to_string()),
+            self.alerts.len(),
             admin::esc(&self.name),
             proto::VERSION,
             admin_started.elapsed().as_secs().max(now.duration_since(self.started).as_secs()),
@@ -282,6 +371,40 @@ impl Server {
         )
     }
 
+    /// 1.1.3B59: alerts for admins, newest first.
+    fn alerts_json(&self) -> String {
+        let list: Vec<String> = self.alerts.iter().rev().map(|(when, text)| format!("{{\"when\":{when},\"text\":{}}}", admin::esc(text))).collect();
+        format!("{{\"alerts\":[{}]}}", list.join(","))
+    }
+
+    /// 1.1.3B59: everyone the server has seen, the latest first (at most 2000), with whether they're on now.
+    fn known_json(&self) -> String {
+        let mut list: Vec<&admin::Known> = self.known.values().collect();
+        list.sort_by(|a, b| b.last.cmp(&a.last));
+        let on: HashMap<&str, u16> = self.players.values().map(|p| (p.license.as_str(), p.id)).collect();
+        let now_unix = admin::unix_now();
+        let items: Vec<String> = list
+            .iter()
+            .take(2000)
+            .map(|k| {
+                let banned = self.bans.iter().any(|b| b.active(now_unix) && !b.license.is_empty() && b.license == k.license);
+                format!(
+                    "{{\"license\":{},\"name\":{},\"first\":{},\"last\":{},\"played\":{},\"joins\":{},\"notes\":{},\"online\":{},\"banned\":{}}}",
+                    admin::esc(&k.license),
+                    admin::esc(&k.name),
+                    k.first,
+                    k.last,
+                    k.played,
+                    k.joins,
+                    admin::esc(&k.notes),
+                    on.get(k.license.as_str()).map_or("null".to_string(), |id| id.to_string()),
+                    banned
+                )
+            })
+            .collect();
+        format!("{{\"players\":[{}]}}", items.join(","))
+    }
+
     fn bans_json(&self) -> String {
         let now = admin::unix_now();
         let list: Vec<String> = self
@@ -290,10 +413,11 @@ impl Server {
             .rev()
             .map(|b| {
                 format!(
-                    "{{\"id\":{},\"name\":{},\"ip\":{},\"reason\":{},\"by\":{},\"when\":{},\"until\":{},\"active\":{}}}",
+                    "{{\"id\":{},\"name\":{},\"ip\":{},\"license\":{},\"reason\":{},\"by\":{},\"when\":{},\"until\":{},\"active\":{}}}",
                     b.id,
                     admin::esc(&b.name),
                     admin::esc(&b.ip),
+                    admin::esc(&b.license),
                     admin::esc(&b.reason),
                     admin::esc(&b.by),
                     b.when,
@@ -308,13 +432,19 @@ impl Server {
     fn settings_json(&self) -> String {
         let names: Vec<String> = self.settings.whitelist.iter().map(|n| admin::esc(n)).collect();
         format!(
-            "{{\"name\":{},\"motd\":{},\"max_players\":{},\"private\":{},\"whitelist_on\":{},\"whitelist\":[{}]}}",
+            "{{\"name\":{},\"motd\":{},\"max_players\":{},\"private\":{},\"whitelist_on\":{},\"whitelist\":[{}],\"has_password\":{},\"restarts\":{},\"messages\":[{}],\"message_every\":{},\"no_god\":{},\"no_invisible\":{}}}",
             admin::esc(&self.name),
             admin::esc(&self.settings.motd),
             self.settings.max_players,
             self.private,
             self.settings.whitelist_on,
-            names.join(",")
+            names.join(","),
+            !self.settings.password.is_empty(),
+            admin::esc(&admin::times_text(&self.settings.restarts)),
+            self.settings.messages.iter().map(|m| admin::esc(m)).collect::<Vec<_>>().join(","),
+            self.settings.message_every,
+            self.settings.no_god,
+            self.settings.no_invisible
         )
     }
 
@@ -397,8 +527,9 @@ impl Server {
     /// What to send, for one datagram that came in.
     fn handle(&mut self, from: SocketAddr, msg: Msg, now: Instant) -> Vec<(SocketAddr, Msg)> {
         match msg {
-            Msg::Hello { name, .. } => {
+            Msg::Hello { name, key, password, .. } => {
                 let name = clean(&name);
+                let license = license_of(&key);
                 if name.is_empty() {
                     return vec![(from, Msg::Refused { reason: "A name is needed".into() })];
                 }
@@ -409,7 +540,7 @@ impl Server {
                     return vec![(from, Msg::Welcome { id, players: self.count() })];
                 }
                 // 1.1.3B58: banned, not on the whitelist, or full (OdzAdmin's settings; 32 at most).
-                if let Some(why) = self.refusal(&name, &from.ip().to_string()) {
+                if let Some(why) = self.refusal(&name, &from.ip().to_string(), &license, &password, now) {
                     // Said once a minute an address (their game asks again every few seconds).
                     let quiet = self.turned_away.get(&from.ip()).is_some_and(|t| now.duration_since(*t) < Duration::from_secs(60));
                     if !quiet {
@@ -420,7 +551,26 @@ impl Server {
                     return vec![(from, Msg::Refused { reason: why })];
                 }
                 let id = self.fresh_id();
-                self.players.insert(from, Player::new(id, name.clone(), now));
+                let mut player = Player::new(id, name.clone(), now);
+                player.license = license.clone();
+                self.players.insert(from, player);
+                // 1.1.3B59: the player list (first and last seen, joins, time played).
+                if !license.is_empty() {
+                    let unix = admin::unix_now();
+                    let k = self.known.entry(license.clone()).or_insert_with(|| admin::Known {
+                        license: license.clone(),
+                        name: name.clone(),
+                        first: unix,
+                        last: unix,
+                        played: 0,
+                        joins: 0,
+                        notes: String::new(),
+                    });
+                    k.name = name.clone();
+                    k.last = unix;
+                    k.joins += 1;
+                    admin::save_known(&self.data_dir, &self.known);
+                }
                 say(&format!("{name} joined as player {id} from {from} ({} of {MAX_PLAYERS})", self.players.len()));
                 let mut out = vec![(from, Msg::Welcome { id, players: self.count() })];
                 out.extend(self.roster());
@@ -444,6 +594,52 @@ impl Server {
                 p.last_seq = state.seq;
                 state.id = p.id;
                 p.last = Some(state);
+                // 1.1.3B59: the server's rules (god mode, invisibility) and teleport alerts.
+                let (no_god, no_invisible) = (self.settings.no_god, self.settings.no_invisible);
+                let mut rule_out = Vec::new();
+                let mut alerts = Vec::new();
+                for (on, since, what, allowed) in [
+                    (state.moves & proto::MOVE_GOD != 0, &mut p.god_since, "God mode", !no_god),
+                    (state.moves & proto::MOVE_INVISIBLE != 0, &mut p.invisible_since, "Invisibility", !no_invisible),
+                ] {
+                    match (on && !allowed, *since) {
+                        (true, None) => {
+                            *since = Some(now);
+                            rule_out.push(format!("WARNING: {what} isn't allowed on this server: turn it off within 30 seconds"));
+                            alerts.push(format!("{} has {} on (not allowed): warned", p.name, what.to_lowercase()));
+                        }
+                        (true, Some(t)) if now.duration_since(t) >= Duration::from_secs(30) => {
+                            *since = None;
+                            rule_out.push(format!("Kicked: {what} isn't allowed on this server"));
+                        }
+                        (false, Some(_)) => *since = None,
+                        _ => {}
+                    }
+                }
+                let here_now = [state.x, state.y, state.z];
+                if let Some((before, when)) = p.was {
+                    let secs = now.duration_since(when).as_secs_f32().max(0.05);
+                    let metres = apart(before, here_now);
+                    if metres > 150.0 && metres / secs > 250.0 && here_now.iter().all(|v| v.is_finite()) {
+                        alerts.push(format!("{} moved {:.0} m in {:.1} s (teleported?)", p.name, metres, secs));
+                    }
+                }
+                if here_now.iter().all(|v| v.is_finite()) {
+                    p.was = Some((here_now, now));
+                }
+                let name_now = p.name.clone();
+                for a in alerts {
+                    self.alert(a);
+                }
+                let mut early = Vec::new();
+                for line in rule_out {
+                    if line.starts_with("Kicked") {
+                        self.alert(format!("{name_now} was kicked by the server's rules: {line}"));
+                        return self.kick(from, &line);
+                    }
+                    early.extend(self.server_chat(Some(from), &line));
+                }
+                let Some(p) = self.players.get_mut(&from) else { return early };
                 let here = [state.x, state.y, state.z];
                 if here.iter().all(|v| v.is_finite()) {
                     p.at = Some(here);
@@ -455,7 +651,7 @@ impl Server {
                     p.seat_since = now;
                 }
                 let (id, since) = (p.id, p.seat_since);
-                let mut out = Vec::new();
+                let mut out = early;
                 // 1.1.3B57: two in one seat of one vehicle: the later one is told to move (every 2 s while so).
                 if seat != -2 {
                     let first = self
@@ -517,6 +713,7 @@ impl Server {
             }
             Msg::Bye => match self.players.remove(&from) {
                 Some(p) => {
+                    self.gone(&p, now);
                     say(&format!("{} left ({} of {MAX_PLAYERS})", p.name, self.players.len()));
                     self.roster()
                 }
@@ -534,7 +731,10 @@ impl Server {
                 Vec::new()
             }
             // 1.1.3B52: the server list.
-            Msg::InfoQuery(t) => vec![(from, Msg::Info { t, name: self.name.clone(), players: self.count(), max: MAX_PLAYERS as u8 })],
+            Msg::InfoQuery(t) => vec![(
+                from,
+                Msg::Info { t, name: self.name.clone(), players: self.count(), max: self.settings.max_players.clamp(1, MAX_PLAYERS) as u8, locked: !self.settings.password.is_empty() },
+            )],
             Msg::Announce { name, port, players, max } => {
                 let IpAddr::V4(ip) = from.ip() else { return Vec::new() };
                 if port == 0 {
@@ -562,7 +762,9 @@ impl Server {
             | Msg::Relay(_)
             | Msg::Info { .. }
             | Msg::List { .. }
-            | Msg::SeatTaken { .. } => {
+            | Msg::SeatTaken { .. }
+            | Msg::Pings(_)
+            | Msg::Admin { .. } => {
                 Vec::new()
             }
         }
@@ -578,6 +780,7 @@ impl Server {
             .collect();
         for a in &quiet {
             if let Some(p) = self.players.remove(a) {
+                self.gone(&p, now);
                 say(&format!("{} timed out ({} of {MAX_PLAYERS})", p.name, self.players.len()));
             }
         }
@@ -606,6 +809,59 @@ impl Server {
         }
         self.listed.retain(|_, (_, when)| now.duration_since(*when) < Duration::from_secs(LISTED_SECS));
         out.extend(self.roster());
+        // 1.1.3B59: everyone's delay to everyone (the scoreboard), restarts and timed messages.
+        let pings: Vec<(u16, u16)> = self.players.values().map(|p| (p.id, p.ping_ms.unwrap_or(0).min(9999) as u16)).collect();
+        let pings = Msg::Pings(pings);
+        out.extend(self.players.keys().map(|a| (*a, pings.clone())));
+        out.extend(self.restarts(admin::unix_now()));
+        if self.settings.message_every > 0
+            && !self.settings.messages.is_empty()
+            && now.duration_since(self.last_message) >= Duration::from_secs(u64::from(self.settings.message_every) * 60)
+        {
+            self.last_message = now;
+            let line = self.settings.messages[self.next_message % self.settings.messages.len()].clone();
+            self.next_message = self.next_message.wrapping_add(1);
+            out.extend(self.server_chat(None, &line));
+        }
+        out
+    }
+
+    /// 1.1.3B59: restarts: the next set time (or one asked for) counted down in the chat (15, 10, 5 and 1
+    /// minutes, 10 seconds), then everyone is put off to join again at once (their games do by themselves).
+    fn restarts(&mut self, unix: u64) -> Vec<(SocketAddr, Msg)> {
+        let mut out = Vec::new();
+        if self.restart_at.is_none() {
+            let day = unix - unix % 86_400;
+            for (h, m) in self.settings.restarts.clone() {
+                for at in [day + u64::from(h) * 3600 + u64::from(m) * 60, day + 86_400 + u64::from(h) * 3600 + u64::from(m) * 60] {
+                    if at > unix && at - unix <= 15 * 60 + 1 {
+                        self.restart_at = Some(at);
+                        self.warned.clear();
+                    }
+                }
+            }
+        }
+        let Some(at) = self.restart_at else { return out };
+        let left = at.saturating_sub(unix);
+        for mark in [900u64, 600, 300, 60, 10] {
+            if left <= mark && !self.warned.contains(&mark) {
+                self.warned.push(mark);
+                if left > mark.saturating_sub(30) {
+                    let when = if mark >= 60 { format!("{} minute{}", mark / 60, if mark == 60 { "" } else { "s" }) } else { format!("{mark} seconds") };
+                    out.extend(self.server_chat(None, &format!("The server restarts in {when}")));
+                }
+            }
+        }
+        if left == 0 {
+            self.restart_at = None;
+            self.warned.clear();
+            say("Restarting: everyone joins again");
+            self.alert("The server restarted (as set)".into());
+            let all: Vec<SocketAddr> = self.players.keys().copied().collect();
+            for a in all {
+                out.extend(self.kick(a, "Server restarting: joining again in a moment"));
+            }
+        }
         out
     }
 }
@@ -750,7 +1006,7 @@ mod tests {
     }
 
     fn hello(name: &str) -> Msg {
-        Msg::Hello { name: name.into(), game: 0 }
+        Msg::Hello { name: name.into(), game: 0, key: [0; 16], password: String::new() }
     }
 
     fn server(now: Instant) -> Server {
@@ -785,11 +1041,11 @@ mod tests {
         let mut s = server(t0);
         let refused = |out: &Vec<(SocketAddr, Msg)>| out.iter().find_map(|(_, m)| if let Msg::Refused { reason } = m { Some(reason.clone()) } else { None });
         // Banned by name (any address), until a time: refused with the reason.
-        s.add_ban("Cheater", "", "aimbot", "boss", admin::unix_now() + 3600);
+        s.add_ban("Cheater", "", "", "aimbot", "boss", admin::unix_now() + 3600);
         let why = refused(&s.handle(addr(1), hello("cheater"), t0)).unwrap();
         assert!(why.starts_with("Banned until ") && why.ends_with(": aimbot"), "{why}");
         // By address, for ever.
-        s.add_ban("", "10.0.0.1", "griefing", "boss", 0);
+        s.add_ban("", "10.0.0.1", "", "griefing", "boss", 0);
         assert_eq!(refused(&s.handle(addr(2), hello("Someone"), t0)).as_deref(), Some("Banned: griefing"));
         s.bans.clear();
         // The whitelist, then a limit of one.
@@ -816,6 +1072,102 @@ mod tests {
         assert!(s.players.is_empty());
         assert_eq!(date(0), "1970-01-01 00:00 UTC");
         assert_eq!(date(1_796_563_500), "2026-12-06 13:25 UTC");
+    }
+
+    fn hello_with(name: &str, key: u8, password: &str) -> Msg {
+        Msg::Hello { name: name.into(), game: 0, key: [key; 16], password: password.into() }
+    }
+
+    fn refused(out: &[(SocketAddr, Msg)]) -> Option<String> {
+        out.iter().find_map(|(_, m)| if let Msg::Refused { reason } = m { Some(reason.clone()) } else { None })
+    }
+
+    #[test]
+    fn licenses_passwords_and_the_line_for_a_full_server() {
+        let t0 = Instant::now();
+        let mut s = server(t0);
+        // A ban by license holds whatever name they use.
+        let lic = license_of(&[5; 16]);
+        assert!(lic.starts_with("license:") && lic.len() == 28 && license_of(&[0; 16]).is_empty());
+        s.add_ban("", "", &lic, "cheating", "boss", 0);
+        assert_eq!(refused(&s.handle(addr(1), hello_with("New Name", 5, ""), t0)).as_deref(), Some("Banned: cheating"));
+        s.bans.clear();
+        // The password.
+        s.settings.password = "letmein".into();
+        assert!(refused(&s.handle(addr(1), hello_with("Ann", 1, ""), t0)).unwrap().starts_with("Password needed"));
+        assert!(refused(&s.handle(addr(1), hello_with("Ann", 1, "nope"), t0)).unwrap().starts_with("Password wrong"));
+        assert!(refused(&s.handle(addr(1), hello_with("Ann", 1, "letmein"), t0)).is_none());
+        assert!(matches!(s.handle(addr(9), Msg::InfoQuery(1), t0)[0].1, Msg::Info { locked: true, .. }));
+        s.settings.password.clear();
+        // Full at one: two wait in line, in turn; the first in line gets the free place, not the second.
+        s.settings.max_players = 1;
+        assert!(refused(&s.handle(addr(2), hello_with("Bo", 2, ""), t0)).unwrap().contains("1 of 1 in line"));
+        assert!(refused(&s.handle(addr(3), hello_with("Cy", 3, ""), t0)).unwrap().contains("2 of 2 in line"));
+        s.handle(addr(1), Msg::Bye, t0);
+        assert!(refused(&s.handle(addr(3), hello_with("Cy", 3, ""), t0)).unwrap().contains("2 of 2 in line"));
+        assert!(refused(&s.handle(addr(2), hello_with("Bo", 2, ""), t0)).is_none());
+        // The player list keeps who came, by license.
+        assert_eq!(s.known.len(), 2);
+        assert_eq!(s.known[&license_of(&[2; 16])].name, "Bo");
+        // One who stops asking leaves the line.
+        s.handle(addr(2), Msg::Bye, t0);
+        assert!(refused(&s.handle(addr(4), hello_with("Di", 4, ""), t0 + Duration::from_secs(20))).is_none());
+    }
+
+    #[test]
+    fn rules_warn_then_kick_and_teleports_are_flagged() {
+        let t0 = Instant::now();
+        let mut s = server(t0);
+        s.handle(addr(1), hello_with("Ann", 1, ""), t0);
+        s.settings.no_god = true;
+        let god = |seq: u32, x: f32| Msg::State(State { seq, x, moves: proto::MOVE_GOD, ..State::default() });
+        let out = s.handle(addr(1), god(1, 0.0), t0);
+        assert!(out.iter().any(|(a, m)| *a == addr(1) && matches!(m, Msg::Relay(e) if matches!(&e.what, What::Chat(t) if t.starts_with("WARNING: God mode")))));
+        assert!(s.players.contains_key(&addr(1)));
+        assert!(s.handle(addr(1), god(2, 0.0), t0 + Duration::from_secs(10)).iter().all(|(_, m)| !matches!(m, Msg::Refused { .. })));
+        // Turned off and on again: warned afresh, not kicked.
+        s.handle(addr(1), Msg::State(State { seq: 3, ..State::default() }), t0 + Duration::from_secs(20));
+        s.handle(addr(1), god(4, 0.0), t0 + Duration::from_secs(21));
+        assert!(s.players.contains_key(&addr(1)));
+        let out = s.handle(addr(1), god(5, 0.0), t0 + Duration::from_secs(52));
+        assert_eq!(refused(&out).as_deref(), Some("Kicked: God mode isn't allowed on this server"));
+        assert!(!s.players.contains_key(&addr(1)));
+        // A jump of 2 km in a moment: an alert.
+        s.handle(addr(2), hello_with("Bo", 2, ""), t0);
+        s.handle(addr(2), Msg::State(State { seq: 1, ..State::default() }), t0);
+        s.handle(addr(2), Msg::State(State { seq: 2, x: 2000.0, ..State::default() }), t0 + Duration::from_millis(100));
+        assert!(s.alerts.iter().any(|(_, t)| t.contains("Bo moved 2000 m")));
+    }
+
+    #[test]
+    fn restarts_count_down_and_timed_messages_take_turns() {
+        let t0 = Instant::now();
+        let mut s = server(t0);
+        s.handle(addr(1), hello_with("Ann", 1, ""), t0);
+        let said = |out: &[(SocketAddr, Msg)]| -> Vec<String> {
+            let mut all: Vec<String> = out.iter().filter_map(|(_, m)| if let Msg::Relay(Event { what: What::Chat(t), .. }) = m { Some(t.clone()) } else { None }).collect();
+            all.dedup();
+            all
+        };
+        // A restart at a set time: 15 minutes before, the countdown starts; at the time, everyone rejoins.
+        let base = 1_800_000_000 - 1_800_000_000 % 86_400;
+        s.settings.restarts = vec![(6, 0)];
+        let six = base + 6 * 3600;
+        assert!(said(&s.restarts(six - 3600)).is_empty());
+        assert_eq!(said(&s.restarts(six - 900)), vec!["The server restarts in 15 minutes"]);
+        assert!(said(&s.restarts(six - 899)).is_empty());
+        assert_eq!(said(&s.restarts(six - 60)), vec!["The server restarts in 1 minute"]);
+        let out = s.restarts(six);
+        assert_eq!(refused(&out).as_deref(), Some("Server restarting: joining again in a moment"));
+        assert!(s.players.is_empty() && s.restart_at.is_none());
+        // Timed messages, in turn.
+        s.handle(addr(1), hello_with("Ann", 1, ""), t0);
+        s.settings.messages = vec!["One".into(), "Two".into()];
+        s.settings.message_every = 1;
+        s.handle(addr(1), Msg::Ping(1), t0 + Duration::from_secs(60));
+        assert!(said(&s.sweep(t0 + Duration::from_secs(61))).contains(&"One".to_string()));
+        s.handle(addr(1), Msg::Ping(2), t0 + Duration::from_secs(120));
+        assert!(said(&s.sweep(t0 + Duration::from_secs(122))).contains(&"Two".to_string()));
     }
 
     #[test]
@@ -914,7 +1266,7 @@ mod tests {
         let t0 = Instant::now();
         let mut s = server(t0);
         s.handle(addr(1), hello("Ann"), t0);
-        assert_eq!(s.handle(addr(5), Msg::InfoQuery(3), t0), vec![(addr(5), Msg::Info { t: 3, name: "Test server".into(), players: 1, max: 32 })]);
+        assert_eq!(s.handle(addr(5), Msg::InfoQuery(3), t0), vec![(addr(5), Msg::Info { t: 3, name: "Test server".into(), players: 1, max: 32, locked: false })]);
         // Two servers announce; one again (counted once), with its port, not the one it sent from.
         let other = SocketAddr::from(([203, 0, 113, 7], 50_000));
         let announce = |players| Msg::Announce { name: "Bo's".into(), port: 7790, players, max: 32 };

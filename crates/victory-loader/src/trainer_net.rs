@@ -37,6 +37,50 @@ use super::{JOBS, Job, exists, heading, id, load_model, make_person, model_done}
 pub(crate) struct Config {
     pub server: String,
     pub name: String,
+    /// 1.1.3B59: the server's password (the launcher's, for that server), and this install's own key.
+    pub password: String,
+    pub key: [u8; 16],
+}
+
+/// 1.1.3B59: this install's multiplayer key: made once (random) and kept in the engine's data folder, so the
+/// server knows the player whatever name they use (bans and the whitelist by it, like FiveM's license).
+fn my_key() -> [u8; 16] {
+    let dir = std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("victory").join("data")).unwrap_or_else(super::super::super::out_dir);
+    let file = dir.join("multiplayer-key.txt");
+    if let Ok(text) = std::fs::read_to_string(&file) {
+        if let Some(k) = parse_key(text.trim()) {
+            return k;
+        }
+    }
+    let k = fresh_key();
+    let _ = std::fs::create_dir_all(&dir);
+    let hex: String = k.iter().map(|b| format!("{b:02x}")).collect();
+    if let Err(e) = std::fs::write(&file, format!("{hex}\n")) {
+        log(&format!("multiplayer: couldn't keep this install's key in {}: {e}", file.display()));
+    }
+    k
+}
+
+pub(crate) fn parse_key(hex: &str) -> Option<[u8; 16]> {
+    if hex.len() != 32 {
+        return None;
+    }
+    let mut k = [0u8; 16];
+    for (i, b) in k.iter_mut().enumerate() {
+        *b = u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    (k != [0; 16]).then_some(k)
+}
+
+fn fresh_key() -> [u8; 16] {
+    use std::hash::{BuildHasher, RandomState};
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let a = RandomState::new().hash_one((t, std::process::id(), 1u8));
+    let b = RandomState::new().hash_one((t, std::process::id(), 2u8, a));
+    let mut k = [0u8; 16];
+    k[..8].copy_from_slice(&a.to_le_bytes());
+    k[8..].copy_from_slice(&b.to_le_bytes());
+    k
 }
 
 /// The server's address with its port (the default one if none is given).
@@ -53,7 +97,8 @@ pub(crate) fn with_port(server: &str) -> String {
 fn config() -> Option<Config> {
     let server = std::env::var("VICTORY_MP_SERVER").ok().filter(|s| !s.trim().is_empty())?;
     let name = std::env::var("VICTORY_MP_NAME").map(|n| proto::clean(&n)).ok().filter(|n| !n.is_empty()).unwrap_or_else(|| "Player".into());
-    Some(Config { server: with_port(&server), name })
+    let password = std::env::var("VICTORY_MP_PASSWORD").map(|p| proto::clean(&p)).unwrap_or_default();
+    Some(Config { server: with_port(&server), name, password, key: my_key() })
 }
 
 /// How the connection stands.
@@ -184,6 +229,8 @@ struct Shared {
     outbox: Vec<What>,
     spawns: VecDeque<Spawned>,
     unspawns: Vec<u16>,
+    /// 1.1.3B59: each player's delay to the server (ms), from the server.
+    pings: HashMap<u16, u16>,
 }
 
 static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| Mutex::new(Shared::default()));
@@ -336,6 +383,28 @@ fn take_event(e: Event) {
     }
 }
 
+/// 1.1.3B59: admins' commands for this player (what, where), carried out in the game's frame.
+static ADMIN_ORDERS: Mutex<Vec<(u8, V3)>> = Mutex::new(Vec::new());
+
+/// 1.1.3B59: the scoreboard's rows: this player first, then the others by number (number, name, delay ms,
+/// whether it's this player).
+pub(crate) fn scoreboard() -> Vec<(u16, String, Option<u16>, bool)> {
+    let s = shared();
+    if s.status != Status::Connected {
+        return Vec::new();
+    }
+    let me_name = s.config.as_ref().map(|c| c.name.clone()).unwrap_or_default();
+    let mut rows = vec![(s.my_id, me_name, s.pings.get(&s.my_id).copied(), true)];
+    let mut others: Vec<(u16, String, Option<u16>, bool)> = s
+        .remotes
+        .iter()
+        .map(|(id, r)| (*id, if r.name.is_empty() { format!("Player {id}") } else { r.name.clone() }, s.pings.get(id).copied(), false))
+        .collect();
+    others.sort_by_key(|r| r.0);
+    rows.extend(others);
+    rows
+}
+
 /// 1.1.3B58: the last of the server's own lines shown (each comes three times).
 static SERVER_SAID: Mutex<u32> = Mutex::new(0);
 
@@ -450,7 +519,7 @@ fn net_main(cfg: Config) {
         };
         if !joined && !put_out && now >= wait_until && last_hello.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1)) {
             last_hello = Some(now);
-            let hello = Msg::Hello { name: cfg.name.clone(), game: 0 };
+            let hello = Msg::Hello { name: cfg.name.clone(), game: 0, key: cfg.key, password: cfg.password.clone() };
             let _ = socket.send_to(&hello.encode(), at);
         }
         if joined {
@@ -592,6 +661,14 @@ fn net_main(cfg: Config) {
                     let _ = socket.send_to(&Msg::Pong(t).encode(), at);
                 }
                 Msg::Relay(e) => take_event(e),
+                // 1.1.3B59: everyone's delay (for the scoreboard), and an admin's command for this player.
+                Msg::Pings(list) => {
+                    let mut s = shared();
+                    s.pings = list.into_iter().collect();
+                }
+                Msg::Admin { kind, x, y, z } => {
+                    ADMIN_ORDERS.lock().unwrap_or_else(|e| e.into_inner()).push((kind, v3(x, y, z)));
+                }
                 Msg::SeatTaken { by } => {
                     log(&format!("multiplayer: player {by} was in this seat first; moving"));
                     *SEAT_TAKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
@@ -1508,6 +1585,48 @@ pub(crate) fn frame(me: Thing) {
     // own and none in hand, the vehicle's.
     let weapon = current_weapon(me);
     let weapon = if driving && (weapon == 0 || weapon == UNARMED) { sync::vehicle_weapon(me) } else { weapon };
+    // 1.1.3B59: an admin's commands (OdzAdmin): moved somewhere, frozen or let go, healed.
+    let orders: Vec<(u8, V3)> = std::mem::take(&mut *ADMIN_ORDERS.lock().unwrap_or_else(|e| e.into_inner()));
+    for (kind, to) in orders {
+        let line = match kind {
+            proto::ADMIN_TELEPORT if to.x.is_finite() && to.y.is_finite() && to.z.is_finite() => {
+                put_exact(body, to);
+                "An admin moved you"
+            }
+            proto::ADMIN_FREEZE => {
+                for t in [me, my_vehicle] {
+                    if is(t) {
+                        call(super::super::id::FREEZE, &with(t, &[b(true)]));
+                    }
+                }
+                "An admin froze you"
+            }
+            proto::ADMIN_UNFREEZE => {
+                for t in [me, my_vehicle] {
+                    if is(t) {
+                        call(super::super::id::FREEZE, &with(t, &[b(false)]));
+                    }
+                }
+                "An admin let you move again"
+            }
+            proto::ADMIN_HEAL => {
+                let max = super::super::int(call(id::MAX_HEALTH, &with(me, &[b(false)])));
+                if max > 0 {
+                    call(super::super::id::SET_HEALTH, &with(me, &[i(max), 0, 0, b(false), b(false)]));
+                }
+                "An admin healed you"
+            }
+            _ => continue,
+        };
+        log(&format!("multiplayer: {line}"));
+        victory_core::chat::push("Server", line, false);
+    }
+    // 1.1.3B59: the scoreboard (PageUp in the game), while on a server.
+    let rows = scoreboard();
+    victory_core::menu::set_board((!rows.is_empty()).then(|| {
+        let title = shared().config.as_ref().map(|c| c.server.clone()).unwrap_or_default();
+        (title, rows.into_iter().map(|(id, name, ping, me)| victory_core::menu::BoardRow { id, name, ping, me }).collect())
+    }));
     // 1.1.3B57: moved out of a seat another player was in first (the server says).
     let taken = SEAT_TAKEN.lock().unwrap_or_else(|e| e.into_inner()).take();
     if taken.is_some_and(|t| now.duration_since(t) < Duration::from_secs(2)) && driving {
@@ -2264,6 +2383,17 @@ mod tests {
     }
 
     #[test]
+    fn an_install_key_reads_back_and_bad_ones_are_refused() {
+        let k = fresh_key();
+        let hex: String = k.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(parse_key(&hex), Some(k));
+        assert_ne!(fresh_key(), k);
+        assert_eq!(parse_key("00000000000000000000000000000000"), None);
+        assert_eq!(parse_key("abc"), None);
+        assert_eq!(parse_key("zz000000000000000000000000000000"), None);
+    }
+
+    #[test]
     fn kicks_and_bans_keep_a_player_out_and_other_refusals_retry() {
         assert!(put_off("Kicked: be nice") && put_off("Banned: griefing") && put_off("Banned until 2026-12-08 13:00 UTC: x"));
         assert!(!put_off("The server is full (32 players)") && !put_off("Not joined: joining again") && !put_off("This server is whitelisted: ask an admin to add Jamie"));
@@ -2282,7 +2412,7 @@ mod tests {
         // A stand-in server on this machine: answers the hello, then passes on a state as another player's.
         let server = UdpSocket::bind("127.0.0.1:0").unwrap();
         server.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        let cfg = Config { server: server.local_addr().unwrap().to_string(), name: "Test".into() };
+        let cfg = Config { server: server.local_addr().unwrap().to_string(), name: "Test".into(), password: String::new(), key: [9; 16] };
         ACTIVE.store(true, Ordering::Relaxed);
         std::thread::spawn(move || net_main(cfg));
         let mut buf = [0u8; 2048];
