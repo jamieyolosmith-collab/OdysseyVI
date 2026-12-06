@@ -699,7 +699,7 @@ impl Server {
                         }
                         What::Unspawn => say(&format!("{} cleared what they spawned", p.name)),
                         // 1.1.3B55: hits and markers pass quietly (they come often).
-                        What::Hit { .. } | What::Ping { .. } | What::WorldHit { .. } => {}
+                        What::Hit { .. } | What::Ping { .. } | What::WorldHit { .. } | What::Throw { .. } => {}
                     }
                 }
                 let relay = Msg::Relay(Event { from: p.id, n: e.n, what: e.what });

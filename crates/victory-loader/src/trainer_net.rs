@@ -388,6 +388,12 @@ fn take_event(e: Event) {
             }
             return;
         }
+        // 1.1.3B61: a grenade, molotov, sticky bomb or rocket of theirs: thrown or fired here on the same arc.
+        throw @ What::Throw { .. } => {
+            drop(s);
+            sync::throw_came(e.from, throw);
+            return;
+        }
         What::Ping { kind, x, y, z } => {
             drop(s);
             sync::marker(e.from, &name, kind, v3(x, y, z));
@@ -1090,7 +1096,8 @@ pub(crate) fn arm_avatar(player: u16) -> String {
 fn shoot(a: &mut Avatar, st: &State, me: Thing, now: Instant) {
     let fresh = new_shots(a.shots_seen, st.shots);
     a.shots_seen = Some(st.shots);
-    if st.weapon == 0 {
+    // 1.1.3B61: a weapon that throws or fires something that flies is sent as the thing itself (Throw).
+    if st.weapon == 0 || sync::flies(st.weapon) {
         a.pending_shots = 0;
         return;
     }
@@ -1608,6 +1615,8 @@ pub(crate) fn frame(me: Thing) {
     // own and none in hand, the vehicle's.
     let weapon = current_weapon(me);
     let weapon = if driving && (weapon == 0 || weapon == UNARMED) { sync::vehicle_weapon(me) } else { weapon };
+    // 1.1.3B61: this player's grenade, molotov or rocket, sent as it leaves them.
+    sync::send_throws(me, weapon, Instant::now());
     // 1.1.3B59: an admin's commands (OdzAdmin): moved somewhere, frozen or let go, healed.
     let orders: Vec<(u8, V3)> = std::mem::take(&mut *ADMIN_ORDERS.lock().unwrap_or_else(|e| e.into_inner()));
     for (kind, to) in orders {
@@ -1794,6 +1803,8 @@ pub(crate) fn frame(me: Thing) {
     }
     // 1.1.3B55: hits on this player from the others, taken.
     sync::take_hits(me, &avatars);
+    // 1.1.3B61: their grenades, molotovs and rockets, thrown or fired here.
+    sync::throw_others(&avatars);
     // The vehicles other players drive here (a passenger rides in their driver's).
     let driven: Vec<(Thing, u64)> = avatars.values().filter(|a| exists(a.vehicle)).map(|a| (a.vehicle, a.vehicle_model)).collect();
     // 1.1.3B56: where each driver is (the others and this player), so a passenger waits for their driver's

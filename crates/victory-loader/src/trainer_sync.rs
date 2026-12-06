@@ -69,10 +69,12 @@ pub(super) mod cmd {
     pub const VEHICLE_WEAPON: u64 = 0x32C7_CD23_EFE8_A7D4; // (person, &weapon) -> bool
     pub const SEAT_FREE: u64 = 0x355B_131B_1FAD_3E4E; // (vehicle, seat) -> bool
     pub const PASSENGERS: u64 = 0xEA19_D1F9_563A_A0E3; // (vehicle) -> how many passengers it seats
+    // 1.1.3B61.
+    pub const PROJECTILE_OF: u64 = 0x9EFA_5952_6A87_6795; // (person, weapon, distance, &where, &projectile, ?, theirs only) -> bool
 }
 
 /// Every command number here (for the hook's check).
-pub(crate) const IDS: [u64; 42] = [
+pub(crate) const IDS: [u64; 43] = [
     cmd::JUMPING,
     cmd::CLIMBING,
     cmd::SWIMMING,
@@ -115,6 +117,7 @@ pub(crate) const IDS: [u64; 42] = [
     cmd::VEHICLE_WEAPON,
     cmd::SEAT_FREE,
     cmd::PASSENGERS,
+    cmd::PROJECTILE_OF,
 ];
 
 /// The health another player's person is kept at here (topped up each frame), so a hit is seen, never felt.
@@ -382,6 +385,84 @@ pub(super) fn match_room(a: &mut Avatar, st: &State, now: Instant) {
         }
         a.room = st.room;
         a.room_set = Some(now);
+    }
+}
+
+/// 1.1.3B61: whether a weapon throws or fires something that flies (a grenade, molotov, sticky bomb, flare,
+/// rocket or launcher's round): by its name in the game's weapon list. Their shots aren't replayed along the
+/// aim; the thing itself is sent and thrown again on the same arc.
+pub(crate) fn flies(weapon: u32) -> bool {
+    super::super::weapons::WEAPONS.iter().find(|w| w.0 == weapon).is_some_and(|w| flying_name(w.1))
+}
+
+pub(crate) fn flying_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    ["grenade", "molotov", "sticky", "launcher", "rocket", "flare", "pipe bomb", "proximity mine", "tear gas", "smoke"].iter().any(|k| n.contains(k))
+}
+
+/// 1.1.3B61: this player's thrown or fired thing, found as it leaves them: where it first was and when, and
+/// the ones already sent.
+static THROWN: Mutex<(Option<(Thing, Instant, V3)>, Vec<Thing>)> = Mutex::new((None, Vec::new()));
+
+/// Each frame with a weapon that flies: this player's new projectile looked for, and sent (its start and
+/// velocity, measured over its first frames) once.
+pub(super) fn send_throws(me: Thing, weapon: u32, now: Instant) {
+    if weapon == 0 || !flies(weapon) {
+        return;
+    }
+    #[repr(C, align(16))]
+    struct Out([u64; 4]);
+    let (mut at, mut thing) = (Out([0; 4]), Out([0; 4]));
+    let found = yes(call(cmd::PROJECTILE_OF, &with(me, &[u64::from(weapon), f(80.0), at.0.as_mut_ptr() as u64, thing.0.as_mut_ptr() as u64, b(false), b(true)])));
+    let p: Thing = [thing.0[0], thing.0[1]];
+    let mut s = THROWN.lock().unwrap_or_else(|e| e.into_inner());
+    if !found || !exists(p) || s.1.contains(&p) {
+        return;
+    }
+    let here = position(p);
+    match s.0 {
+        Some((t, since, first)) if t == p => {
+            let dt = now.duration_since(since).as_secs_f32();
+            if dt >= 0.04 {
+                let v = v3((here.x - first.x) / dt, (here.y - first.y) / dt, (here.z - first.z) / dt);
+                s.0 = None;
+                s.1.push(p);
+                if s.1.len() > 8 {
+                    s.1.remove(0);
+                }
+                drop(s);
+                if v.x.is_finite() && v.y.is_finite() && v.z.is_finite() {
+                    super::send_event(What::Throw { weapon, x: first.x, y: first.y, z: first.z, vx: v.x, vy: v.y, vz: v.z });
+                }
+            }
+        }
+        _ => s.0 = Some((p, now, here)),
+    }
+}
+
+/// 1.1.3B61: others' throws waiting to be thrown here (in the frame): who, what.
+static THROWS_IN: Mutex<Vec<(u16, What)>> = Mutex::new(Vec::new());
+
+pub(super) fn throw_came(player: u16, what: What) {
+    let mut q = THROWS_IN.lock().unwrap_or_else(|e| e.into_inner());
+    if q.len() < 16 {
+        q.push((player, what));
+    }
+}
+
+/// Others' throws thrown here: the same thing from the same place at the same speed (theirs, as the owner).
+pub(super) fn throw_others(avatars: &std::collections::HashMap<u16, Avatar>) {
+    let all: Vec<(u16, What)> = std::mem::take(&mut *THROWS_IN.lock().unwrap_or_else(|e| e.into_inner()));
+    for (player, what) in all {
+        let What::Throw { weapon, x, y, z, vx, vy, vz } = what else { continue };
+        let Some(a) = avatars.get(&player) else { continue };
+        let speed = (vx * vx + vy * vy + vz * vz).sqrt();
+        if !exists(a.person) || !(1.0..400.0).contains(&speed) {
+            continue;
+        }
+        let [f0, f1] = cells(v3(x, y, z));
+        let [t0, t1] = cells(v3(x + vx, y + vy, z + vz));
+        call(super::SHOOT_BULLET, &[f0, f1, t0, t1, i(100), b(true), u64::from(weapon), a.person[0], a.person[1], b(true), f(speed), b(false)]);
     }
 }
 
@@ -662,6 +743,17 @@ pub(super) fn explosive_shot(st: &State, at: V3, at_me: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weapons_that_fly_are_told_by_name() {
+        for n in ["Frag Grenade", "Molotov", "Sticky Bomb", "Rocket Launcher", "Compact Grenade Launcher", "40mm Grenade", "66mm Rocket"] {
+            assert!(flying_name(n), "{n}");
+        }
+        for n in ["Assault Rifle", ".50 Cal Pistol", "Aluminum Bat", "9mm"] {
+            assert!(!flying_name(n), "{n}");
+        }
+        assert!(flies(0xC24E_18BF) && !flies(0xA13B_CF8E) && !flies(0));
+    }
 
     #[test]
     fn parts_change_only_where_they_differ() {

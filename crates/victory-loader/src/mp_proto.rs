@@ -42,8 +42,9 @@ pub const MAGIC: [u8; 4] = *b"OVMP";
 /// often and settles two players in one seat. 9 (1.1.3B59): a hello carries the player's own key (their lasting
 /// identity) and the server's password; players' pings and admins' commands go to the players; a server says
 /// whether it has a password. 10 (1.1.3B60): the shared world: each player's game sends the cars and people it
-/// made (traffic, pedestrians, police) and the others draw them; kills and wrecks of them go back.
-pub const VERSION: u8 = 10;
+/// made (traffic, pedestrians, police) and the others draw them; kills and wrecks of them go back. 11
+/// (1.1.3B61): thrown and launched weapons (where each left the hand, how fast); voice; server scripts.
+pub const VERSION: u8 = 11;
 /// The most world things in one datagram, and how far from their owner they're shared (1.1.3B60).
 pub const WORLD_CHUNK: usize = 12;
 pub const WORLD_METRES: f32 = 150.0;
@@ -207,6 +208,9 @@ pub enum What {
     Hit { target: u16, amount: u16 },
     /// 1.1.3B60: this player killed or wrecked ([`WORLD_KILLED`]) world thing `id` of player `owner` (version 10).
     WorldHit { owner: u16, id: u16, kind: u8 },
+    /// 1.1.3B61: a grenade, molotov, sticky bomb or rocket this player threw or fired: where it was just after
+    /// leaving them and its velocity, so each game throws the same one on the same arc (version 11).
+    Throw { weapon: u32, x: f32, y: f32, z: f32, vx: f32, vy: f32, vz: f32 },
     /// A marker: a ping where they pointed ([`PING_HERE`]) or their map waypoint ([`PING_WAYPOINT`])
     /// (version 6).
     Ping { kind: u8, x: f32, y: f32, z: f32 },
@@ -346,6 +350,7 @@ const WHAT_UNSPAWN: u8 = 3;
 const WHAT_HIT: u8 = 4;
 const WHAT_PING: u8 = 5;
 const WHAT_WORLD_HIT: u8 = 6;
+const WHAT_THROW: u8 = 7;
 
 fn put_event(out: &mut Vec<u8>, e: &Event) {
     out.extend_from_slice(&e.from.to_le_bytes());
@@ -370,6 +375,13 @@ fn put_event(out: &mut Vec<u8>, e: &Event) {
             out.push(WHAT_HIT);
             out.extend_from_slice(&target.to_le_bytes());
             out.extend_from_slice(&amount.to_le_bytes());
+        }
+        What::Throw { weapon, x, y, z, vx, vy, vz } => {
+            out.push(WHAT_THROW);
+            out.extend_from_slice(&weapon.to_le_bytes());
+            for v in [*x, *y, *z, *vx, *vy, *vz] {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
         }
         What::WorldHit { owner, id, kind } => {
             out.push(WHAT_WORLD_HIT);
@@ -759,6 +771,7 @@ impl<'a> Reader<'a> {
             WHAT_HIT => What::Hit { target: self.u16()?, amount: self.u16()? },
             WHAT_PING => What::Ping { kind: self.u8()?, x: self.f32()?, y: self.f32()?, z: self.f32()? },
             WHAT_WORLD_HIT => What::WorldHit { owner: self.u16()?, id: self.u16()?, kind: self.u8()? },
+            WHAT_THROW => What::Throw { weapon: self.u32()?, x: self.f32()?, y: self.f32()?, z: self.f32()?, vx: self.f32()?, vy: self.f32()?, vz: self.f32()? },
             _ => return None,
         };
         Some(Event { from, n, what })
@@ -854,6 +867,7 @@ mod tests {
                     .collect(),
             },
             Msg::Relay(Event { from: 2, n: 9, what: What::WorldHit { owner: 3, id: 400, kind: WORLD_KILLED } }),
+            Msg::Relay(Event { from: 2, n: 10, what: What::Throw { weapon: 0xC24E_18BF, x: 1.0, y: 2.0, z: 3.0, vx: 9.5, vy: -1.0, vz: 4.25 } }),
         ];
         for m in all {
             let bytes = m.encode();
