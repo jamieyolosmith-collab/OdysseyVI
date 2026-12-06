@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B62",
+    version: "1.1.3B63",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {

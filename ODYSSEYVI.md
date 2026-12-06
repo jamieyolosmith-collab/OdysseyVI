@@ -1,3 +1,16 @@
+# OdysseyVI 1.1.3B63 (beta)
+
+Players only (the server stays on B61).
+
+- **Other players really walk (found in the game's own code).** The walk command was being turned down
+  by the game every time: its arguments are packed tighter than the trainer was giving them, so the game
+  read a time limit of 0 and dropped the walk at once. That's why the walk never showed since B47 (B62's
+  log: "move ratio 0.0" every time). The walk now gets them as the game reads them, so other players'
+  legs and arms move as they walk, run and sprint.
+- **No more remaking a player over and over.** B62's log showed a player's person made again several
+  times in 10 seconds ("they changed character"). A change of character now has to last 1.5 seconds, and
+  the log says which models it was between.
+
 # OdysseyVI 1.1.3B62 (beta)
 
 Fixes from your log. Only the players' games need updating; the server stays on B61 (same multiplayer

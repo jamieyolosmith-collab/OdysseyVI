@@ -744,6 +744,8 @@ fn net_main(cfg: Config) {
 struct Avatar {
     person: Thing,
     model: u64,
+    /// 1.1.3B63: a different model they've had since when (a change of character once it stays).
+    model_since: Option<(u64, Instant)>,
     /// The vehicle made for them while they drive one, and its model.
     vehicle: Thing,
     vehicle_model: u64,
@@ -807,9 +809,22 @@ static VEHICLE_RETRY: LazyLock<Mutex<HashMap<u16, Instant>>> = LazyLock::new(|| 
 /// Who is drawn when a player's model isn't a person here (private security, as Kerosene's first guard).
 const STAND_IN: &str = "s_m_x_aa_privatesecurityhigh_00";
 
-/// (person, x, y, z, move speed, time limit, 0, 0, stop distance, 0.0, 0): walk or run straight there
-/// (as Kerosene's lab drives a made person: 1 walk, 2 run, 3 sprint).
+/// Walk or run straight to a place (1 walk, 2 run, 3 sprint). See [`walk_args`].
 const WALK_TO: u64 = 0xB0E1_9074_2894_A84B;
+
+/// 1.1.3B63: the walk's arguments as the game reads them. Its handler copies them as one packed block
+/// (read from the game's own code): the place (16 bytes), then the speed (f32) and the time limit (i32)
+/// sharing one 8-byte slot, a flag byte and a f32 sharing the next, the final heading, then a person and a
+/// place to face (none). B47 to B62 gave the speed and the time limit a slot each, as Kerosene's lab does,
+/// so the game read a time limit of 0 and dropped the walk at once: other players never walked, only slid.
+pub(crate) fn walk_args(person: Thing, to: V3, pace: f32) -> [u64; 12] {
+    let [t0, t1] = cells(to);
+    let speed_and_limit = u64::from(pace.to_bits()) | (20_000u64 << 32);
+    let flag_and_slide = u64::from(0.5f32.to_bits()) << 32;
+    // A final heading of 40000: none (the game's own "no heading").
+    let heading = u64::from(40_000f32.to_bits());
+    [person[0], person[1], t0, t1, speed_and_limit, flag_and_slide, heading, 0, 0, 0, 0, 0]
+}
 /// (person, bool): the person ignores the world's events (as Kerosene's bodyguards).
 const BLOCK_EVENTS: u64 = 0x9268_240B_6075_56B2;
 
@@ -1892,16 +1907,30 @@ pub(crate) fn frame(me: Thing) {
         };
         let dead_now = st.flags & proto::FLAG_DEAD != 0;
         let revived = a.dead && !dead_now;
-        if !exists(a.person) || (a.model != st.model && st.model != 0) || revived {
+        // 1.1.3B63: another character only once their model has stayed changed for 1.5 s (B62's log had a
+        // person made again several times in 10 s).
+        let changed = st.model != 0 && a.model != st.model && {
+            match a.model_since {
+                Some((m, t)) if m == st.model => now.duration_since(t) >= Duration::from_millis(1500),
+                _ => {
+                    a.model_since = Some((st.model, now));
+                    false
+                }
+            }
+        };
+        if st.model == a.model {
+            a.model_since = None;
+        }
+        if !exists(a.person) || changed || revived {
             // Gone from the game, they changed character, or they're back after dying: made again.
             log(&format!(
                 "multiplayer: player {id}'s person made again ({})",
                 if revived {
-                    "they're back after dying"
+                    "they're back after dying".to_string()
                 } else if exists(a.person) {
-                    "they changed character"
+                    format!("they changed character: model {:#x} to {:#x}", a.model, st.model)
                 } else {
-                    "it was gone from the game"
+                    "it was gone from the game".to_string()
                 }
             ));
             if let Some(a) = avatars.remove(&id) {
@@ -2218,8 +2247,7 @@ fn walk(a: &mut Avatar, player: u16, st: &State, should: V3, now: Instant, dt: f
             a.steered = Some(now);
             a.aim = aim;
             a.aim_pace = p;
-            let args = with(a.person, &[f(aim.x), f(aim.y), f(aim.z), f(p), 20_000, 0, 0, f(0.5), f(0.0), 0]);
-            call(WALK_TO, &args);
+            call(WALK_TO, &walk_args(a.person, aim, p));
             a.walking = true;
         }
         // The pull: along the ground only (the person keeps to the ground itself), only when well off.
@@ -2417,6 +2445,20 @@ mod tests {
         assert_eq!(turn_share(5.0, 360.0, 0.001), 0.25);
         assert_eq!(turn_share(0.1, std::f32::consts::TAU, 0.1), 0.7);
         assert!((angle_apart(179.0, -179.0, 360.0) - 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_walk_is_given_its_speed_and_time_limit_in_one_slot() {
+        let args = walk_args([7, 8], v3(1.0, 2.0, 3.0), 2.0);
+        assert_eq!(args.len(), 12);
+        assert_eq!(&args[..2], &[7, 8]);
+        assert_eq!(args[2], u64::from(1.0f32.to_bits()) | u64::from(2.0f32.to_bits()) << 32);
+        assert_eq!(f32::from_bits(args[3] as u32), 3.0);
+        // As the game reads them: the speed at +0x20, the time limit (must be above 0) at +0x24.
+        assert_eq!(f32::from_bits(args[4] as u32), 2.0);
+        assert_eq!((args[4] >> 32) as i32, 20_000);
+        assert_eq!(f32::from_bits((args[5] >> 32) as u32), 0.5);
+        assert!(args[7..].iter().all(|c| *c == 0));
     }
 
     #[test]
