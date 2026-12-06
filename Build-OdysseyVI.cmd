@@ -108,6 +108,9 @@ if errorlevel 1 goto :fail
 mkdir dist\OdysseyVI\Multiplayer-Server
 copy /y server\target\release\odysseyvi-server.exe dist\OdysseyVI\Multiplayer-Server\ >nul
 copy /y server\windows\*.* dist\OdysseyVI\Multiplayer-Server\ >nul
+rem 1.1.3B61: the server scripts' folder (an example and how they work).
+xcopy /e /i /y /q server\windows\resources dist\OdysseyVI\Multiplayer-Server\resources >nul
+if errorlevel 1 goto :fail
 copy /y server\target\release\odysseyvi-server.exe odysseyvi-server.exe >nul
 
 echo.

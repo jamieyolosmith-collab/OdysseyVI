@@ -25,6 +25,9 @@ mod proto;
 // 1.1.3B58: OdzAdmin, the web admin panel.
 mod admin;
 
+// 1.1.3B61: server scripts (the resources folder).
+mod scripts;
+
 // The launcher's server finder, tested here against a real server.
 #[cfg(test)]
 #[path = "../../crates/victory-loader/src/mp_find.rs"]
@@ -142,6 +145,11 @@ fn ban_text(reason: &str, until: u64) -> String {
 }
 
 /// Metres between two places.
+/// 1.1.3B61: a player's fields in a script's event.
+fn player_fields(id: u16, name: &str, license: &str) -> String {
+    format!("\"id\":{id},\"name\":{},\"license\":{}", admin::esc(name), admin::esc(license))
+}
+
 fn apart(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
@@ -181,6 +189,11 @@ struct Server {
     warned: Vec<u64>,
     next_message: usize,
     last_message: Instant,
+    /// 1.1.3B61: scripts running (events are kept for them only then); the events for them (to one script, or
+    /// all); the chat commands they've taken (/name → script).
+    scripting: bool,
+    script_out: VecDeque<(Option<String>, String)>,
+    commands: HashMap<String, String>,
 }
 
 /// A player's lasting ID from their key: "license:" and the first 20 hex digits of its SHA-256 (the key itself
@@ -216,6 +229,119 @@ impl Server {
             warned: Vec::new(),
             next_message: 0,
             last_message: now,
+            scripting: false,
+            script_out: VecDeque::new(),
+            commands: HashMap::new(),
+        }
+    }
+
+    /// 1.1.3B61: an event for the scripts (one, or all), when there are any.
+    fn script_event(&mut self, to: Option<&str>, line: String) {
+        if !self.scripting {
+            return;
+        }
+        if self.script_out.len() >= 2000 {
+            self.script_out.pop_front();
+        }
+        self.script_out.push_back((to.map(str::to_string), line));
+    }
+
+    /// A player as the scripts see them.
+    fn player_json(p: &Player) -> String {
+        player_fields(p.id, &p.name, &p.license)
+    }
+
+    /// Something a script did, in OdzAdmin's history.
+    fn script_history(&mut self, by: &str, what: &str, name: &str, license: &str, reason: &str) {
+        let target = if license.is_empty() { name.to_string() } else { format!("{name} ({license})") };
+        let a = admin::Action { when: admin::unix_now(), admin: by.into(), what: what.into(), target, reason: reason.into() };
+        admin::add_history(&self.data_dir, &mut self.history, a);
+    }
+
+    /// 1.1.3B61: a command from a script (a line of its output): done, or the line put in the window.
+    fn script_do(&mut self, script: &str, line: &str) -> Vec<(SocketAddr, Msg)> {
+        let Some(j) = admin::parse(line).filter(|j| matches!(j.get("do"), admin::J::Str(_))) else {
+            say(&format!("[{script}] {line}"));
+            return Vec::new();
+        };
+        let what = j.get("do").str();
+        let text: String = j.get("text").str().chars().filter(|c| !c.is_control()).take(110).collect();
+        let by = format!("script {script}");
+        let player = j.get("id").num().and_then(|id| self.players.iter().find(|(_, p)| f64::from(p.id) == id).map(|(a, p)| (*a, p.name.clone(), p.license.clone())));
+        let order = |addr: SocketAddr, kind: u8, at: [f32; 3]| -> Vec<(SocketAddr, Msg)> { (0..3).map(|_| (addr, Msg::Admin { kind, x: at[0], y: at[1], z: at[2] })).collect() };
+        match (what.as_str(), player) {
+            ("command", _) => {
+                let name: String = j.get("name").str().trim_start_matches('/').to_lowercase();
+                if name.is_empty() || name.len() > 32 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                    say(&format!("[{script}] a command's name is letters, digits, _ and - (32 at most): {line}"));
+                } else {
+                    self.commands.insert(name, script.to_string());
+                }
+                Vec::new()
+            }
+            ("say", _) if !text.is_empty() => self.server_chat(None, &text),
+            ("alert", _) if !text.is_empty() => {
+                self.alert(format!("{by}: {text}"));
+                Vec::new()
+            }
+            ("players", _) => {
+                let mut all: Vec<&Player> = self.players.values().collect();
+                all.sort_by_key(|p| p.id);
+                let items: Vec<String> = all
+                    .iter()
+                    .map(|p| {
+                        let at = p.at.unwrap_or([0.0; 3]);
+                        format!("{{{},\"x\":{:.2},\"y\":{:.2},\"z\":{:.2}}}", Self::player_json(p), at[0], at[1], at[2])
+                    })
+                    .collect();
+                let reply = format!("{{\"event\":\"players\",\"players\":[{}]}}", items.join(","));
+                self.script_event(Some(script), reply);
+                Vec::new()
+            }
+            ("tell", Some((addr, ..))) if !text.is_empty() => self.server_chat(Some(addr), &text),
+            ("kick", Some((addr, name, license))) => {
+                let reason = if text.is_empty() { j.get("reason").str() } else { text.clone() };
+                let reason = if reason.is_empty() { "no reason given".to_string() } else { reason };
+                self.script_history(&by, "Kicked", &name, &license, &reason);
+                self.kick(addr, &format!("Kicked: {reason}"))
+            }
+            ("ban", Some((addr, name, license))) => {
+                let reason = if text.is_empty() { j.get("reason").str() } else { text.clone() };
+                let reason = if reason.is_empty() { "no reason given".to_string() } else { reason };
+                let hours = j.get("hours").num().unwrap_or(0.0).clamp(0.0, 24.0 * 3650.0);
+                let until = if hours <= 0.0 { 0 } else { admin::unix_now() + (hours * 3600.0) as u64 };
+                let ip = if addr.ip().is_loopback() { String::new() } else { addr.ip().to_string() };
+                self.add_ban(&name, &ip, &license, &reason, &by, until);
+                self.script_history(&by, "Banned", &name, &license, &format!("{reason} ({})", admin::ban_length(hours)));
+                self.kick(addr, &ban_text(&reason, until))
+            }
+            ("teleport", Some((addr, ..))) => {
+                let to = match j.get("to").num() {
+                    Some(other) => self.players.values().find(|p| f64::from(p.id) == other).and_then(|p| p.at).map(|at| [at[0] + 1.5, at[1], at[2] + 0.5]),
+                    None => match (j.get("x").num(), j.get("y").num(), j.get("z").num()) {
+                        (Some(x), Some(y), Some(z)) if x.abs() < 1e5 && y.abs() < 1e5 && z.abs() < 1e4 => Some([x as f32, y as f32, z as f32]),
+                        _ => None,
+                    },
+                };
+                match to {
+                    Some(to) => order(addr, proto::ADMIN_TELEPORT, to),
+                    None => {
+                        say(&format!("[{script}] teleport where? (\"to\": a player, or x, y and z): {line}"));
+                        Vec::new()
+                    }
+                }
+            }
+            ("freeze", Some((addr, ..))) => order(addr, proto::ADMIN_FREEZE, [0.0; 3]),
+            ("unfreeze", Some((addr, ..))) => order(addr, proto::ADMIN_UNFREEZE, [0.0; 3]),
+            ("heal", Some((addr, ..))) => order(addr, proto::ADMIN_HEAL, [0.0; 3]),
+            ("tell" | "kick" | "ban" | "teleport" | "freeze" | "unfreeze" | "heal", None) => {
+                say(&format!("[{script}] no player with that id: {line}"));
+                Vec::new()
+            }
+            _ => {
+                say(&format!("[{script}] not a command (or something's missing): {line}"));
+                Vec::new()
+            }
         }
     }
 
@@ -230,6 +356,8 @@ impl Server {
 
     /// 1.1.3B59: a player leaving, kept in the player list (their time played).
     fn gone(&mut self, p: &Player, now: Instant) {
+        let leave = format!("{{\"event\":\"leave\",{}}}", Self::player_json(p));
+        self.script_event(None, leave);
         if let Some(k) = self.known.get_mut(&p.license) {
             k.played += now.duration_since(p.joined_at).as_secs();
             k.last = admin::unix_now();
@@ -572,6 +700,10 @@ impl Server {
                     admin::save_known(&self.data_dir, &self.known);
                 }
                 say(&format!("{name} joined as player {id} from {from} ({} of {MAX_PLAYERS})", self.players.len()));
+                if let Some(p) = self.players.get(&from) {
+                    let join = format!("{{\"event\":\"join\",{}}}", Self::player_json(p));
+                    self.script_event(None, join);
+                }
                 let mut out = vec![(from, Msg::Welcome { id, players: self.count() })];
                 out.extend(self.roster());
                 // 1.1.3B58: the message of the day, to them.
@@ -593,7 +725,14 @@ impl Server {
                 }
                 p.last_seq = state.seq;
                 state.id = p.id;
+                // 1.1.3B61: a death, for the scripts.
+                let died = state.flags & proto::FLAG_DEAD != 0 && p.last.is_some_and(|l| l.flags & proto::FLAG_DEAD == 0);
                 p.last = Some(state);
+                if died {
+                    let line = format!("{{\"event\":\"died\",{}}}", Self::player_json(p));
+                    self.script_event(None, line);
+                }
+                let Some(p) = self.players.get_mut(&from) else { return Vec::new() };
                 // 1.1.3B59: the server's rules (god mode, invisibility) and teleport alerts.
                 let (no_god, no_invisible) = (self.settings.no_god, self.settings.no_invisible);
                 let mut rule_out = Vec::new();
@@ -690,7 +829,8 @@ impl Server {
                 };
                 p.last_heard = now;
                 // Each new event once in the window (1.1.3B51): chat lines in full, spawns in short.
-                if e.n > p.last_event || p.last_event - e.n > 1000 {
+                let fresh = e.n > p.last_event || p.last_event - e.n > 1000;
+                if fresh {
                     p.last_event = e.n;
                     match &e.what {
                         What::Chat(text) => say(&format!("{}: {}", p.name, text)),
@@ -702,7 +842,25 @@ impl Server {
                         What::Hit { .. } | What::Ping { .. } | What::WorldHit { .. } | What::Throw { .. } => {}
                     }
                 }
-                let relay = Msg::Relay(Event { from: p.id, n: e.n, what: e.what });
+                let (id, name, license) = (p.id, p.name.clone(), p.license.clone());
+                // 1.1.3B61: chat for the scripts; a command one of them took (/name …) goes to it alone.
+                if let What::Chat(text) = &e.what {
+                    let who = player_fields(id, &name, &license);
+                    if let Some(c) = text.strip_prefix('/') {
+                        let (cmd, args) = c.split_once(' ').unwrap_or((c, ""));
+                        if let Some(script) = self.commands.get(&cmd.to_lowercase()).cloned() {
+                            if fresh {
+                                let line = format!("{{\"event\":\"command\",{who},\"command\":{},\"args\":{}}}", admin::esc(&cmd.to_lowercase()), admin::esc(args.trim()));
+                                self.script_event(Some(&script), line);
+                            }
+                            return Vec::new();
+                        }
+                    }
+                    if fresh {
+                        self.script_event(None, format!("{{\"event\":\"chat\",{who},\"text\":{}}}", admin::esc(text)));
+                    }
+                }
+                let relay = Msg::Relay(Event { from: id, n: e.n, what: e.what });
                 self.to_others(from, &relay)
             }
             Msg::Ping(t) => {
@@ -957,6 +1115,16 @@ fn main() {
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("odzadmin"))) {
         made.keep_in(dir);
     }
+    // 1.1.3B61: the scripts in the resources folder beside the server, started.
+    let mut scripts = match std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("resources"))) {
+        Some(dir) => scripts::Scripts::start(&dir, &name),
+        None => scripts::Scripts::start(std::path::Path::new("resources"), &name),
+    };
+    if scripts.any() {
+        made.scripting = true;
+        let names: Vec<String> = scripts.names().into_iter().map(|(n, _)| n).collect();
+        say(&format!("Scripts (the resources folder): {}", names.join(", ")));
+    }
     let server = Arc::new(Mutex::new(made));
     let socket = Arc::new(socket);
     if admin_port != 0 {
@@ -999,6 +1167,21 @@ fn main() {
             }
         }
         out.extend(server.lock().unwrap_or_else(|e| e.into_inner()).sweep(Instant::now()));
+        // 1.1.3B61: the scripts' commands done, and the events since given to them.
+        if scripts.any() {
+            scripts.tick(Instant::now(), &name);
+            let said = scripts.take();
+            let events: Vec<(Option<String>, String)> = {
+                let mut s = server.lock().unwrap_or_else(|e| e.into_inner());
+                for (script, line) in said {
+                    out.extend(s.script_do(&script, &line));
+                }
+                s.script_out.drain(..).collect()
+            };
+            for (to, line) in events {
+                scripts.send(to.as_deref(), &line);
+            }
+        }
         for (to, m) in out {
             let bytes = m.encode();
             admin::BYTES_OUT.fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
@@ -1237,6 +1420,61 @@ mod tests {
         assert_eq!(told(&s.handle(addr(2), driving(3, 0.5), t0 + Duration::from_millis(2500))), None);
         assert_eq!(told(&s.handle(addr(1), driving(2, 0.0), t0 + Duration::from_secs(3))), None);
         assert_eq!(told(&s.handle(addr(2), driving(4, 0.5), t0 + Duration::from_secs(5))), Some(addr(2)));
+    }
+
+    #[test]
+    fn scripts_hear_joins_chat_and_their_commands_and_act_on_players() {
+        let t0 = Instant::now();
+        let mut s = server(t0);
+        s.scripting = true;
+        s.handle(addr(1), hello_with("Ann", 1, ""), t0);
+        s.handle(addr(2), hello("Bo"), t0);
+        let events: Vec<(Option<String>, String)> = s.script_out.drain(..).collect();
+        assert_eq!(events.len(), 2);
+        assert!(events[0].0.is_none() && events[0].1.starts_with("{\"event\":\"join\",\"id\":1,\"name\":\"Ann\",\"license\":\"license:"));
+        assert_eq!(events[1].1, "{\"event\":\"join\",\"id\":2,\"name\":\"Bo\",\"license\":\"\"}");
+        // A command taken by a script: to it alone, and not to the other players.
+        assert!(s.script_do("cmds.ps1", "{\"do\":\"command\",\"name\":\"/Heal\"}").is_empty());
+        let chat = |n: u32, text: &str| Msg::Event(Event { from: 0, n, what: What::Chat(text.into()) });
+        assert!(s.handle(addr(2), chat(1, "/heal me now"), t0).is_empty());
+        assert!(s.handle(addr(2), chat(1, "/heal me now"), t0).is_empty());
+        assert_eq!(
+            s.script_out.drain(..).collect::<Vec<_>>(),
+            vec![(Some("cmds.ps1".to_string()), "{\"event\":\"command\",\"id\":2,\"name\":\"Bo\",\"license\":\"\",\"command\":\"heal\",\"args\":\"me now\"}".to_string())]
+        );
+        // Other chat (and commands no script took) go on as before, and to the scripts once.
+        assert_eq!(s.handle(addr(2), chat(2, "/dance"), t0).len(), 1);
+        assert_eq!(s.handle(addr(2), chat(3, "hi \"all\""), t0).len(), 1);
+        assert_eq!(s.handle(addr(2), chat(3, "hi \"all\""), t0).len(), 1);
+        let lines: Vec<String> = s.script_out.drain(..).map(|(_, l)| l).collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].ends_with("\"text\":\"hi \\\"all\\\"\"}"), "{}", lines[1]);
+        // The scripts' commands.
+        let said = s.script_do("a.py", "{\"do\":\"say\",\"text\":\"Welcome\"}");
+        assert_eq!(said.len(), 6);
+        assert!(said.iter().all(|(_, m)| matches!(m, Msg::Relay(Event { from: 0, what: What::Chat(t), .. }) if t == "Welcome")));
+        let told = s.script_do("a.py", "{\"do\":\"tell\",\"id\":2,\"text\":\"Psst\"}");
+        assert!(told.len() == 3 && told.iter().all(|(a, _)| *a == addr(2)));
+        let healed = s.script_do("a.py", "{\"do\":\"heal\",\"id\":1}");
+        assert!(healed.len() == 3 && healed.iter().all(|(a, m)| *a == addr(1) && matches!(m, Msg::Admin { kind: proto::ADMIN_HEAL, .. })));
+        let moved = s.script_do("a.py", "{\"do\":\"teleport\",\"id\":1,\"x\":10,\"y\":20,\"z\":30}");
+        assert!(matches!(moved[0].1, Msg::Admin { kind: proto::ADMIN_TELEPORT, x: 10.0, y: 20.0, z: 30.0 }));
+        assert!(s.script_do("a.py", "{\"do\":\"heal\",\"id\":9}").is_empty());
+        assert!(s.script_do("a.py", "just a line").is_empty());
+        assert!(s.script_do("a.py", "{\"do\":\"players\"}").is_empty());
+        let players = s.script_out.pop_back().unwrap();
+        assert_eq!(players.0.as_deref(), Some("a.py"));
+        assert!(players.1.starts_with("{\"event\":\"players\",\"players\":[{\"id\":1,\"name\":\"Ann\"") && players.1.contains("\"id\":2"));
+        // Kicked and banned by a script: in the history as the script, the leave told to the scripts.
+        let kicked = s.script_do("a.py", "{\"do\":\"ban\",\"id\":2,\"hours\":1,\"reason\":\"Spam\"}");
+        assert!(matches!(&kicked[0].1, Msg::Refused { reason } if reason.contains("Spam")));
+        assert!(!s.players.contains_key(&addr(2)) && s.bans.len() == 1 && s.bans[0].by == "script a.py");
+        assert!(s.history.back().is_some_and(|h| h.admin == "script a.py" && h.what == "Banned"));
+        assert!(s.script_out.back().is_some_and(|(_, l)| l.starts_with("{\"event\":\"leave\",\"id\":2")));
+        // No scripts: nothing kept for them.
+        let mut quiet = server(t0);
+        quiet.handle(addr(1), hello("Ann"), t0);
+        assert!(quiet.script_out.is_empty());
     }
 
     #[test]
