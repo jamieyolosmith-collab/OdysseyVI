@@ -1416,6 +1416,12 @@ fn diagnose(lines: &[(u16, f32, bool, &'static str)]) {
                         None => "not drawn yet".to_string(),
                     }
                 );
+                // 1.1.3B62: how their walk went while they moved on foot.
+                if let Some((frames, legs, ratio)) = WALK_STATS.lock().unwrap_or_else(|e| e.into_inner()).remove(id)
+                    && frames > 0
+                {
+                    text += &format!(" (moving on foot: legs moving in {}% of frames, move ratio {:.1})", legs * 100 / frames, ratio / frames as f32);
+                }
             }
             log(&text);
             *RATES.lock().unwrap_or_else(|e| e.into_inner()) = Some((sending, each));
@@ -1471,6 +1477,18 @@ pub(crate) fn pace(speed: f32) -> f32 {
 const CATCH_UP: f32 = 2.0;
 /// Further off than this, a person or vehicle is put there at once.
 const SNAP_ON_FOOT: f32 = 12.0;
+/// 1.1.3B62: a walking person is only moved by hand when this far off (B61 and before: 0.75 m, which was
+/// nearly every frame, and setting a person's position every frame stops their walk being drawn: they slid
+/// along standing, "legs not moving" in every log). Closer, the walk itself is left to catch up.
+const NUDGE_ON_FOOT: f32 = 2.5;
+/// Further behind than this, the walk is sped up a pace (walk to run, run to sprint) to catch up.
+const CATCH_UP_ON_FOOT: f32 = 1.5;
+/// (person) -> float: how fast the person is trying to move (0 still, 1 walk, 2 run, 3 sprint).
+const MOVE_RATIO: u64 = 0x357A_EC12_7AE8_2B59;
+
+/// 1.1.3B62: for the log, each player's last 10 s on foot while moving: frames, frames with their legs
+/// moving, and the sum of the move ratio their person had.
+static WALK_STATS: LazyLock<Mutex<HashMap<u16, (u32, u32, f32)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 const SNAP_DRIVING: f32 = 15.0;
 
 /// The velocity to give another player's vehicle: theirs, plus a pull towards where it should be (at most
@@ -1931,7 +1949,7 @@ pub(crate) fn frame(me: Thing) {
             sync::steer(a, sm.yaw, sm.speed, now);
             off
         } else {
-            walk(a, &sm, should, now, dt)
+            walk(a, id, &sm, should, now, dt)
         };
         // 1.1.3B51: their weapon in their hands, and their shots fired from it.
         arm(a, id, &st);
@@ -2110,7 +2128,7 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
 ///
 /// 1.1.3B49: B47 sent the walk again five times a second, and each new walk starts from standing (Kerosene's
 /// lab gives one 0.8 s to get going), so people stood still and then jumped. Now a walk is left to run.
-fn walk(a: &mut Avatar, st: &State, should: V3, now: Instant, dt: f32) -> f32 {
+fn walk(a: &mut Avatar, player: u16, st: &State, should: V3, now: Instant, dt: f32) -> f32 {
     waiting(a, false);
     // 1.1.3B56: thrown off or jumping out (they're falling over): out at once, to fall, not climbing out.
     let falling = st.moves & proto::MOVE_RAGDOLL != 0;
@@ -2165,9 +2183,17 @@ fn walk(a: &mut Avatar, st: &State, should: V3, now: Instant, dt: f32) -> f32 {
         return off;
     }
     a.legs = ask(id::WALKING) || ask(id::RUNNING) || ask(id::SPRINTING);
+    if st.speed > 0.4 {
+        let ratio = f32::from_bits(call(MOVE_RATIO, &with(a.person, &[]))[0] as u32);
+        let mut stats = WALK_STATS.lock().unwrap_or_else(|e| e.into_inner());
+        let s = stats.entry(player).or_default();
+        s.0 += 1;
+        s.1 += u32::from(a.legs);
+        s.2 += if ratio.is_finite() { ratio } else { 0.0 };
+    }
     // 1.1.3B55: aiming, standing or walking, at where they aim.
     if sync::aim(a, st, should, now) {
-        if off_by.x.hypot(off_by.y) > 0.75 {
+        if off_by.x.hypot(off_by.y) > NUDGE_ON_FOOT {
             let k = pull(dt);
             nudge(a.person, v3(cur.x + off_by.x * k, cur.y + off_by.y * k, if off_by.z.abs() > 2.0 { should.z } else { cur.z }));
         }
@@ -2177,10 +2203,18 @@ fn walk(a: &mut Avatar, st: &State, should: V3, now: Instant, dt: f32) -> f32 {
     if moving || flat_off > 1.5 {
         let vel = if moving { v3(st.vx, st.vy, st.vz) } else { v3(off_by.x, off_by.y, 0.0) };
         let aim = walk_aim(should, vel);
-        let p = pace(st.speed.max(if moving { 0.0 } else { flat_off }));
-        let turned = length(minus(aim, a.aim)) > 3.0;
-        let stale = a.steered.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(3));
-        if !a.walking || p != a.aim_pace || turned || stale || (!a.legs && a.steered.is_some_and(|t| now.duration_since(t) >= Duration::from_secs(1))) {
+        // 1.1.3B62: behind them (along the way they go): a pace faster until caught up.
+        let behind = if moving { (off_by.x * st.vx + off_by.y * st.vy) / st.vx.hypot(st.vy).max(0.1) } else { 0.0 };
+        let p = (pace(st.speed.max(if moving { 0.0 } else { flat_off })) + if behind > CATCH_UP_ON_FOOT { 1.0 } else { 0.0 }).min(3.0);
+        // 1.1.3B62: a new walk (another way or pace) at most every half second, so one isn't cut short by
+        // the next before it gets going.
+        let since = |ms: u64| a.steered.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(ms));
+        let turned = length(minus(aim, a.aim)) > 3.0 && since(500);
+        let paced = p != a.aim_pace && since(1000);
+        let stale = since(3000);
+        // (1.1.3B62: no longer sent again every second while the legs weren't seen moving: each new walk starts
+        // from standing, so that kept them from ever getting going.)
+        if !a.walking || paced || turned || stale {
             a.steered = Some(now);
             a.aim = aim;
             a.aim_pace = p;
@@ -2188,8 +2222,8 @@ fn walk(a: &mut Avatar, st: &State, should: V3, now: Instant, dt: f32) -> f32 {
             call(WALK_TO, &args);
             a.walking = true;
         }
-        // The pull: along the ground only (the person keeps to the ground itself), never stopping the walk.
-        if flat_off > 0.75 {
+        // The pull: along the ground only (the person keeps to the ground itself), only when well off.
+        if flat_off > NUDGE_ON_FOOT {
             let k = pull(dt);
             nudge(a.person, v3(cur.x + off_by.x * k, cur.y + off_by.y * k, if off_by.z.abs() > 2.0 { should.z } else { cur.z }));
         }

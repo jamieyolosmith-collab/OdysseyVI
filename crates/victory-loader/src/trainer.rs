@@ -311,6 +311,10 @@ static SEEN_INDICES: [AtomicU32; 64] = [const { AtomicU32::new(0) }; 64];
 static CENSUS: [(AtomicU64, AtomicU64); 64] = [const { (AtomicU64::new(0), AtomicU64::new(0)) }; 64];
 /// Calls stopped because No traffic is on.
 static CENSUS_STOPPED: AtomicU64 = AtomicU64::new(0);
+/// OdysseyVI 1.1.3B62: how many vehicles the trainer is making itself now (other players' and the shared
+/// world's): while any are, No traffic lets the vehicle makers run, or the game never finishes making them
+/// (every one of them timed out before, so others' vehicles never showed with No traffic on).
+pub(crate) static OURS_MAKING: AtomicU32 = AtomicU32::new(0);
 static IMAGE_BASE: AtomicU64 = AtomicU64::new(0);
 
 /// Called by a census stub on entry to a counted function: counts the call site, and says whether to
@@ -347,8 +351,8 @@ extern "win64" fn census_note(ret: usize, id: u32, third: usize, first: usize) -
             }
         }
     }
-    let ours = ret as u64 == CHEAT_SPAWN_RETURN.load(Ordering::Relaxed);
-    let stop = traffic_off && (id == 0 || id == 4 || id == 5 || (id == 3 && !ours));
+    let ours = ret as u64 == CHEAT_SPAWN_RETURN.load(Ordering::Relaxed) || OURS_MAKING.load(Ordering::Relaxed) > 0;
+    let stop = traffic_off && !ours && (id == 0 || id == 3 || id == 4 || id == 5);
     if stop {
         CENSUS_STOPPED.fetch_add(1, Ordering::Relaxed);
     }

@@ -522,8 +522,19 @@ pub(super) fn make_vehicle(model: u64, at: V3, heading: f32) -> Result<Thing, St
     c[7] = 0x10100;
     c[10] = 0xBF80_0000_0000_0000;
     c[13] = u64::from(token);
+    // 1.1.3B62: let through No traffic while it's made (and only then).
+    struct Making;
+    impl Drop for Making {
+        fn drop(&mut self) {
+            crate::trainer::OURS_MAKING.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    crate::trainer::OURS_MAKING.fetch_add(1, Ordering::Relaxed);
+    let making = Making;
     let r = call(id::CREATE_VEHICLE, &c);
-    let made = finish(r[0] as usize, MAKE_FRAMES)?;
+    let made = finish(r[0] as usize, MAKE_FRAMES);
+    drop(making);
+    let made = made?;
     set(super::id::VISIBLE, made, true);
     Ok(made)
 }

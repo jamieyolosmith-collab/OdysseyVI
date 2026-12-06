@@ -1,3 +1,20 @@
+# OdysseyVI 1.1.3B62 (beta)
+
+Fixes from your log. Only the players' games need updating; the server stays on B61 (same multiplayer
+version, 11).
+
+- **Other players' vehicles now show with No traffic on.** No traffic stops the game's vehicle makers, and
+  that stopped the trainer's own too: every vehicle for another player (and every car of the shared world)
+  timed out ("the game didn't finish making it in time"). The trainer's own vehicles are now let through
+  while it makes them.
+- **Other players walk instead of sliding.** Their person was moved by hand towards where they really are
+  whenever it was more than 0.75 m off, which was nearly every frame, and that stops a walk from being
+  drawn: they glided along standing still. Now the walk is left to catch up (a pace faster when they fall
+  behind), and the person is only moved by hand when more than 2.5 m off. A new walk is also no longer
+  started every second while their legs weren't seen moving (each one starts from standing).
+- **The log says how walking goes:** every 10 seconds, for each player moving on foot, how often their
+  legs were moving and the game's move ratio for them (0 still, 1 walk, 2 run, 3 sprint).
+
 # OdysseyVI 1.1.3B61 (beta)
 
 Voice chat, grenades and rockets that fly true, and server scripts. Update everyone and the server
