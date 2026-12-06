@@ -1,3 +1,23 @@
+# OdysseyVI 1.1.3B61 (beta)
+
+Voice chat, grenades and rockets that fly true, and server scripts. Update everyone and the server
+(multiplayer version 11).
+
+- **Proximity voice chat:** hold **N** to talk to the players near you (within 50 m), louder the closer
+  they are. A player talking shows "(talking)" after their name, and "Talking" shows on your screen while
+  you do. The microphone is only opened while you use N (and closed 10 seconds after). Uses the default
+  microphone and speakers in Windows' sound settings.
+- **Thrown and launched weapons:** grenades, molotovs, sticky bombs, flares, rockets and launcher rounds
+  are sent as the thing itself (where it left the hand and how fast), and thrown or fired the same way in
+  everyone else's game: the same arc, and rockets with their trails. Before, others only saw the shots
+  along the aim.
+- **Server scripts:** like FiveM's resources. Put a PowerShell, Python or Node script in the server's new
+  `resources` folder: it hears joins, leaves, chat, deaths and its own chat commands (/like-this), and can
+  say things, message, kick, ban, teleport, freeze or heal players. Comes with an example that welcomes
+  each player and adds /online and /report (an alert for admins). How they work: `resources\README.txt`.
+- **Vehicle mods:** looked into, but the game has no script command to set them (or paint) that can be
+  trusted yet, so they still aren't shared.
+
 # OdysseyVI 1.1.3B60 (beta)
 
 **One shared world**, like FiveM's OneSync: players near each other see the same traffic, pedestrians,

@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B60",
+    version: "1.1.3B61",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -170,7 +170,7 @@ window.STR = {
       "Fights are real: punches, rams and explosions hurt the other player, and their health and wanted stars show with their name. Num / pings where you point; the Multiplayer page in game shares your map waypoint.",
       "Press T in the game to chat (Enter sends, Esc cancels). The others' shots are seen and can hurt you (switch that off on the in-game Multiplayer page). Vehicles and people you spawn appear for everyone.",
       "Everyone shares one time of day and weather: the first player on the server sets it for the rest. Turn it off on the in-game Multiplayer page if you'd rather keep your own.",
-      "Everyone needs the same OdysseyVI version (and the server from the same version) with the trainer on. 1.1.3B60 changed how players talk to the server, so update the server too. Takes effect the next time the game starts.",
+      "Everyone needs the same OdysseyVI version (and the server from the same version) with the trainer on. 1.1.3B61 changed how players talk to the server, so update the server too. Takes effect the next time the game starts.",
     ],
     moneyCard: "Money",
     money: [

@@ -184,6 +184,27 @@ It only links OdysseyVI players to a server you run. The game's own online servi
     2 s, unless the player is wanted (the police stay).
   - *Kills and wrecks:* a copy killed or wrecked here while alive at its owner's is sent as a `WorldHit`
     room event. The owner kills or explodes the real one, and the dead flag carries it to everyone.
+- **Thrown and launched weapons (1.1.3B61, protocol 11):** while a player holds a weapon that throws or
+  fires something that flies (by name: grenades, molotovs, sticky bombs, flares, rockets, launchers), their
+  game looks for their own projectile each frame (`GET_PROJECTILE_OF_PROJECTILE_TYPE_WITHIN_DISTANCE`,
+  owned by them, within 80 m). The first two sightings, at least 40 ms apart, give where it started and its
+  velocity, sent once as a `Throw` room event. Others' games fire the same weapon from that spot along that
+  velocity at that speed (`SHOOT_SINGLE_BULLET_BETWEEN_COORDS`, their avatar as the owner), so a grenade
+  follows the same arc and a rocket flies with its trail. Those weapons' shots aren't replayed along the aim.
+- **Voice (1.1.3B61, protocol 11, `trainer_voice.rs`):** hold N (not while typing). The microphone is read
+  through `winmm` at 16 kHz mono in 40 ms pieces, each IMA ADPCM (3 bytes of state, then 4 bits a sample:
+  323 bytes), sent as `Voice` datagrams. The server passes each to the players within 60 m of the sender
+  (30 a second at most from anyone). Each voice waits for two pieces (80 ms), keeps at most eight, drops
+  late or repeated pieces, and is mixed at a loudness by distance (full within 5 m, falling to nothing at
+  50 m). The microphone opens on the first N and closes after 10 s without it; the sound out opens when
+  someone talks and closes after 30 s of quiet. A talking player's name tag says "(talking)", and
+  "Talking" shows low in the middle while you do.
+- **Server scripts (1.1.3B61, `server/src/scripts.rs`):** every `.ps1`, `.py`, `.js`, `.cmd`, `.bat` and
+  `.exe` in the `resources` folder beside the server (not starting with `_`) is started with it, events
+  written to its input and commands read from its output as JSON lines (the folder's `README.txt` lists
+  them: join, leave, chat, registered `/commands`, deaths, the player list; say, tell, alert, kick, ban,
+  teleport, freeze, unfreeze, heal). A registered command's chat line goes to its script only. Scripts
+  that stop start again after 10 s, five times at most. `welcome-and-report.ps1` ships as an example.
 - **Log:** every 10 seconds, log.txt gets a "multiplayer:" line with the send rate and, for each player,
   updates a second, how far they're drawn from where they are, and whether their legs move or their
   vehicle is there.
@@ -262,11 +283,13 @@ odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--name "My server"] [--private]
 `--rooms` (before 1.1.3B52) is still accepted and does nothing.
 
 The server and the trainers must be from versions with the same protocol: 1.1.3B47 moved to protocol
-2, 1.1.3B49 to 3, 1.1.3B51 to 4, 1.1.3B52 to 5, 1.1.3B55 to 6, 1.1.3B56 to 7, 1.1.3B57 to 8, 1.1.3B59 to 9 and 1.1.3B60 to 10, so update the server along with
+2, 1.1.3B49 to 3, 1.1.3B51 to 4, 1.1.3B52 to 5, 1.1.3B55 to 6, 1.1.3B56 to 7, 1.1.3B57 to 8, 1.1.3B59 to 9, 1.1.3B60 to 10 and 1.1.3B61 to 11, so update the server along with
 everyone's OdysseyVI.
 
 ## What comes next
 
-1. **Vehicle paint, horn and siren**, once commands to set them are found.
+1. **Vehicle paint, mods, horn and siren**, once commands to set them are found (1.1.3B61 looked again:
+   the game's script commands have no mod or paint setter that can be confirmed; the one beside
+   `SET_VEHICLE_MOD_KIT` works on the model, not the vehicle).
 2. **The game's own map markers**, once its marker styles are known.
 3. **Server console commands** (list, kick, say) and **server passwords**.

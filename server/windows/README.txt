@@ -50,6 +50,15 @@ ADMIN PANEL (OdzAdmin)
     notes; bans by license; a join password; daily restarts and timed messages; rules against trainer
     god mode and invisibility; alerts.
 
+SERVER SCRIPTS (1.1.3B61)
+  Scripts in the resources folder start with the server, like FiveM's resources (PowerShell, Python or
+  Node): they hear joins, leaves, chat and their own /commands, and can message, kick, ban, teleport,
+  freeze or heal players. welcome-and-report.ps1 is an example (a welcome, /online and /report). How
+  they work: resources\README.txt. Put _ at the front of a script's name to leave it off.
+
+VOICE CHAT (1.1.3B61)
+  Players hold N to talk to those within 50 m. The server only passes it on; nothing to set up.
+
 Notes
   - Up to 32 players on a server. Everyone on it plays together.
   - Everyone needs the same OdysseyVI version.
