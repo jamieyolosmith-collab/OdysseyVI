@@ -95,6 +95,9 @@ struct Player {
     god_since: Option<Instant>,
     invisible_since: Option<Instant>,
     was: Option<([f32; 3], Instant)>,
+    /// 1.1.3B61: their voice's pieces this second, and since when.
+    voice_since: Instant,
+    voice_count: u16,
 }
 
 impl Player {
@@ -118,6 +121,8 @@ impl Player {
             god_since: None,
             invisible_since: None,
             was: None,
+            voice_since: now,
+            voice_count: 0,
         }
     }
 }
@@ -892,6 +897,26 @@ impl Server {
                     .map(|(a, _)| (*a, msg.clone()))
                     .collect()
             }
+            // 1.1.3B61: a piece of a player's voice, to the players near enough to hear it (30 a second at most).
+            Msg::Voice { seq, data, .. } => {
+                let Some(p) = self.players.get_mut(&from) else { return Vec::new() };
+                p.last_heard = now;
+                if now.duration_since(p.voice_since) >= Duration::from_secs(1) {
+                    (p.voice_since, p.voice_count) = (now, 0);
+                }
+                p.voice_count += 1;
+                let (id, here) = (p.id, p.at);
+                if p.voice_count > 30 || data.is_empty() {
+                    return Vec::new();
+                }
+                let Some(here) = here else { return Vec::new() };
+                let msg = Msg::Voice { from: id, seq, data };
+                self.players
+                    .iter()
+                    .filter(|(a, q)| **a != from && q.at.is_some_and(|t| apart(here, t) <= proto::VOICE_METRES + 10.0))
+                    .map(|(a, _)| (*a, msg.clone()))
+                    .collect()
+            }
             // 1.1.3B58: a player answering the server's own ping (their delay, for OdzAdmin).
             Msg::Pong(t) => {
                 if let Some(p) = self.players.get_mut(&from) {
@@ -1475,6 +1500,26 @@ mod tests {
         let mut quiet = server(t0);
         quiet.handle(addr(1), hello("Ann"), t0);
         assert!(quiet.script_out.is_empty());
+    }
+
+    #[test]
+    fn voices_go_to_the_players_near_enough_to_hear() {
+        let t0 = Instant::now();
+        let mut s = server(t0);
+        for (n, x) in [(1, 0.0), (2, 30.0), (3, 500.0)] {
+            s.handle(addr(n), hello(&format!("P{n}")), t0);
+            let st = State { x, ..State::default() };
+            s.handle(addr(n), Msg::State(State { seq: 1, ..st }), t0);
+        }
+        let voice = |seq: u16| Msg::Voice { from: 0, seq, data: vec![1, 2, 3] };
+        let out = s.handle(addr(1), voice(1), t0);
+        assert_eq!(out.len(), 1);
+        assert!(matches!(&out[0], (a, Msg::Voice { from: 1, seq: 1, data }) if *a == addr(2) && data == &[1, 2, 3]));
+        // No more than 30 a second.
+        let sent: usize = (2..40).map(|n| s.handle(addr(1), voice(n), t0).len()).sum();
+        assert_eq!(sent, 29);
+        assert_eq!(s.handle(addr(1), voice(41), t0 + Duration::from_millis(1100)).len(), 1);
+        assert!(s.handle(addr(9), voice(1), t0).is_empty());
     }
 
     #[test]

@@ -58,6 +58,9 @@ pub const WORLD_KILLED: u8 = 1;
 /// Within this many metres of a player, the others' states go to them in full; further, a few a second
 /// (1.1.3B57). Their people are drawn within it too.
 pub const NEAR_METRES: f32 = 400.0;
+/// 1.1.3B61: how far a player's voice carries, and the most bytes in one piece of it.
+pub const VOICE_METRES: f32 = 50.0;
+pub const VOICE_MAX: usize = 400;
 /// How often a far player's state is sent on, in milliseconds (1.1.3B57).
 pub const FAR_EVERY_MS: u64 = 500;
 /// Two players in the same seat of the same model this close (metres) are in one vehicle (1.1.3B57).
@@ -281,6 +284,9 @@ pub enum Msg {
     /// Trainer -> server, server -> trainer: world things a player's game made, near them (`from` is filled
     /// in by the server) (version 10).
     World { from: u16, things: Vec<WorldThing> },
+    /// 1.1.3B61: 40 ms of a player's voice (squeezed), counted, to the players near them (`from` 0 from the
+    /// player; the server puts theirs in).
+    Voice { from: u16, seq: u16, data: Vec<u8> },
 }
 
 /// 1.1.3B60: one world thing (a car or a person the game made) as its owner's game has it.
@@ -331,6 +337,7 @@ const SEAT_TAKEN: u8 = 17;
 const PINGS: u8 = 18;
 const ADMIN: u8 = 19;
 const WORLD: u8 = 20;
+const VOICE: u8 = 21;
 
 /// A server's name as it is sent: printable ASCII and spaces, trimmed, at most [`SERVER_NAME_MAX`] bytes;
 /// "OdysseyVI server" when that leaves nothing.
@@ -552,6 +559,14 @@ impl Msg {
                     }
                 }
             }
+            Msg::Voice { from, seq, data } => {
+                out.push(VOICE);
+                out.extend_from_slice(&from.to_le_bytes());
+                out.extend_from_slice(&seq.to_le_bytes());
+                let n = data.len().min(VOICE_MAX);
+                out.extend_from_slice(&(n as u16).to_le_bytes());
+                out.extend_from_slice(&data[..n]);
+            }
             Msg::Admin { kind, x, y, z } => {
                 out.push(ADMIN);
                 out.push(*kind);
@@ -661,6 +676,13 @@ impl Msg {
                     });
                 }
                 Msg::World { from, things }
+            }
+            VOICE => {
+                let (from, seq, n) = (r.u16()?, r.u16()?, usize::from(r.u16()?));
+                if n > VOICE_MAX {
+                    return None;
+                }
+                Msg::Voice { from, seq, data: r.take(n)?.to_vec() }
             }
             _ => return None,
         };
@@ -867,6 +889,8 @@ mod tests {
                     .collect(),
             },
             Msg::Relay(Event { from: 2, n: 9, what: What::WorldHit { owner: 3, id: 400, kind: WORLD_KILLED } }),
+            Msg::Voice { from: 4, seq: 65535, data: (0..VOICE_MAX).map(|n| n as u8).collect() },
+            Msg::Voice { from: 0, seq: 0, data: Vec::new() },
             Msg::Relay(Event { from: 2, n: 10, what: What::Throw { weapon: 0xC24E_18BF, x: 1.0, y: 2.0, z: 3.0, vx: 9.5, vy: -1.0, vz: 4.25 } }),
         ];
         for m in all {

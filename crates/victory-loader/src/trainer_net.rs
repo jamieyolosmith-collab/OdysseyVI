@@ -23,6 +23,9 @@ pub(crate) mod sync;
 #[path = "trainer_world.rs"]
 pub(crate) mod world;
 
+#[path = "trainer_voice.rs"]
+pub(crate) mod voice;
+
 use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -507,8 +510,14 @@ fn net_main(cfg: Config) {
     // 1.1.3B51: this player's room events so far, and copies waiting to be sent again.
     let mut event_n: u32 = 0;
     let mut resend: Vec<(Instant, Vec<u8>)> = Vec::new();
+    // 1.1.3B61: voice on while joined; this player's voice pieces counted.
+    let (mut voice_on, mut voice_seq) = (false, 0u16);
     loop {
         let now = Instant::now();
+        if joined != voice_on {
+            voice_on = joined;
+            voice::set_on(joined);
+        }
         if RECONNECT.swap(false, Ordering::Relaxed) {
             if let Some(at) = server {
                 let _ = socket.send_to(&Msg::Bye.encode(), at);
@@ -562,6 +571,11 @@ fn net_main(cfg: Config) {
                 log(&format!("multiplayer chat: {} (you): {line}", cfg.name));
                 send_event(What::Chat(line));
             }
+            // 1.1.3B61: this player's voice (while N is held).
+            for data in voice::take_out() {
+                voice_seq = voice_seq.wrapping_add(1);
+                let _ = socket.send_to(&Msg::Voice { from: 0, seq: voice_seq, data }.encode(), at);
+            }
             // 1.1.3B60: this player's world things.
             for m in std::mem::take(&mut shared().world_out) {
                 let _ = socket.send_to(&m.encode(), at);
@@ -613,7 +627,7 @@ fn net_main(cfg: Config) {
                         log(&format!("multiplayer: joined as player {id} ({players} of {} playing)", proto::MAX_PLAYERS));
                         if !victory_core::chat::enabled() {
                             victory_core::chat::set_enabled(true);
-                            victory_core::chat::push("", "Joined: press T to chat", false);
+                            victory_core::chat::push("", "Joined: press T to chat, hold N to talk to those near you", false);
                         }
                     }
                     joined = true;
@@ -693,6 +707,12 @@ fn net_main(cfg: Config) {
                 Msg::World { from, things } => {
                     if from != 0 {
                         world::receive(from, things);
+                    }
+                }
+                // 1.1.3B61: others' voices, near enough to hear.
+                Msg::Voice { from, seq, data } => {
+                    if from != 0 && from != shared().my_id {
+                        voice::receive(from, seq, &data);
                     }
                 }
                 Msg::Admin { kind, x, y, z } => {
@@ -1927,6 +1947,15 @@ pub(crate) fn frame(me: Thing) {
         };
         drawn.push((id, off, st.vehicle != 0, how));
     }
+    // 1.1.3B61: how loud each player's voice is here, by how far they are.
+    let gains: HashMap<u16, f32> = avatars
+        .iter()
+        .filter(|(_, a)| exists(a.person))
+        .map(|(id, a)| (*id, voice::loudness(length(minus(position(a.person), at)))))
+        .filter(|(_, g)| *g > 0.0)
+        .collect();
+    voice::set_gains(gains);
+    let (talking, me_talking) = voice::talking();
     // 1.1.3B49: their names over their heads (drawn by the overlay), the nearest last so it's on top.
     if show_names() {
         let states: HashMap<u16, State> = shared().remotes.iter().filter_map(|(id, r)| r.state.map(|s| (*id, s))).collect();
@@ -1943,7 +1972,10 @@ pub(crate) fn frame(me: Thing) {
             let lift = if is(vehicle_of(a.person)) { 1.4 } else { 1.1 };
             if let Some((x, y)) = on_screen(v3(body.x, body.y, body.z + lift)) {
                 let (health, wanted) = states.get(id).map_or((100, 0), |s| (s.health, s.wanted));
-                let text = tag_text(names.get(id).map_or("", |n| n.as_str()), metres, health, wanted);
+                let mut text = tag_text(names.get(id).map_or("", |n| n.as_str()), metres, health, wanted);
+                if talking.contains(id) {
+                    text += "  (talking)";
+                }
                 tags.push((metres, victory_core::menu::Tag { text, x, y }));
             }
         }
@@ -1953,6 +1985,10 @@ pub(crate) fn frame(me: Thing) {
             if let Some((x, y)) = on_screen(v3(m.at.x, m.at.y, m.at.z + 1.0)) {
                 tags.push((metres, victory_core::menu::Tag { text: sync::marker_text(&m, metres), x, y }));
             }
+        }
+        // 1.1.3B61: this player talking (N held), low in the middle.
+        if me_talking {
+            tags.push((0.0, victory_core::menu::Tag { text: "Talking".into(), x: 0.5, y: 0.9 }));
         }
         tags.sort_by(|a, b| b.0.total_cmp(&a.0));
         victory_core::menu::set_tags(tags.into_iter().map(|t| t.1).collect());
