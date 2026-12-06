@@ -37,8 +37,17 @@ pub const MAGIC: [u8; 4] = *b"OVMP";
 /// states carry the weapon, where it's aimed, shots fired and the vehicle's condition; room events. 5
 /// (1.1.3B52): one game of 32 a server (no rooms), and the server list. 6 (1.1.3B55): states carry health,
 /// wanted level, moves, the animation playing and bodyguards; hits and pings as events. 7 (1.1.3B56): states
-/// carry their vehicle's doors, tyres and windows, and the parachute and reload moves.
-pub const VERSION: u8 = 7;
+/// carry their vehicle's doors, tyres and windows, and the parachute and reload moves. 8 (1.1.3B57): states
+/// carry when they were taken (the sender's clock) and the room they're in; the server sends far players less
+/// often and settles two players in one seat.
+pub const VERSION: u8 = 8;
+/// Within this many metres of a player, the others' states go to them in full; further, a few a second
+/// (1.1.3B57). Their people are drawn within it too.
+pub const NEAR_METRES: f32 = 400.0;
+/// How often a far player's state is sent on, in milliseconds (1.1.3B57).
+pub const FAR_EVERY_MS: u64 = 500;
+/// Two players in the same seat of the same model this close (metres) are in one vehicle (1.1.3B57).
+pub const SAME_SEAT_METRES: f32 = 1.5;
 /// The server's port unless set otherwise.
 pub const PORT: u16 = 7788;
 /// The most players on one server.
@@ -139,6 +148,10 @@ pub struct State {
     pub doors: u8,
     pub tyres: u8,
     pub windows: u8,
+    /// When this state was taken, in milliseconds on the sender's own clock (wrapping) (version 8).
+    pub time_ms: u32,
+    /// The interior room they're in (its key), 0 for none (version 8).
+    pub room: u32,
 }
 
 pub const NO_ANIM: u16 = u16::MAX;
@@ -166,7 +179,7 @@ pub const FLAG_DEAD: u8 = 1;
 pub const FLAG_AIMING: u8 = 2;
 pub const FLAG_SHOOTING: u8 = 4;
 
-const STATE_LEN: usize = 2 + 4 + 4 * 11 + 8 + 8 + 1 + 1 + 4 + 4 + 4 + 4 * 3 + 2 + 4 * 2 + 1 + 1 + 2 + 2 + 1 + 8 + 3;
+const STATE_LEN: usize = 2 + 4 + 4 * 11 + 8 + 8 + 1 + 1 + 4 + 4 + 4 + 4 * 3 + 2 + 4 * 2 + 1 + 1 + 2 + 2 + 1 + 8 + 3 + 4 + 4;
 
 /// Something that happens once in a room (version 4).
 #[derive(Clone, Debug, PartialEq)]
@@ -238,6 +251,8 @@ pub enum Msg {
     ListQuery(u64),
     /// List host -> launcher: some of them (up to [`LIST_CHUNK`]; several datagrams for more).
     List { t: u64, servers: Vec<Listed> },
+    /// Server -> trainer: the seat this player is in is player `by`'s, who was in it first: move (version 8).
+    SeatTaken { by: u16 },
 }
 
 const HELLO: u8 = 1;
@@ -256,6 +271,7 @@ const INFO: u8 = 13;
 const ANNOUNCE: u8 = 14;
 const LIST_QUERY: u8 = 15;
 const LIST: u8 = 16;
+const SEAT_TAKEN: u8 = 17;
 
 /// A server's name as it is sent: printable ASCII and spaces, trimmed, at most [`SERVER_NAME_MAX`] bytes;
 /// "OdysseyVI server" when that leaves nothing.
@@ -348,6 +364,8 @@ fn put_state(out: &mut Vec<u8>, s: &State) {
     out.push(s.doors);
     out.push(s.tyres);
     out.push(s.windows);
+    out.extend_from_slice(&s.time_ms.to_le_bytes());
+    out.extend_from_slice(&s.room.to_le_bytes());
 }
 
 impl Msg {
@@ -429,6 +447,10 @@ impl Msg {
                 out.push(LIST_QUERY);
                 out.extend_from_slice(&t.to_le_bytes());
             }
+            Msg::SeatTaken { by } => {
+                out.push(SEAT_TAKEN);
+                out.extend_from_slice(&by.to_le_bytes());
+            }
             Msg::List { t, servers } => {
                 out.push(LIST);
                 out.extend_from_slice(&t.to_le_bytes());
@@ -491,6 +513,7 @@ impl Msg {
                 }
                 Msg::List { t, servers }
             }
+            SEAT_TAKEN => Msg::SeatTaken { by: r.u16()? },
             _ => return None,
         };
         // Nothing left over: a datagram is one message.
@@ -574,6 +597,8 @@ impl<'a> Reader<'a> {
             doors: self.u8()?,
             tyres: self.u8()?,
             windows: self.u8()?,
+            time_ms: self.u32()?,
+            room: self.u32()?,
         };
         debug_assert_eq!(self.at - start, STATE_LEN);
         Some(s)
@@ -644,6 +669,8 @@ mod tests {
             doors: 0b10_0001,
             tyres: 0b100,
             windows: 0b1100_0000,
+            time_ms: 4_000_000_123,
+            room: 0x1234_5678,
         }
     }
 
@@ -680,6 +707,7 @@ mod tests {
                     .collect(),
             },
             Msg::Roster((0..MAX_PLAYERS as u16).map(|n| (n, "z".repeat(NAME_MAX))).collect()),
+            Msg::SeatTaken { by: 31 },
         ];
         for m in all {
             let bytes = m.encode();

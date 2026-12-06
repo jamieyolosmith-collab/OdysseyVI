@@ -130,6 +130,23 @@ It only links OdysseyVI players to a server you run. The game's own online servi
     aren't walked. Their own fall is copied once on foot with a push (`APPLY_FORCE_TO_ENTITY`, as there's no
     known ragdoll command), and falling out of a vehicle skips the climb-out. Ground collision is loaded
     around their people and vehicles.
+- **Timing, culling, seats and rooms (1.1.3B57, protocol 8):** each state also carries `time_ms` (the
+  sender's clock when taken) and `room` (its interior room key, 0 outside).
+  - *Timing:* a state is placed at its sender's time on this clock: the clock offset is the smallest
+    arrival-minus-sent seen, creeping up 2 ms a second to follow drift. Each player is drawn behind by one
+    gap between states plus how late they come plus twice its spread (averaged), times 1.1, kept within
+    60-350 ms. States go out every 33 ms above 15 m/s, else every 50 ms.
+  - *Culling:* the server sends a state on in full to players within 400 m of it (`NEAR_METRES`), and to
+    the rest every 500 ms (`FAR_EVERY_MS`). People are made within 400 m and put away past 450 m, unless
+    this player rides in their vehicle.
+  - *Handovers:* a leaving (or far) player's vehicle this player sits in, and what a leaving player spawned,
+    are left to the game (`SET_ENTITY_AS_NO_LONGER_NEEDED`) instead of deleted.
+  - *Seats:* two players in the same seat of the same model within 1.5 m are in one vehicle. The server
+    tells the later one (`SeatTaken`, every 2 s while so), who moves to a free passenger seat or gets out.
+  - *Rooms:* their people and vehicles are put in their room (`FORCE_ROOM_FOR_ENTITY`, every 2 s) and
+    taken out (`CLEAR_ROOM_FOR_ENTITY`) when they leave it.
+  - *Vehicle weapons:* with nothing in hand in a vehicle, the vehicle's weapon is sent as the weapon. Shots
+    from a vehicle start 3 m out from it towards the aim.
 - **Log:** every 10 seconds, log.txt gets a "multiplayer:" line with the send rate and, for each player,
   updates a second, how far they're drawn from where they are, and whether their legs move or their
   vehicle is there.
@@ -208,7 +225,7 @@ odysseyvi-server [--port 7788] [--bind 0.0.0.0] [--name "My server"] [--private]
 `--rooms` (before 1.1.3B52) is still accepted and does nothing.
 
 The server and the trainers must be from versions with the same protocol: 1.1.3B47 moved to protocol
-2, 1.1.3B49 to 3, 1.1.3B51 to 4, 1.1.3B52 to 5, 1.1.3B55 to 6 and 1.1.3B56 to 7, so update the server along with
+2, 1.1.3B49 to 3, 1.1.3B51 to 4, 1.1.3B52 to 5, 1.1.3B55 to 6, 1.1.3B56 to 7 and 1.1.3B57 to 8, so update the server along with
 everyone's OdysseyVI.
 
 ## What comes next

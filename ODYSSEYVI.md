@@ -1,3 +1,28 @@
+# OdysseyVI 1.1.3B57 (beta)
+
+More sync work: smoother, fairer and lighter on the network. Nothing new to switch on.
+
+- **Smoother on bad connections:** each player's movement is now timed by when it happened on their side,
+  not when it reached you, so a late packet no longer makes them stutter. How far behind they're drawn now
+  adjusts per player: about 60 ms on a steady connection, more (up to 350 ms) on a shaky one.
+- **Faster updates at speed:** while driving fast, you're sent 30 times a second instead of 20.
+- **Far players cost less:** the server sends you players over 400 m away twice a second instead of every
+  update. Their person isn't drawn past 400 m (taken away past 450 m), and they stay on the radar. This
+  matches FiveM and keeps a full 32-player server light.
+- **The driver leaving no longer deletes your ride:** if you're in another player's car when they leave
+  (or go far away), the car stays and is yours to drive.
+- **What a player spawned stays when they leave:** it's left to the game instead of vanishing. Clearing
+  their spawns still removes them.
+- **Two players in one seat:** when two players end up in the same seat of the same car, whoever was there
+  first keeps it, and the other moves to a free seat (or gets out if there's none).
+- **Interiors:** other players inside shops, garages and safehouses are placed in the same room on your
+  side, so the game shows them.
+- **Vehicle weapons:** shots from a vehicle's own guns (tanks, armed helicopters and cars) are shared, and
+  shots from inside a vehicle now start just outside it instead of hitting the shooter's own car.
+- **Not possible:** clothes (the game keeps them in the story character's own inventory, which other
+  players' people don't have) and where someone is looking (no command to look at a spot was found).
+- **Update everyone and the server:** multiplayer messages are now version 8.
+
 # OdysseyVI 1.1.3B56 (beta)
 
 Sync only: other players look and move more like they really are. Nothing new to switch on.

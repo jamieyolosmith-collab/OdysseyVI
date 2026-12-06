@@ -80,12 +80,83 @@ struct Remote {
     history: VecDeque<(Instant, State)>,
     /// 1.1.3B51: the last of their room events used (each comes three times).
     last_event: u32,
+    /// 1.1.3B57: their clock against this one, and how steadily their states come.
+    timing: Timing,
 }
 
 impl Remote {
     fn new(name: String) -> Remote {
-        Remote { name, state: None, heard: Instant::now(), updates: 0, history: VecDeque::new(), last_event: 0 }
+        Remote { name, state: None, heard: Instant::now(), updates: 0, history: VecDeque::new(), last_event: 0, timing: Timing::default() }
     }
+}
+
+/// 1.1.3B57: another player's states placed by when they were taken (their clock, matched to this one)
+/// rather than when they came, so a late datagram doesn't make them stutter; and how far behind to draw them,
+/// from how often and how unevenly their states come.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Timing {
+    /// Their last clock reading (as sent) and the same unwrapped, in ms.
+    last: Option<(u32, f64)>,
+    /// This clock minus theirs: the smallest seen (the quickest trip), creeping up 2 ms a second so a drift
+    /// or a new route is followed; and when it was last set (this clock, ms).
+    offset: Option<(f64, f64)>,
+    /// The last state's place on this clock (ms), so states stay in order.
+    placed: f64,
+    /// Averages, in ms: between their states, how late they come (past the quickest), and how much that
+    /// varies.
+    interval: f64,
+    late: f64,
+    spread: f64,
+    /// States placed, and gaps between them measured.
+    states: u32,
+    gaps: u32,
+}
+
+impl Timing {
+    /// Where on this clock (ms) a state taken at `theirs` (their clock) belongs, it having come at `ours`.
+    pub(crate) fn place(&mut self, theirs: u32, ours: f64) -> f64 {
+        let t = match self.last {
+            Some((raw, total)) => total + f64::from(theirs.wrapping_sub(raw) as i32),
+            None => f64::from(theirs),
+        };
+        let step = self.last.map(|(_, total)| t - total);
+        self.last = Some((theirs, t));
+        let raw_offset = ours - t;
+        let offset = match self.offset {
+            Some((o, at)) => raw_offset.min(o + (ours - at).max(0.0) * 0.002),
+            None => raw_offset,
+        };
+        self.offset = Some((offset, ours));
+        let placed = (t + offset).min(ours).max(self.placed + 1.0);
+        let late = (ours - placed).max(0.0);
+        let blend = |first: bool, avg: f64, v: f64| if first { v } else { avg * 0.9 + v * 0.1 };
+        self.spread = blend(self.states == 0, self.spread, (late - self.late).abs());
+        self.late = blend(self.states == 0, self.late, late);
+        self.states = self.states.saturating_add(1);
+        if let Some(step) = step.filter(|s| *s > 0.0 && *s < 2000.0) {
+            self.interval = blend(self.gaps == 0, self.interval, step);
+            self.gaps = self.gaps.saturating_add(1);
+        }
+        self.placed = placed;
+        placed
+    }
+
+    /// How far behind to draw them: one gap between states, plus how late they come and twice how much that
+    /// varies, kept between 60 and 350 ms (120 ms until known).
+    pub(crate) fn delay(&self) -> Duration {
+        if self.gaps == 0 {
+            return BEHIND;
+        }
+        let ms = (self.interval + self.late + 2.0 * self.spread) * 1.1;
+        Duration::from_secs_f64(ms.clamp(60.0, 350.0) / 1000.0)
+    }
+}
+
+/// This trainer's own clock for the states it sends (1.1.3B57).
+static CLOCK: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+fn clock_ms() -> u32 {
+    CLOCK.elapsed().as_millis() as u32
 }
 
 /// A thing another player spawned, to be made here (1.1.3B51).
@@ -355,7 +426,9 @@ fn net_main(cfg: Config) {
             let _ = socket.send_to(&hello.encode(), at);
         }
         if joined {
-            if now.duration_since(last_send) >= Duration::from_millis(50) {
+            // 1.1.3B57: 30 a second when moving fast (driving), else 20.
+            let fast = shared().local.is_some_and(|st| st.speed > 15.0);
+            if now.duration_since(last_send) >= Duration::from_millis(if fast { 33 } else { 50 }) {
                 last_send = now;
                 let local = shared().local;
                 if let Some(mut st) = local {
@@ -450,7 +523,10 @@ fn net_main(cfg: Config) {
                         r.state = Some(state);
                         r.updates = r.updates.wrapping_add(1);
                         let got = Instant::now();
-                        r.history.push_back((got, state));
+                        // 1.1.3B57: placed by when it was taken (was: when it came).
+                        let placed = r.timing.place(state.time_ms, start.elapsed().as_secs_f64() * 1000.0);
+                        let when = start + Duration::from_secs_f64(placed.max(0.0) / 1000.0);
+                        r.history.push_back((when.min(got), state));
                         while r.history.front().is_some_and(|(t, _)| got.duration_since(*t) > HISTORY) {
                             r.history.pop_front();
                         }
@@ -477,6 +553,10 @@ fn net_main(cfg: Config) {
                     let _ = socket.send_to(&Msg::Pong(t).encode(), at);
                 }
                 Msg::Relay(e) => take_event(e),
+                Msg::SeatTaken { by } => {
+                    log(&format!("multiplayer: player {by} was in this seat first; moving"));
+                    *SEAT_TAKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+                }
                 Msg::Hello { .. }
                 | Msg::State(_)
                 | Msg::Bye
@@ -548,6 +628,9 @@ struct Avatar {
     waiting: bool,
     /// 1.1.3B56: their person knocked over here for the fall they're in.
     knocked: bool,
+    /// 1.1.3B57: the room their person (and vehicle) was put in, and when.
+    room: u32,
+    room_set: Option<Instant>,
 }
 
 static AVATARS: LazyLock<Mutex<HashMap<u16, Avatar>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -881,7 +964,14 @@ fn shoot(a: &mut Avatar, st: &State, me: Thing, now: Instant) {
     let p = position(a.person);
     let aim = v3(st.aim_x, st.aim_y, st.aim_z);
     let way = unit(v3(aim.x - p.x, aim.y - p.y, 0.0));
-    let from = v3(p.x + way.x * 0.5, p.y + way.y * 0.5, p.z + 0.5);
+    // 1.1.3B57: from a vehicle (its guns, or out of the window), from just outside it, not inside it.
+    let car = if exists(a.vehicle) { a.vehicle } else { vehicle_of(a.person) };
+    let from = if is(car) {
+        let c = position(car);
+        v3(c.x + way.x * 3.0, c.y + way.y * 3.0, c.z + 1.0)
+    } else {
+        v3(p.x + way.x * 0.5, p.y + way.y * 0.5, p.z + 0.5)
+    };
     let mine = position(me);
     let chest = v3(mine.x, mine.y, mine.z + 0.3);
     let at_me = length(minus(aim, chest)) < 2.5;
@@ -975,11 +1065,15 @@ fn spawns_frame(me: Thing, remotes: &[(u16, State, State)]) {
     }
     let my_id = shared().my_id;
     made.retain(|(player, t)| {
-        let keep = !unspawns.contains(player) && (*player == my_id || remotes.iter().any(|r| r.0 == *player));
-        if !keep {
+        let cleared = unspawns.contains(player);
+        let here = *player == my_id || remotes.iter().any(|r| r.0 == *player);
+        if cleared {
             super::delete(*t);
+        } else if !here {
+            // 1.1.3B57: they left: what they spawned stays, left to the game (was: deleted).
+            hand_over(*t);
         }
-        keep
+        !cleared && here
     });
 }
 
@@ -1067,10 +1161,18 @@ pub(crate) fn tag_text(name: &str, metres: f32, health: u8, wanted: u8) -> Strin
 }
 
 /// A player's person and all theirs here removed (they left, or their person is made again).
-fn remove_avatar(a: Avatar) {
+/// 1.1.3B57: their vehicle this player is in is left to the game (to drive on), not deleted under them.
+fn remove_avatar(a: Avatar, me: Thing) {
+    let mine = vehicle_of(me);
     super::delete(a.person);
-    super::delete(a.vehicle);
-    super::delete(a.parked);
+    for v in [a.vehicle, a.parked] {
+        if is(v) && v == mine {
+            hand_over(v);
+            log("multiplayer: the vehicle you're in was theirs; it's left to you");
+        } else {
+            super::delete(v);
+        }
+    }
     for g in a.guards {
         super::delete(g);
     }
@@ -1312,6 +1414,26 @@ fn waiting(a: &mut Avatar, on: bool) {
     }
 }
 
+/// 1.1.3B57: a made thing left to the game, like any of its own (no longer kept, can be hurt), rather than
+/// deleted: their vehicle this player is in, or what a player who left had spawned.
+fn hand_over(t: Thing) {
+    if !exists(t) {
+        return;
+    }
+    super::super::set(super::super::id::INVINCIBLE, t, false);
+    super::super::set(super::super::id::CAN_BE_HURT, t, true);
+    #[repr(C, align(16))]
+    struct Handle([u64; 2]);
+    let mut h = Handle(t);
+    call(sync::cmd::NO_LONGER_NEEDED, &[h.0.as_mut_ptr() as u64]);
+}
+
+/// The unarmed "weapon" (as the game names it when nothing is in hand).
+const UNARMED: u32 = 0xA271_9263;
+
+/// 1.1.3B57: the server's word that this player's seat was another's first (when it came).
+static SEAT_TAKEN: Mutex<Option<Instant>> = Mutex::new(None);
+
 /// Each script frame (not a job).
 pub(crate) fn frame(me: Thing) {
     if !ACTIVE.load(Ordering::Relaxed) {
@@ -1343,8 +1465,16 @@ pub(crate) fn frame(me: Thing) {
     if shooting {
         flags |= proto::FLAG_SHOOTING;
     }
-    // 1.1.3B51: the weapon in hand, where it's aimed, and shots fired.
+    // 1.1.3B51: the weapon in hand, where it's aimed, and shots fired. 1.1.3B57: in a vehicle with guns of its
+    // own and none in hand, the vehicle's.
     let weapon = current_weapon(me);
+    let weapon = if driving && (weapon == 0 || weapon == UNARMED) { sync::vehicle_weapon(me) } else { weapon };
+    // 1.1.3B57: moved out of a seat another player was in first (the server says).
+    let taken = SEAT_TAKEN.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if taken.is_some_and(|t| now.duration_since(t) < Duration::from_secs(2)) && driving {
+        let line = sync::move_seat(me, my_vehicle);
+        victory_core::chat::push("", &line, false);
+    }
     let aiming = weapon != 0 && yes(call(AIM_CAM_ACTIVE, &[]));
     if aiming {
         flags |= proto::FLAG_AIMING;
@@ -1404,6 +1534,8 @@ pub(crate) fn frame(me: Thing) {
         doors,
         tyres,
         windows,
+        time_ms: clock_ms(),
+        room: call(sync::cmd::ROOM_KEY, &with(me, &[]))[0] as u32,
     };
     let numbers = [state.x, state.y, state.z, state.heading, state.speed, state.vx, state.vy, state.vz, state.pitch, state.roll, state.yaw, state.aim_x, state.aim_y, state.aim_z];
     if numbers.iter().all(|v| v.is_finite()) {
@@ -1412,10 +1544,14 @@ pub(crate) fn frame(me: Thing) {
 
     // The others: their latest state, and where to draw them: 1.1.3B51, a moment behind, between two of
     // their real states (smooth however their updates arrive), or ahead of the last when updates stop.
-    let drawn_at = now.checked_sub(BEHIND).unwrap_or(now);
+    // 1.1.3B57: how far behind is each player's own (from how steadily their states come).
     let (remotes, my_id, names, connected): (Vec<(u16, State, State)>, u16, HashMap<u16, String>, bool) = {
         let s = shared();
-        let list = s.remotes.iter().filter_map(|(id, r)| Some((*id, r.state?, sample(&r.history, drawn_at)?))).collect();
+        let list = s
+            .remotes
+            .iter()
+            .filter_map(|(id, r)| Some((*id, r.state?, sample(&r.history, now.checked_sub(r.timing.delay()).unwrap_or(now))?)))
+            .collect();
         let names = s.remotes.iter().map(|(id, r)| (*id, r.name.clone())).collect();
         (list, s.my_id, names, s.status == Status::Connected)
     };
@@ -1472,7 +1608,7 @@ pub(crate) fn frame(me: Thing) {
     let gone: Vec<u16> = avatars.keys().filter(|id| !remotes.iter().any(|r| r.0 == **id)).copied().collect();
     for id in gone {
         if let Some(a) = avatars.remove(&id) {
-            remove_avatar(a);
+            remove_avatar(a, me);
         }
     }
     // 1.1.3B55: hits on this player from the others, taken.
@@ -1487,7 +1623,21 @@ pub(crate) fn frame(me: Thing) {
         .map(|(_, _, sm)| (v3(sm.x, sm.y, sm.z), sm.vehicle))
         .chain((driving && seat == -1).then_some((at, my_vehicle_model)))
         .collect();
+    let my_ride = vehicle_of(me);
     for (id, st, sm) in remotes {
+        // 1.1.3B57: their person is drawn only within 400 m (and taken away past 450 m, unless this player
+        // rides in their vehicle); further, they're on the radar.
+        let metres = length(minus(v3(sm.x, sm.y, sm.z), at));
+        if metres > proto::NEAR_METRES + 50.0 && avatars.get(&id).is_some_and(|a| !is(my_ride) || (a.vehicle != my_ride && a.parked != my_ride)) {
+            if let Some(a) = avatars.remove(&id) {
+                log(&format!("multiplayer: player {id} is {metres:.0} m away; their person is put away"));
+                remove_avatar(a, me);
+            }
+        }
+        if metres > proto::NEAR_METRES && !avatars.contains_key(&id) {
+            drawn.push((id, 0.0, st.vehicle != 0, "far away"));
+            continue;
+        }
         let Some(a) = avatars.get_mut(&id) else {
             let mut making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
             if !making.contains(&id) {
@@ -1511,7 +1661,7 @@ pub(crate) fn frame(me: Thing) {
                 }
             ));
             if let Some(a) = avatars.remove(&id) {
-                remove_avatar(a);
+                remove_avatar(a, me);
             }
             continue;
         }
@@ -1545,6 +1695,8 @@ pub(crate) fn frame(me: Thing) {
         }
         // 1.1.3B55: their moves, animation, invisibility, wreck and bodyguards; damage this player did to them.
         sync::apply(a, id, &st, now);
+        // 1.1.3B57: in the room they're in (so an interior shows them).
+        sync::match_room(a, &st, now);
         sync::hits(a, id, me, if driving { my_vehicle } else { [0, 0] }, shot_lately(now));
         let off = if st.vehicle != 0 {
             let off = ride(a, id, &sm, should, &driven, &drivers, (my_vehicle, my_vehicle_model), dt);
@@ -1940,6 +2092,32 @@ mod tests {
         assert!((v.x - 4.0).abs() < 1e-4 && v.y == 0.0);
         assert_eq!(velocity(Some((0.1, v3(0.0, 0.0, 0.0), v)), v3(500.0, 0.0, 0.0)), V3::default());
         assert_eq!(velocity(Some((2.0, v3(0.0, 0.0, 0.0), v)), v3(1.0, 0.0, 0.0)), V3::default());
+    }
+
+    #[test]
+    fn states_are_placed_by_when_they_were_taken() {
+        let mut t = Timing::default();
+        assert_eq!(t.delay(), BEHIND);
+        // Taken every 50 ms on their clock (near wrapping), arriving 30 ms later, one of them 60 ms late.
+        let base = u32::MAX - 120;
+        let mut placed = Vec::new();
+        for n in 0..40u32 {
+            let late = if n == 20 { 60.0 } else { 0.0 };
+            placed.push(t.place(base.wrapping_add(n * 50), 1000.0 + f64::from(n) * 50.0 + 30.0 + late));
+        }
+        // The late one is placed where it belongs (not 60 ms later), across the clock's wrap, and in order.
+        assert!((placed[20] - placed[19] - 50.0).abs() < 0.5, "{placed:?}");
+        assert!(placed.windows(2).all(|w| w[1] > w[0]));
+        // Steady states: drawn about one gap behind (at least 60 ms).
+        let steady = t.delay().as_secs_f64() * 1000.0;
+        assert!((60.0..=80.0).contains(&steady), "{steady}");
+        // Uneven ones: drawn further behind, never more than 350 ms.
+        for n in 40..80u32 {
+            let late = f64::from((n * 37) % 90);
+            t.place(base.wrapping_add(n * 50), 1000.0 + f64::from(n) * 50.0 + 30.0 + late);
+        }
+        let uneven = t.delay().as_secs_f64() * 1000.0;
+        assert!(uneven > steady + 30.0 && uneven <= 350.0, "{uneven}");
     }
 
     #[test]

@@ -61,10 +61,18 @@ pub(super) mod cmd {
     pub const RELOADING: u64 = 0x739B_A6AE_DB4E_FF39; // (person) -> bool
     pub const RELOAD: u64 = 0x0081_04EC_861E_1AEE; // (person) -> bool
     pub const GETTING_UP: u64 = 0x0D0F_F113_D58B_1E2A; // (person) -> bool
+    // 1.1.3B57.
+    pub const ROOM_KEY: u64 = 0x14AD_5039_F891_B91F; // (entity) -> room key
+    pub const FORCE_ROOM: u64 = 0xB368_96BA_43D6_5676; // (entity, room key)
+    pub const CLEAR_ROOM: u64 = 0x4035_EC57_5E89_D2A4; // (entity)
+    pub const NO_LONGER_NEEDED: u64 = 0xE9D4_698B_B68E_2D07; // (&entity): left to the game
+    pub const VEHICLE_WEAPON: u64 = 0x32C7_CD23_EFE8_A7D4; // (person, &weapon) -> bool
+    pub const SEAT_FREE: u64 = 0x355B_131B_1FAD_3E4E; // (vehicle, seat) -> bool
+    pub const PASSENGERS: u64 = 0xEA19_D1F9_563A_A0E3; // (vehicle) -> how many passengers it seats
 }
 
 /// Every command number here (for the hook's check).
-pub(crate) const IDS: [u64; 35] = [
+pub(crate) const IDS: [u64; 42] = [
     cmd::JUMPING,
     cmd::CLIMBING,
     cmd::SWIMMING,
@@ -100,6 +108,13 @@ pub(crate) const IDS: [u64; 35] = [
     cmd::RELOADING,
     cmd::RELOAD,
     cmd::GETTING_UP,
+    cmd::ROOM_KEY,
+    cmd::FORCE_ROOM,
+    cmd::CLEAR_ROOM,
+    cmd::NO_LONGER_NEEDED,
+    cmd::VEHICLE_WEAPON,
+    cmd::SEAT_FREE,
+    cmd::PASSENGERS,
 ];
 
 /// The health another player's person is kept at here (topped up each frame), so a hit is seen, never felt.
@@ -323,6 +338,51 @@ pub(super) fn match_parts(a: &mut Avatar, st: &State, now: Instant) {
         call(cmd::REMOVE_WINDOW, &with(v, &[i(n)]));
     }
     a.parts = Some((v, doors, st.tyres, windows | st.windows));
+}
+
+/// 1.1.3B57: the weapon of the vehicle this player is in (its guns), 0 for none.
+pub(super) fn vehicle_weapon(me: Thing) -> u32 {
+    #[repr(C, align(16))]
+    struct Out([u64; 2]);
+    let mut out = Out([0; 2]);
+    if yes(call(cmd::VEHICLE_WEAPON, &with(me, &[out.0.as_mut_ptr() as u64]))) { out.0[0] as u32 } else { 0 }
+}
+
+/// 1.1.3B57: this player moved from a seat another player had first: to a free passenger seat, else out.
+pub(super) fn move_seat(me: Thing, v: Thing) -> String {
+    let seats = int(call(cmd::PASSENGERS, &with(v, &[]))).clamp(0, 15);
+    for seat in 0..seats {
+        if yes(call(cmd::SEAT_FREE, &with(v, &[i(seat)]))) {
+            call(super::super::super::id::INTO_VEHICLE, &[me[0], me[1], v[0], v[1], i(seat)]);
+            return "That seat was taken first: moved to a free one".into();
+        }
+    }
+    let mut any = [0u64; 4];
+    call(cmd::LEAVE_VEHICLE, &[me[0], me[1], v[0], v[1], 0, 0, 0, any.as_mut_ptr() as u64, 0]);
+    "That seat was taken first and there's no other: getting out".into()
+}
+
+/// 1.1.3B57: their person (and vehicle) in the interior room they're in, so it shows them; out of it when
+/// they leave. Put again every 2 seconds while in one.
+pub(super) fn match_room(a: &mut Avatar, st: &State, now: Instant) {
+    let things = [a.person, a.vehicle];
+    if st.room == 0 {
+        if a.room != 0 {
+            for t in things.into_iter().filter(|t| exists(*t)) {
+                call(cmd::CLEAR_ROOM, &with(t, &[]));
+            }
+            a.room = 0;
+            a.room_set = None;
+        }
+        return;
+    }
+    if st.room != a.room || a.room_set.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(2)) {
+        for t in things.into_iter().filter(|t| exists(*t)) {
+            call(cmd::FORCE_ROOM, &with(t, &[u64::from(st.room)]));
+        }
+        a.room = st.room;
+        a.room_set = Some(now);
+    }
 }
 
 /// The front wheels turned as they turn (from how fast their heading changes), as the game has no reading of

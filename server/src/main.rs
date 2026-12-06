@@ -52,7 +52,10 @@ fn say(line: &str) {
     }
 }
 
-use proto::{Event, LISTED_SECS, LIST_CHUNK, Listed, MAX_PLAYERS, Msg, TIMEOUT_SECS, What, clean, clean_server_name};
+use proto::{
+    Event, FAR_EVERY_MS, LISTED_SECS, LIST_CHUNK, Listed, MAX_PLAYERS, Msg, NEAR_METRES, SAME_SEAT_METRES, TIMEOUT_SECS, What, clean,
+    clean_server_name,
+};
 
 /// The most servers the list keeps.
 const LIST_MAX: usize = 500;
@@ -66,6 +69,25 @@ struct Player {
     last_seq: u32,
     /// The last of their events written in the window (each comes three times; 1.1.3B51).
     last_event: u32,
+    /// 1.1.3B57: where they last were; their vehicle's model and seat, since when; when each other player's
+    /// state was last sent to them (far ones go less often); when they were last told their seat is taken.
+    at: Option<[f32; 3]>,
+    vehicle: u64,
+    seat: i8,
+    seat_since: Instant,
+    sent: HashMap<u16, Instant>,
+    told_seat: Option<Instant>,
+}
+
+impl Player {
+    fn new(id: u16, name: String, now: Instant) -> Self {
+        Player { id, name, last_heard: now, last_seq: 0, last_event: 0, at: None, vehicle: 0, seat: -2, seat_since: now, sent: HashMap::new(), told_seat: None }
+    }
+}
+
+/// Metres between two places.
+fn apart(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 /// Every player, and (on the list host) every server that has said it's there: what the server knows.
@@ -159,7 +181,7 @@ impl Server {
                     return vec![(from, Msg::Refused { reason: format!("The server is full ({MAX_PLAYERS} players)") })];
                 }
                 let id = self.fresh_id();
-                self.players.insert(from, Player { id, name: name.clone(), last_heard: now, last_seq: 0, last_event: 0 });
+                self.players.insert(from, Player::new(id, name.clone(), now));
                 say(&format!("{name} joined as player {id} from {from} ({} of {MAX_PLAYERS})", self.players.len()));
                 let mut out = vec![(from, Msg::Welcome { id, players: self.count() })];
                 out.extend(self.roster());
@@ -177,7 +199,49 @@ impl Server {
                 }
                 p.last_seq = state.seq;
                 state.id = p.id;
-                self.to_others(from, &Msg::Other(state))
+                let here = [state.x, state.y, state.z];
+                if here.iter().all(|v| v.is_finite()) {
+                    p.at = Some(here);
+                }
+                let seat = if state.vehicle == 0 { -2 } else { state.seat };
+                if (state.vehicle, seat) != (p.vehicle, p.seat) {
+                    p.vehicle = state.vehicle;
+                    p.seat = seat;
+                    p.seat_since = now;
+                }
+                let (id, since) = (p.id, p.seat_since);
+                let mut out = Vec::new();
+                // 1.1.3B57: two in one seat of one vehicle: the later one is told to move (every 2 s while so).
+                if seat != -2 {
+                    let first = self
+                        .players
+                        .values()
+                        .filter(|q| q.id != id && q.vehicle == state.vehicle && q.seat == seat)
+                        .filter(|q| q.at.is_some_and(|a| apart(a, here) < SAME_SEAT_METRES))
+                        .find(|q| q.seat_since < since || (q.seat_since == since && q.id < id))
+                        .map(|q| q.id);
+                    if let (Some(by), Some(p)) = (first, self.players.get_mut(&from)) {
+                        if p.told_seat.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(2)) {
+                            p.told_seat = Some(now);
+                            say(&format!("{} is in player {by}'s seat; told to move", p.name));
+                            out.push((from, Msg::SeatTaken { by }));
+                        }
+                    }
+                }
+                // 1.1.3B57: to the players near them every time; to those further, twice a second.
+                let msg = Msg::Other(state);
+                for (addr, q) in self.players.iter_mut() {
+                    if *addr == from {
+                        continue;
+                    }
+                    let near = q.at.is_none_or(|a| apart(a, here) <= NEAR_METRES) || !here.iter().all(|v| v.is_finite());
+                    let due = q.sent.get(&id).is_none_or(|t| now.duration_since(*t) >= Duration::from_millis(FAR_EVERY_MS));
+                    if near || due {
+                        q.sent.insert(id, now);
+                        out.push((*addr, msg.clone()));
+                    }
+                }
+                out
             }
             Msg::Event(e) => {
                 let Some(p) = self.players.get_mut(&from) else {
@@ -235,7 +299,15 @@ impl Server {
             }
             Msg::ListQuery(t) => self.list(t, now).into_iter().map(|m| (from, m)).collect(),
             // Only a server sends these.
-            Msg::Welcome { .. } | Msg::Refused { .. } | Msg::Other(_) | Msg::Roster(_) | Msg::Pong(_) | Msg::Relay(_) | Msg::Info { .. } | Msg::List { .. } => {
+            Msg::Welcome { .. }
+            | Msg::Refused { .. }
+            | Msg::Other(_)
+            | Msg::Roster(_)
+            | Msg::Pong(_)
+            | Msg::Relay(_)
+            | Msg::Info { .. }
+            | Msg::List { .. }
+            | Msg::SeatTaken { .. } => {
                 Vec::new()
             }
         }
@@ -258,6 +330,11 @@ impl Server {
             return Vec::new();
         }
         self.last_roster = now;
+        // 1.1.3B57: who was last sent whom, only for players still here.
+        let ids: Vec<u16> = self.players.values().map(|p| p.id).collect();
+        for p in self.players.values_mut() {
+            p.sent.retain(|id, _| ids.contains(id));
+        }
         self.listed.retain(|_, (_, when)| now.duration_since(*when) < Duration::from_secs(LISTED_SECS));
         self.roster()
     }
@@ -401,6 +478,47 @@ mod tests {
         // Ping answered; strangers' states refused.
         assert_eq!(s.handle(addr(1), Msg::Ping(7), t0), vec![(addr(1), Msg::Pong(7))]);
         assert!(matches!(s.handle(addr(9), Msg::State(State::default()), t0)[0].1, Msg::Refused { .. }));
+    }
+
+    #[test]
+    fn far_players_are_sent_twice_a_second_and_near_ones_every_time() {
+        let t0 = Instant::now();
+        let mut s = server(t0);
+        s.handle(addr(1), hello("Near"), t0);
+        s.handle(addr(2), hello("Far"), t0);
+        s.handle(addr(3), hello("Mover"), t0);
+        s.handle(addr(1), Msg::State(State { seq: 1, ..State::default() }), t0);
+        s.handle(addr(2), Msg::State(State { seq: 1, x: 5000.0, ..State::default() }), t0);
+        let sent_to = |out: &Vec<(SocketAddr, Msg)>| out.iter().filter(|(_, m)| matches!(m, Msg::Other(_))).map(|(a, _)| *a).collect::<Vec<_>>();
+        let st = |seq: u32| Msg::State(State { seq, x: 10.0, ..State::default() });
+        // The first goes to both; the next 100 ms later only to the near one; after half a second, both again.
+        let mut first = sent_to(&s.handle(addr(3), st(1), t0));
+        first.sort();
+        assert_eq!(first, vec![addr(1), addr(2)]);
+        assert_eq!(sent_to(&s.handle(addr(3), st(2), t0 + Duration::from_millis(100))), vec![addr(1)]);
+        let mut later = sent_to(&s.handle(addr(3), st(3), t0 + Duration::from_millis(600)));
+        later.sort();
+        assert_eq!(later, vec![addr(1), addr(2)]);
+    }
+
+    #[test]
+    fn the_later_of_two_in_one_seat_is_told_to_move() {
+        let t0 = Instant::now();
+        let mut s = server(t0);
+        s.handle(addr(1), hello("First"), t0);
+        s.handle(addr(2), hello("Second"), t0);
+        let driving = |seq: u32, x: f32| Msg::State(State { seq, x, vehicle: 77, seat: -1, ..State::default() });
+        let told = |out: &Vec<(SocketAddr, Msg)>| out.iter().find_map(|(a, m)| matches!(m, Msg::SeatTaken { .. }).then_some(*a));
+        assert_eq!(told(&s.handle(addr(1), driving(1, 0.0), t0)), None);
+        // Another vehicle of the model alongside: not the same one.
+        assert_eq!(told(&s.handle(addr(2), driving(1, 3.0), t0 + Duration::from_secs(1))), None);
+        // In the same one: the later is told (and not again for 2 s); the first never is.
+        let out = s.handle(addr(2), driving(2, 0.5), t0 + Duration::from_secs(2));
+        assert_eq!(told(&out), Some(addr(2)));
+        assert!(out.iter().any(|(_, m)| matches!(m, Msg::SeatTaken { by: 1 })));
+        assert_eq!(told(&s.handle(addr(2), driving(3, 0.5), t0 + Duration::from_millis(2500))), None);
+        assert_eq!(told(&s.handle(addr(1), driving(2, 0.0), t0 + Duration::from_secs(3))), None);
+        assert_eq!(told(&s.handle(addr(2), driving(4, 0.5), t0 + Duration::from_secs(5))), Some(addr(2)));
     }
 
     #[test]
