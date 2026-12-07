@@ -407,6 +407,8 @@ fn take_event(e: Event) {
 
 /// 1.1.3B59: admins' commands for this player (what, where), carried out in the game's frame.
 static ADMIN_ORDERS: Mutex<Vec<(u8, V3)>> = Mutex::new(Vec::new());
+/// 1.1.3B65: the state bags heard from the others: (player, scope, world thing id or 0, key) -> value.
+static BAGS: Mutex<std::collections::HashMap<(u16, u8, u16, String), String>> = Mutex::new(std::collections::HashMap::new());
 
 /// 1.1.3B59: the scoreboard's rows: this player first, then the others by number (number, name, delay ms,
 /// whether it's this player).
@@ -721,6 +723,13 @@ fn net_main(cfg: Config) {
                 Msg::SeatTaken { by } => {
                     log(&format!("multiplayer: player {by} was in this seat first; moving"));
                     *SEAT_TAKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+                }
+                // 1.1.3B65: state bags from the others (kept by the server; the trainer's own are sent the
+                // same way). Applied by the scripts and the scoreboard, not the world.
+                Msg::Data { from, scope, ent, key, value } => {
+                    if from != 0 {
+                        BAGS.lock().unwrap_or_else(|e| e.into_inner()).insert((from, scope, ent, key), value);
+                    }
                 }
                 Msg::Hello { .. }
                 | Msg::State(_)

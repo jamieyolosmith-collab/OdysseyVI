@@ -44,7 +44,9 @@ pub const MAGIC: [u8; 4] = *b"OVMP";
 /// whether it has a password. 10 (1.1.3B60): the shared world: each player's game sends the cars and people it
 /// made (traffic, pedestrians, police) and the others draw them; kills and wrecks of them go back. 11
 /// (1.1.3B61): thrown and launched weapons (where each left the hand, how fast); voice; server scripts.
-pub const VERSION: u8 = 11;
+/// 12 (1.1.3B65): state bags (a player's or their world things' data, kept by the server and passed on)
+/// and scripts' own events from a player's game.
+pub const VERSION: u8 = 12;
 /// The most world things in one datagram, and how far from their owner they're shared (1.1.3B60).
 pub const WORLD_CHUNK: usize = 12;
 pub const WORLD_METRES: f32 = 150.0;
@@ -55,6 +57,11 @@ pub const WORLD_DEAD: u8 = 1;
 pub const WORLD_DRIVEN: u8 = 2;
 /// What a player did to another's world thing (1.1.3B60).
 pub const WORLD_KILLED: u8 = 1;
+/// 1.1.3B65: what a state bag belongs to: the player themselves, or one of their world things (by id).
+pub const DATA_PLAYER: u8 = 0;
+pub const DATA_ENTITY: u8 = 1;
+/// The most bytes in a state bag's key, and in its value.
+pub const DATA_MAX: usize = 96;
 /// Within this many metres of a player, the others' states go to them in full; further, a few a second
 /// (1.1.3B57). Their people are drawn within it too.
 pub const NEAR_METRES: f32 = 400.0;
@@ -217,6 +224,9 @@ pub enum What {
     /// A marker: a ping where they pointed ([`PING_HERE`]) or their map waypoint ([`PING_WAYPOINT`])
     /// (version 6).
     Ping { kind: u8, x: f32, y: f32, z: f32 },
+    /// 1.1.3B65: a script's own event: `kind` names it and `text` carries anything (a JSON line, usually),
+    /// passed to the others and to the server's scripts (version 12).
+    Custom { kind: String, text: String },
 }
 
 pub const PING_HERE: u8 = 0;
@@ -287,6 +297,10 @@ pub enum Msg {
     /// 1.1.3B61: 40 ms of a player's voice (squeezed), counted, to the players near them (`from` 0 from the
     /// player; the server puts theirs in).
     Voice { from: u16, seq: u16, data: Vec<u8> },
+    /// 1.1.3B65: one state bag of a player (a key and its value), set by a script or the server and kept
+    /// by the server, which passes it to the others (`from` 0 from the player; the server fills in theirs)
+    /// (version 12).
+    Data { from: u16, scope: u8, ent: u16, key: String, value: String },
 }
 
 /// 1.1.3B60: one world thing (a car or a person the game made) as its owner's game has it.
@@ -338,6 +352,7 @@ const PINGS: u8 = 18;
 const ADMIN: u8 = 19;
 const WORLD: u8 = 20;
 const VOICE: u8 = 21;
+const DATA: u8 = 22;
 
 /// A server's name as it is sent: printable ASCII and spaces, trimmed, at most [`SERVER_NAME_MAX`] bytes;
 /// "OdysseyVI server" when that leaves nothing.
@@ -358,6 +373,7 @@ const WHAT_HIT: u8 = 4;
 const WHAT_PING: u8 = 5;
 const WHAT_WORLD_HIT: u8 = 6;
 const WHAT_THROW: u8 = 7;
+const WHAT_CUSTOM: u8 = 8;
 
 fn put_event(out: &mut Vec<u8>, e: &Event) {
     out.extend_from_slice(&e.from.to_le_bytes());
@@ -403,12 +419,29 @@ fn put_event(out: &mut Vec<u8>, e: &Event) {
                 out.extend_from_slice(&v.to_le_bytes());
             }
         }
+        What::Custom { kind, text } => {
+            out.push(WHAT_CUSTOM);
+            put_bag(out, kind);
+            put_bag(out, text);
+        }
     }
 }
 
 /// A name or room code as it is sent: printable ASCII, trimmed, at most [`NAME_MAX`] bytes.
 pub fn clean(text: &str) -> String {
     text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(NAME_MAX).collect::<String>().trim().to_string()
+}
+
+/// 1.1.3B65: a state bag's key or value as it is sent: printable ASCII and spaces, trimmed, at most
+/// [`DATA_MAX`] bytes.
+pub fn clean_bag(text: &str) -> String {
+    text.chars().filter(|c| c.is_ascii_graphic() || *c == ' ').take(DATA_MAX).collect::<String>().trim().to_string()
+}
+
+fn put_bag(out: &mut Vec<u8>, text: &str) {
+    let t = clean_bag(text);
+    out.push(t.len() as u8);
+    out.extend_from_slice(t.as_bytes());
 }
 
 fn put_text(out: &mut Vec<u8>, text: &str) {
@@ -567,6 +600,14 @@ impl Msg {
                 out.extend_from_slice(&(n as u16).to_le_bytes());
                 out.extend_from_slice(&data[..n]);
             }
+            Msg::Data { from, scope, ent, key, value } => {
+                out.push(DATA);
+                out.extend_from_slice(&from.to_le_bytes());
+                out.push(*scope);
+                out.extend_from_slice(&ent.to_le_bytes());
+                put_bag(&mut out, key);
+                put_bag(&mut out, value);
+            }
             Msg::Admin { kind, x, y, z } => {
                 out.push(ADMIN);
                 out.push(*kind);
@@ -684,6 +725,7 @@ impl Msg {
                 }
                 Msg::Voice { from, seq, data: r.take(n)?.to_vec() }
             }
+            DATA => Msg::Data { from: r.u16()?, scope: r.u8()?, ent: r.u16()?, key: r.bag()?, value: r.bag()? },
             _ => return None,
         };
         // Nothing left over: a datagram is one message.
@@ -719,6 +761,15 @@ impl<'a> Reader<'a> {
         let v = f32::from_le_bytes(self.take(4)?.try_into().ok()?);
         v.is_finite().then_some(v)
     }
+    fn bag(&mut self) -> Option<String> {
+        let n = usize::from(self.u8()?);
+        if n > DATA_MAX {
+            return None;
+        }
+        let s = std::str::from_utf8(self.take(n)?).ok()?.to_string();
+        s.chars().all(|c| c.is_ascii_graphic() || c == ' ').then_some(s)
+    }
+
     fn text(&mut self) -> Option<String> {
         let n = usize::from(self.u8()?);
         let raw = self.take(n)?;
@@ -794,6 +845,7 @@ impl<'a> Reader<'a> {
             WHAT_PING => What::Ping { kind: self.u8()?, x: self.f32()?, y: self.f32()?, z: self.f32()? },
             WHAT_WORLD_HIT => What::WorldHit { owner: self.u16()?, id: self.u16()?, kind: self.u8()? },
             WHAT_THROW => What::Throw { weapon: self.u32()?, x: self.f32()?, y: self.f32()?, z: self.f32()?, vx: self.f32()?, vy: self.f32()?, vz: self.f32()? },
+            WHAT_CUSTOM => What::Custom { kind: self.bag()?, text: self.bag()? },
             _ => return None,
         };
         Some(Event { from, n, what })
@@ -892,6 +944,10 @@ mod tests {
             Msg::Voice { from: 4, seq: 65535, data: (0..VOICE_MAX).map(|n| n as u8).collect() },
             Msg::Voice { from: 0, seq: 0, data: Vec::new() },
             Msg::Relay(Event { from: 2, n: 10, what: What::Throw { weapon: 0xC24E_18BF, x: 1.0, y: 2.0, z: 3.0, vx: 9.5, vy: -1.0, vz: 4.25 } }),
+            Msg::Data { from: 0, scope: DATA_PLAYER, ent: 0, key: "job".into(), value: "police:3".into() },
+            Msg::Data { from: 5, scope: DATA_ENTITY, ent: 400, key: "x".repeat(DATA_MAX), value: String::new() },
+            Msg::Event(Event { from: 0, n: 11, what: What::Custom { kind: "hud".into(), text: "j".repeat(DATA_MAX) } }),
+            Msg::Relay(Event { from: 3, n: 12, what: What::Custom { kind: String::new(), text: String::new() } }),
         ];
         for m in all {
             let bytes = m.encode();
