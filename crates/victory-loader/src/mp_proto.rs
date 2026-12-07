@@ -132,6 +132,11 @@ pub struct State {
     pub pitch: f32,
     pub roll: f32,
     pub yaw: f32,
+    /// 1.1.3B65: how fast that rotation is changing, in radians a second (pitch, roll, yaw). Sent rather than
+    /// worked out from the heading's changes, which comes a state late and turns noisy when states are late.
+    pub ang_vx: f32,
+    pub ang_vy: f32,
+    pub ang_vz: f32,
     /// Their character's model key (64-bit).
     pub model: u64,
     /// The model key of the vehicle they're in, 0 for none.
@@ -203,7 +208,7 @@ pub const FLAG_DEAD: u8 = 1;
 pub const FLAG_AIMING: u8 = 2;
 pub const FLAG_SHOOTING: u8 = 4;
 
-const STATE_LEN: usize = 2 + 4 + 4 * 11 + 8 + 8 + 1 + 1 + 4 + 4 + 4 + 4 * 3 + 2 + 4 * 2 + 1 + 1 + 2 + 2 + 1 + 8 + 3 + 4 + 4;
+const STATE_LEN: usize = 2 + 4 + 4 * 14 + 8 + 8 + 1 + 1 + 4 + 4 + 4 + 4 * 3 + 2 + 4 * 2 + 1 + 1 + 2 + 2 + 1 + 8 + 3 + 4 + 4;
 
 /// Something that happens once in a room (version 4).
 #[derive(Clone, Debug, PartialEq)]
@@ -453,7 +458,7 @@ fn put_text(out: &mut Vec<u8>, text: &str) {
 fn put_state(out: &mut Vec<u8>, s: &State) {
     out.extend_from_slice(&s.id.to_le_bytes());
     out.extend_from_slice(&s.seq.to_le_bytes());
-    for v in [s.x, s.y, s.z, s.heading, s.speed, s.vx, s.vy, s.vz, s.pitch, s.roll, s.yaw] {
+    for v in [s.x, s.y, s.z, s.heading, s.speed, s.vx, s.vy, s.vz, s.pitch, s.roll, s.yaw, s.ang_vx, s.ang_vy, s.ang_vz] {
         out.extend_from_slice(&v.to_le_bytes());
     }
     out.extend_from_slice(&s.model.to_le_bytes());
@@ -796,6 +801,9 @@ impl<'a> Reader<'a> {
             pitch: self.f32()?,
             roll: self.f32()?,
             yaw: self.f32()?,
+            ang_vx: self.f32()?,
+            ang_vy: self.f32()?,
+            ang_vz: self.f32()?,
             model: self.u64()?,
             vehicle: self.u64()?,
             seat: self.u8()? as i8,
@@ -871,6 +879,9 @@ mod tests {
             pitch: 3.0,
             roll: -4.0,
             yaw: 90.0,
+            ang_vx: 0.5,
+            ang_vy: -0.25,
+            ang_vz: 2.75,
             model: 0x6B13_B6B4_3F95_9856,
             vehicle: 0,
             seat: -2,

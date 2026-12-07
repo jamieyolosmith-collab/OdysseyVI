@@ -562,7 +562,9 @@ fn net_main(cfg: Config) {
         if joined {
             // 1.1.3B57: 30 a second when moving fast (driving), else 20.
             let fast = shared().local.is_some_and(|st| st.speed > 15.0);
-            if now.duration_since(last_send) >= Duration::from_millis(if fast { 33 } else { 50 }) {
+            // 1.1.3B65: 33 a second driving, 25 on foot (B57: 30 and 20): what makes the others' motion look
+            // continuous on a link that isn't losing datagrams.
+            if now.duration_since(last_send) >= Duration::from_millis(if fast { 30 } else { 40 }) {
                 last_send = now;
                 let local = shared().local;
                 if let Some(mut st) = local {
@@ -955,6 +957,23 @@ pub(crate) fn sample(history: &VecDeque<(Instant, State)>, t: Instant) -> Option
         s.x += s.vx * ahead;
         s.y += s.vy * ahead;
         s.z += s.vz * ahead;
+        // 1.1.3B65: and round, at the turning speed they sent, so a car whose next state is late turns on
+        // rather than sliding straight until it comes.
+        if s.ang_vz.is_finite() && s.ang_vz.abs() > 0.02 && ahead > 0.0 {
+            let turn = rotation_turn();
+            let wrapped = |a: f32, turn: f32| {
+                let mut v = a % turn;
+                if v > turn / 2.0 {
+                    v -= turn;
+                } else if v < -turn / 2.0 {
+                    v += turn;
+                }
+                v
+            };
+            let by = s.ang_vz * ahead;
+            s.heading = wrapped(s.heading + by, std::f32::consts::TAU);
+            s.yaw = wrapped(s.yaw + by * turn / std::f32::consts::TAU, turn);
+        }
         return Some(s);
     }
     let after = history.iter().position(|(when, _)| *when > t)?;
@@ -1469,6 +1488,39 @@ fn diagnose(lines: &[(u16, f32, bool, &'static str)]) {
 /// This player's last position and velocity (worked out from how far they went: the game has no command
 /// for it in the community's lists).
 static MOTION: Mutex<Option<(Instant, V3, V3)>> = Mutex::new(None);
+/// 1.1.3B65: this vehicle's rotation last frame and when, so the state can carry how fast it turns
+/// (radians a second) rather than the others guessing it from the heading, a state behind.
+static ROT_WAS: Mutex<Option<(Instant, V3)>> = Mutex::new(None);
+
+/// The rotation's change between the last two frames, in radians a second (0 when it can't be known).
+fn angular_velocity(now_rot: V3, now: Instant) -> V3 {
+    let mut was = ROT_WAS.lock().unwrap_or_else(|e| e.into_inner());
+    let v = match *was {
+        Some((t, last)) => {
+            let dt = now.duration_since(t).as_secs_f32();
+            if dt >= 0.005 && dt < 0.5 {
+                let turn = rotation_turn();
+                let d = |a: f32, b: f32| {
+                    let mut off = (b - a) % turn;
+                    if off > turn / 2.0 {
+                        off -= turn;
+                    } else if off < -turn / 2.0 {
+                        off += turn;
+                    }
+                    (off / dt).clamp(-6.0, 6.0)
+                };
+                v3(d(last.x, now_rot.x), d(last.y, now_rot.y), d(last.z, now_rot.z))
+            } else {
+                v3(0.0, 0.0, 0.0)
+            }
+        }
+        None => v3(0.0, 0.0, 0.0),
+    };
+    if v.x.is_finite() && v.y.is_finite() && v.z.is_finite() {
+        *was = Some((now, now_rot));
+    }
+    v
+}
 
 fn length(v: V3) -> f32 {
     (v.x * v.x + v.y * v.y + v.z * v.z).sqrt()
@@ -1699,6 +1751,8 @@ pub(crate) fn frame(me: Thing) {
         *motion = Some((now, at, vel));
         vel
     };
+    // 1.1.3B65: how fast this vehicle turns (0 on foot), for the others to turn it by.
+    let w = if driving { angular_velocity(rot, now) } else { v3(0.0, 0.0, 0.0) };
     let mut flags = 0;
     if yes(call(id::IS_DEAD, &with(me, &[]))) {
         flags |= proto::FLAG_DEAD;
@@ -1793,6 +1847,9 @@ pub(crate) fn frame(me: Thing) {
         pitch: rot.x,
         roll: rot.y,
         yaw: rot.z,
+        ang_vx: w.x,
+        ang_vy: w.y,
+        ang_vz: w.z,
         model: call(super::super::id::MODEL, &with(me, &[]))[0],
         vehicle: my_vehicle_model,
         seat,
@@ -2201,18 +2258,26 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
     // 1.1.3B64: their turning speed (from their heading's change) given as well as the catch-up, so a car
     // turns with them rather than only after it's off (B63 turned late, then jumped round at 45 degrees).
     let now = Instant::now();
-    let their_rate = match a.yaw_was {
-        Some((t, y)) if now.duration_since(t).as_secs_f32() >= 0.03 => {
-            let dt_yaw = now.duration_since(t).as_secs_f32();
-            let r = signed_turn(y, st.yaw, turn) * std::f32::consts::TAU / turn / dt_yaw;
-            a.yaw_rate = if r.is_finite() && dt_yaw < 0.5 { a.yaw_rate * 0.5 + r.clamp(-6.0, 6.0) * 0.5 } else { 0.0 };
-            a.yaw_was = Some((now, st.yaw));
-            a.yaw_rate
-        }
-        Some(_) => a.yaw_rate,
-        None => {
-            a.yaw_was = Some((now, st.yaw));
-            0.0
+    // 1.1.3B65: what they sent (how fast their vehicle is turning) is used as it is; the estimate below (from
+    // the heading's changes) only fills in when it's missing or too small to tell.
+    let their_rate = if st.ang_vz.is_finite() && st.ang_vz.abs() > 0.02 {
+        a.yaw_rate = st.ang_vz.clamp(-6.0, 6.0);
+        a.yaw_was = Some((now, st.yaw));
+        a.yaw_rate
+    } else {
+        match a.yaw_was {
+            Some((t, y)) if now.duration_since(t).as_secs_f32() >= 0.03 => {
+                let dt_yaw = now.duration_since(t).as_secs_f32();
+                let r = signed_turn(y, st.yaw, turn) * std::f32::consts::TAU / turn / dt_yaw;
+                a.yaw_rate = if r.is_finite() && dt_yaw < 0.5 { a.yaw_rate * 0.5 + r.clamp(-6.0, 6.0) * 0.5 } else { 0.0 };
+                a.yaw_was = Some((now, st.yaw));
+                a.yaw_rate
+            }
+            Some(_) => a.yaw_rate,
+            None => {
+                a.yaw_was = Some((now, st.yaw));
+                0.0
+            }
         }
     };
     // In the air (planes, helicopters, a jump): turned towards their tilt and heading smoothly (B63 held
