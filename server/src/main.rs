@@ -957,6 +957,8 @@ impl Server {
                 let msg = Msg::Data { from: id, scope, ent, key, value };
                 self.to_others(from, &msg)
             }
+            // A bag already carrying a number is the server's own (it only ever hears a player's as 0).
+            Msg::Data { .. } => Vec::new(),
             Msg::Ping(t) => {
                 if let Some(p) = self.players.get_mut(&from) {
                     p.last_heard = now;
