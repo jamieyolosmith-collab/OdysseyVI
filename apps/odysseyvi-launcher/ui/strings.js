@@ -4,7 +4,7 @@
 window.STR = {
   app: {
     name: "OdysseyVI",
-    version: "1.1.3B63",
+    version: "1.1.3B64",
     tagline: "Xbox Series compatibility layer · Native PC controls · Community Market",
   },
   ingame: {
@@ -219,6 +219,12 @@ window.STR = {
     title: "Multiplayer",
     lead: "Play in the same world as your friends: pick a server and press Join, and the game starts on it. Up to 32 players on each.",
     needTrainer: "Multiplayer needs the trainer: turn it on on the Trainer page.",
+    // OdysseyVI 1.1.3B64: shown before joining with traffic or pedestrians still on.
+    worldOffTitle: "Turn off traffic and pedestrians to join",
+    worldOffBody: "Multiplayer needs No traffic and No pedestrians on. The traffic, pedestrians and police you see come from the players around you instead, so everyone sees the same world.",
+    worldOffNote: "You can change them back on the Trainer page when you play on your own.",
+    worldOffYes: "Turn them off and join",
+    worldOffNo: "Cancel",
     serversCard: "Servers",
     serversTip: "Every OdysseyVI server that's on the server list, and any on your home network. The list comes from the OdysseyVI list host; each server is then asked how many are playing, which also gives the delay.",
     refresh: "Refresh",

@@ -746,6 +746,9 @@ struct Avatar {
     model: u64,
     /// 1.1.3B63: a different model they've had since when (a change of character once it stays).
     model_since: Option<(u64, Instant)>,
+    /// 1.1.3B64: their vehicle's heading last seen (and when), and how fast it turns (radians a second).
+    yaw_was: Option<(Instant, f32)>,
+    yaw_rate: f32,
     /// The vehicle made for them while they drive one, and its model.
     vehicle: Thing,
     vehicle_model: u64,
@@ -1495,9 +1498,9 @@ const SNAP_ON_FOOT: f32 = 12.0;
 /// 1.1.3B62: a walking person is only moved by hand when this far off (B61 and before: 0.75 m, which was
 /// nearly every frame, and setting a person's position every frame stops their walk being drawn: they slid
 /// along standing, "legs not moving" in every log). Closer, the walk itself is left to catch up.
-const NUDGE_ON_FOOT: f32 = 2.5;
+const NUDGE_ON_FOOT: f32 = 4.0;
 /// Further behind than this, the walk is sped up a pace (walk to run, run to sprint) to catch up.
-const CATCH_UP_ON_FOOT: f32 = 1.5;
+const CATCH_UP_ON_FOOT: f32 = 1.0;
 /// (person) -> float: how fast the person is trying to move (0 still, 1 walk, 2 run, 3 sprint).
 const MOVE_RATIO: u64 = 0x357A_EC12_7AE8_2B59;
 
@@ -1582,6 +1585,8 @@ fn learn_rotation_units(yaw: f32, heading: f32) {
 
 /// 1.1.3B63: (entity, world vector in radians a second): its turning speed.
 const ANGULAR_VELOCITY: u64 = 0x6C02_4422_F1CA_C1EA;
+/// 1.1.3B64: (entity) -> bool: off the ground.
+const IN_AIR: u64 = 0xB68D_FF49_7791_C813;
 /// (entity, relative) -> vector: its velocity.
 const SPEED_VECTOR: u64 = 0x95BE_623A_0D24_F67E;
 /// (vehicle, metres a second, bool): its speed along where it faces, wheels and all.
@@ -1900,7 +1905,8 @@ pub(crate) fn frame(me: Thing) {
             .map(|(v, m)| (position(v), m))
             .collect();
         let others: Vec<(u16, f32)> = remotes.iter().map(|(id, _, sm)| (*id, length(minus(v3(sm.x, sm.y, sm.z), at)))).collect();
-        world::frame(me, my_id, at, &others, &taken, wanted > 0, now, dt);
+        let ours: Vec<Thing> = avatars.values().flat_map(|a| [a.person, a.vehicle, a.parked]).filter(|t| exists(*t)).collect();
+        world::frame(me, my_id, at, &others, &taken, &ours, wanted > 0, now, dt);
     } else {
         world::clear();
     }
@@ -2175,10 +2181,34 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
     let cur_rot = super::super::from_cells(&call(super::super::id::ROTATION, &with(v, &[i(2)])));
     let tilt_off = angle_apart(cur_rot.x, st.pitch, turn).max(angle_apart(cur_rot.y, st.roll, turn));
     let yaw_off = signed_turn(cur_rot.z, st.yaw, turn);
-    if gap > SNAP_DRIVING || tilt_off > turn / 8.0 || yaw_off.abs() > turn / 8.0 || !yaw_off.is_finite() {
+    // 1.1.3B64: their turning speed (from their heading's change) given as well as the catch-up, so a car
+    // turns with them rather than only after it's off (B63 turned late, then jumped round at 45 degrees).
+    let now = Instant::now();
+    let their_rate = match a.yaw_was {
+        Some((t, y)) if now.duration_since(t).as_secs_f32() >= 0.03 => {
+            let dt_yaw = now.duration_since(t).as_secs_f32();
+            let r = signed_turn(y, st.yaw, turn) * std::f32::consts::TAU / turn / dt_yaw;
+            a.yaw_rate = if r.is_finite() && dt_yaw < 0.5 { a.yaw_rate * 0.5 + r.clamp(-6.0, 6.0) * 0.5 } else { 0.0 };
+            a.yaw_was = Some((now, st.yaw));
+            a.yaw_rate
+        }
+        Some(_) => a.yaw_rate,
+        None => {
+            a.yaw_was = Some((now, st.yaw));
+            0.0
+        }
+    };
+    // In the air (planes, helicopters, a jump): turned towards their tilt and heading smoothly (B63 held
+    // planes level and jumped them round when they banked).
+    let in_air = yes(call(IN_AIR, &with(v, &[])));
+    if gap > SNAP_DRIVING || !yaw_off.is_finite() {
         blend_rotation(v, st, true, dt);
+    } else if in_air {
+        blend_rotation(v, st, false, dt);
+    } else if tilt_off > turn / 8.0 || yaw_off.abs() > turn / 18.0 {
+        blend_rotation(v, st, false, dt);
     } else {
-        let [w0, w1] = cells(v3(0.0, 0.0, yaw_rate(yaw_off, turn)));
+        let [w0, w1] = cells(v3(0.0, 0.0, (their_rate + yaw_rate(yaw_off, turn)).clamp(-6.0, 6.0)));
         call(ANGULAR_VELOCITY, &with(v, &[w0, w1]));
     }
     let mut vel = drive_velocity(v3(st.vx, st.vy, st.vz), if gap > SNAP_DRIVING { V3::default() } else { off });
@@ -2282,7 +2312,16 @@ fn walk(a: &mut Avatar, player: u16, st: &State, should: V3, now: Instant, dt: f
         // 1.1.3B62: a new walk (another way or pace) at most every half second, so one isn't cut short by
         // the next before it gets going.
         let since = |ms: u64| a.steered.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(ms));
-        let turned = length(minus(aim, a.aim)) > 3.0 && since(500);
+        // 1.1.3B64: a new walk only when their way turns (25 degrees or more) or the walk nears its end; B63
+        // started one whenever the point ahead moved 3 m, every half second at a run, each a small restart
+        // (choppy). And moved by hand only when 4 m off (B63: 2.5 m, which a run often was).
+        let towards = |p: V3| {
+            let (dx, dy) = (p.x - cur.x, p.y - cur.y);
+            let l = dx.hypot(dy).max(0.01);
+            (dx / l, dy / l, l)
+        };
+        let (o, n) = (towards(a.aim), towards(aim));
+        let turned = (o.0 * n.0 + o.1 * n.1 < 0.9 || o.2 < 4.0) && since(400);
         let paced = p != a.aim_pace && since(1000);
         let stale = since(3000);
         // (1.1.3B62: no longer sent again every second while the legs weren't seen moving: each new walk starts

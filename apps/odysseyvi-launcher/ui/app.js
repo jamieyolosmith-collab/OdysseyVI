@@ -4276,6 +4276,25 @@
         toast(M.needTrainer, true);
         return;
       }
+      // OdysseyVI 1.1.3B64: multiplayer needs No traffic and No pedestrians (the shared world comes from
+      // the players), so joining with either still on asks first, with a button that turns both off.
+      if (!p.community.trainer_no_traffic || !p.community.trainer_no_people) {
+        choose({
+          iconName: "warn",
+          title: M.worldOffTitle,
+          lines: [M.worldOffBody, M.worldOffNote],
+          choices: [
+            [M.worldOffYes, true, () => {
+              p.community.trainer_no_traffic = true;
+              p.community.trainer_no_people = true;
+              changed(true, true);
+              join(address, name, password);
+            }],
+            [M.worldOffNo, false, () => {}],
+          ],
+        });
+        return;
+      }
       const label = name || address;
       p.extra_env.VICTORY_MP_SERVER = address;
       // OdysseyVI 1.1.3B59: a server's password goes to the trainer with it (none: none).

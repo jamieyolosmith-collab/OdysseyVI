@@ -1,3 +1,22 @@
+# OdysseyVI 1.1.3B64 (beta)
+
+Smoother sync. Players only (the server stays on B61).
+
+- **Running is smooth.** A new walk was started whenever the point a player runs towards moved 3 m (every
+  half second at a run), each a small restart, and they were moved by hand at 2.5 m off (often, at a run).
+  Now a new walk starts only when their way turns 25 degrees or more, or the walk nears its end; they're
+  sped up a pace when 1 m behind and only moved by hand when 4 m off. (Your B63 log: legs moving in 82 to
+  100% of frames: walking works.)
+- **Cars turn with the driver.** Their vehicle is given the driver's own turning speed as well as the
+  catch-up, so it turns as they do rather than late and then all at once.
+- **Planes and helicopters bank smoothly.** In the air, a vehicle is turned towards the pilot's tilt and
+  heading smoothly (B63 held it level and jumped it round when it banked).
+- **Police are shared.** While a player is wanted, the police after them are sent to the players near
+  them (they were left out as the game's "kept" things), so you see the fight.
+- **The log says what the shared world is doing:** every 10 s, the cars and people sent, heard and drawn.
+- **Joining asks for No traffic and No pedestrians.** The launcher says multiplayer needs both off (the
+  traffic, pedestrians and police come from the players), with a button that turns them off and joins.
+
 # OdysseyVI 1.1.3B63 (beta)
 
 Players only (the server stays on B61).

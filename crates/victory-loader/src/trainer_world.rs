@@ -74,6 +74,7 @@ struct World {
     scanned: Option<Instant>,
     sent: Option<Instant>,
     cleared: Option<Instant>,
+    logged: Option<Instant>,
 }
 
 static WORLD: Mutex<Option<World>> = Mutex::new(None);
@@ -93,6 +94,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
             scanned: None,
             sent: None,
             cleared: None,
+            logged: None,
         });
     }
     w
@@ -128,7 +130,10 @@ pub(crate) fn draw_it(t: &WorldThing, me: V3, taken: &[(V3, u64)]) -> bool {
 
 /// This player's world things: the cars and people around them the game made (not a mission's, a player's,
 /// or the trainer's), cars with their driver, people on foot.
-fn scan(me: Thing, here: V3, wanted: bool) -> (Vec<Thing>, Vec<Thing>) {
+/// 1.1.3B64: `ours`: the trainer's own made things (other players and copies of their world), never sent;
+/// other kept ("mission") things are sent while this player is wanted (the police after them can be).
+fn scan(me: Thing, here: V3, wanted: bool, ours: &[Thing]) -> (Vec<Thing>, Vec<Thing>) {
+    let sendable = |t: Thing| !ours.contains(&t) && (wanted || !yes(call(id::IS_MISSION_ENTITY, &with(t, &[]))));
     let mine = vehicle_of(me);
     let mut cars: Vec<Thing> = Vec::new();
     let mut people: Vec<Thing> = Vec::new();
@@ -139,7 +144,7 @@ fn scan(me: Thing, here: V3, wanted: bool) -> (Vec<Thing>, Vec<Thing>) {
             let reach = if ring == 0.0 { 30.0 } else { 35.0 };
             if cars.len() < MOST_SENT {
                 let v = super::super::super::thing(call(id::CLOSEST_VEHICLE, &[p0, p1, f(reach), 0, i(70)]));
-                if exists(v) && v != mine && !cars.contains(&v) && !yes(call(id::IS_MISSION_ENTITY, &with(v, &[]))) {
+                if exists(v) && v != mine && !cars.contains(&v) && sendable(v) {
                     let driver = super::super::super::thing(call(id::IN_SEAT, &with(v, &[i(-1)])));
                     if !(exists(driver) && yes(call(id::IS_A_PLAYER, &with(driver, &[])))) {
                         cars.push(v);
@@ -156,7 +161,7 @@ fn scan(me: Thing, here: V3, wanted: bool) -> (Vec<Thing>, Vec<Thing>) {
                     && !people.contains(&found)
                     && yes(call(id::IS_A_PERSON, &person))
                     && !yes(call(id::IS_A_PLAYER, &person))
-                    && !yes(call(id::IS_MISSION_ENTITY, &person))
+                    && sendable(found)
                     && !is(vehicle_of(found))
                 {
                     people.push(found);
@@ -164,8 +169,6 @@ fn scan(me: Thing, here: V3, wanted: bool) -> (Vec<Thing>, Vec<Thing>) {
             }
         }
     }
-    // (Police after a wanted player are theirs too: nothing is left out for that.)
-    let _ = wanted;
     let near = |t: &Thing| {
         let p = position(*t);
         ((p.x - here.x).powi(2) + (p.y - here.y).powi(2) + (p.z - here.z).powi(2)).sqrt() <= proto::WORLD_METRES
@@ -231,7 +234,7 @@ fn describe(w: &mut World, t: Thing, kind: u8, now: Instant) -> WorldThing {
 /// Each script frame: whether this game makes traffic here, this player's world things sent, and the copies
 /// of others' made, moved and put away. `others`: the other players (number, metres away); `taken`: where
 /// the copies of players' own vehicles are (and their models).
-pub(super) fn frame(me: Thing, my_id: u16, here: V3, others: &[(u16, f32)], taken: &[(V3, u64)], wanted: bool, now: Instant, dt: f32) {
+pub(super) fn frame(me: Thing, my_id: u16, here: V3, others: &[(u16, f32)], taken: &[(V3, u64)], ours: &[Thing], wanted: bool, now: Instant, dt: f32) {
     if my_id == 0 {
         return;
     }
@@ -253,7 +256,9 @@ pub(super) fn frame(me: Thing, my_id: u16, here: V3, others: &[(u16, f32)], take
     let anyone = others.iter().any(|(_, m)| *m <= proto::NEAR_METRES);
     if anyone && w.scanned.is_none_or(|t| now.duration_since(t) >= SCAN_EVERY) {
         w.scanned = Some(now);
-        let (cars, people) = scan(me, here, wanted);
+        let mut ours: Vec<Thing> = ours.to_vec();
+        ours.extend(w.copies.values().flat_map(|c| [c.thing, c.driver]));
+        let (cars, people) = scan(me, here, wanted, &ours);
         // Where this game makes none, what it still has near (its own leftovers) goes, every 2 s; the police
         // stay while this player is wanted.
         if !maker_now && w.cleared.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(2)) {
@@ -292,6 +297,21 @@ pub(super) fn frame(me: Thing, my_id: u16, here: V3, others: &[(u16, f32)], take
             list.push(describe(w, p, proto::WORLD_PERSON, now));
         }
         w.mine = list;
+    }
+    // 1.1.3B64: for the log, every 10 s: what this game sends and draws of the shared world.
+    if w.logged.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(10)) {
+        w.logged = Some(now);
+        let heard = SEEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, |m| m.iter().filter(|(k, (when, _))| k.0 != my_id && now.duration_since(*when) < COPY_STALE).count());
+        if anyone || heard > 0 || !w.copies.is_empty() {
+            let cars = w.mine.iter().filter(|t| t.kind == proto::WORLD_VEHICLE).count();
+            log(&format!(
+                "multiplayer: shared world: sending {cars} cars and {} people{}; {heard} of others' heard, {} drawn here, {} being made",
+                w.mine.len() - cars,
+                if wanted { " (wanted: police included)" } else { "" },
+                w.copies.len(),
+                w.making.len()
+            ));
+        }
     }
     if anyone && !w.mine.is_empty() && w.sent.is_none_or(|t| now.duration_since(t) >= SEND_EVERY) {
         w.sent = Some(now);
