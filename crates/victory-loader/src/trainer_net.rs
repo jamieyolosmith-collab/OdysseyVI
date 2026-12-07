@@ -402,13 +402,20 @@ fn take_event(e: Event) {
             sync::marker(e.from, &name, kind, v3(x, y, z));
             log(&format!("multiplayer: {name} {}", if kind == proto::PING_WAYPOINT { "shared their waypoint" } else { "pinged" }));
         }
+        // 1.1.3B65: a script's own event from their game: to this game's scripts (and the chat, until the
+        // client-side scripts are in).
+        What::Custom { kind, text } => {
+            drop(s);
+            log(&format!("multiplayer: {name} sent a script event ({kind}): {text}"));
+        }
     }
 }
 
 /// 1.1.3B59: admins' commands for this player (what, where), carried out in the game's frame.
 static ADMIN_ORDERS: Mutex<Vec<(u8, V3)>> = Mutex::new(Vec::new());
 /// 1.1.3B65: the state bags heard from the others: (player, scope, world thing id or 0, key) -> value.
-static BAGS: Mutex<std::collections::HashMap<(u16, u8, u16, String), String>> = Mutex::new(std::collections::HashMap::new());
+/// A map is made on first use: `HashMap::new` is not something a static may call.
+static BAGS: Mutex<Option<std::collections::HashMap<(u16, u8, u16, String), String>>> = Mutex::new(None);
 
 /// 1.1.3B59: the scoreboard's rows: this player first, then the others by number (number, name, delay ms,
 /// whether it's this player).
@@ -728,7 +735,8 @@ fn net_main(cfg: Config) {
                 // same way). Applied by the scripts and the scoreboard, not the world.
                 Msg::Data { from, scope, ent, key, value } => {
                     if from != 0 {
-                        BAGS.lock().unwrap_or_else(|e| e.into_inner()).insert((from, scope, ent, key), value);
+                        let mut bags = BAGS.lock().unwrap_or_else(|e| e.into_inner());
+                        bags.get_or_insert_with(std::collections::HashMap::new).insert((from, scope, ent, key), value);
                     }
                 }
                 Msg::Hello { .. }
