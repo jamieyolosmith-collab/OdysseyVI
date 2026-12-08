@@ -1391,8 +1391,19 @@ pub fn install_update(url: &str, version: &str) -> R<()> {
     download(url, &zip)?;
     unpack(&zip, &stage.join("new"))?;
     let _ = std::fs::remove_file(&zip);
-    let root =
-        release_root(&stage.join("new")).ok_or("The download doesn't contain OdysseyVI.exe.")?;
+    let root = release_root(&stage.join("new")).ok_or_else(|| {
+        // 1.1.3B68: say what was actually unpacked. A zip whose entries are separated with backslashes
+        // unpacks as one oddly named file instead of folders, and that is the usual reason.
+        let unpacked: Vec<String> = std::fs::read_dir(stage.join("new"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .take(4)
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        let saw = if unpacked.is_empty() { "nothing".to_string() } else { unpacked.join(", ") };
+        format!("The download doesn't contain OdysseyVI.exe (it unpacked as: {saw}).")
+    })?;
     swap_in(&root, version, true)
 }
 
