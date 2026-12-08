@@ -94,13 +94,7 @@ fn fresh_key() -> [u8; 16] {
 
 /// The server's address with its port (the default one if none is given).
 pub(crate) fn with_port(server: &str) -> String {
-    let s = server.trim();
-    // An IPv6 address in brackets, or a name or IPv4 address with a port, is taken as it is.
-    if s.starts_with('[') || s.rsplit_once(':').is_some_and(|(_, p)| p.parse::<u16>().is_ok()) {
-        s.to_string()
-    } else {
-        format!("{s}:{}", proto::PORT)
-    }
+    proto::endpoint(server)
 }
 
 fn config() -> Option<Config> {
@@ -349,6 +343,12 @@ fn take_event(e: Event) {
         // 1.1.3B58: from the server itself (its admins on OdzAdmin): an announcement, a message to this
         // player, a warning or the message of the day, in the chat.
         drop(s);
+        if let What::Ping { kind: proto::PING_WAYPOINT, x, y, z } = e.what {
+            if [x, y, z].iter().all(|n| n.is_finite()) {
+                sync::marker(0, "Race finish", proto::PING_WAYPOINT, v3(x, y, z));
+            }
+            return;
+        }
         if let What::Chat(text) = e.what {
             let mut last = SERVER_SAID.lock().unwrap_or_else(|e| e.into_inner());
             if e.n <= *last && *last - e.n < 1000 {
@@ -571,17 +571,8 @@ pub(crate) fn where_is(player: u16) -> Option<V3> {
 }
 
 fn net_main(cfg: Config) {
-    let socket = match UdpSocket::bind("0.0.0.0:0") {
-        Ok(s) => s,
-        Err(e) => {
-            log(&format!("multiplayer: no socket: {e}"));
-            shared().status = Status::Refused("no network socket".into());
-            return;
-        }
-    };
-    let _ = socket.set_read_timeout(Some(Duration::from_millis(20)));
     let start = Instant::now();
-    let mut server: Option<SocketAddr> = None;
+    let mut server: Option<(SocketAddr, UdpSocket)> = None;
     let mut joined = false;
     // 1.1.3B58: kicked or banned: no joining again until this player reconnects.
     let mut put_out = false;
@@ -601,8 +592,8 @@ fn net_main(cfg: Config) {
             voice::set_on(joined);
         }
         if RECONNECT.swap(false, Ordering::Relaxed) {
-            if let Some(at) = server {
-                let _ = socket.send_to(&Msg::Bye.encode(), at);
+            if let Some((at, socket)) = &server {
+                let _ = socket.send_to(&Msg::Bye.encode(), *at);
             }
             joined = false;
             put_out = false;
@@ -613,9 +604,16 @@ fn net_main(cfg: Config) {
         }
         // The address, looked up again until it's found (a name may not resolve at first).
         if server.is_none() && now >= wait_until {
-            // IPv4 only: the socket is an IPv4 one.
-            match cfg.server.to_socket_addrs().ok().and_then(|mut all| all.find(SocketAddr::is_ipv4)) {
-                Some(at) => server = Some(at),
+            // Preserve IPv4 preference for existing hosts and allow IPv6-only endpoints.
+            let mut addresses: Vec<_> = cfg.server.to_socket_addrs().into_iter().flatten().collect();
+            addresses.sort_by_key(SocketAddr::is_ipv6);
+            match addresses.into_iter().find_map(|at| {
+                let bind = if at.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" };
+                let socket = UdpSocket::bind(bind).ok()?;
+                socket.set_read_timeout(Some(Duration::from_millis(20))).ok()?;
+                Some((at, socket))
+            }) {
+                Some(peer) => server = Some(peer),
                 None => {
                     log(&format!("multiplayer: {} not found; trying again in 5 s", cfg.server));
                     shared().status = Status::Refused(format!("{} not found", cfg.server));
@@ -623,10 +621,11 @@ fn net_main(cfg: Config) {
                 }
             }
         }
-        let Some(at) = server else {
+        let Some((at, socket)) = &server else {
             std::thread::sleep(Duration::from_millis(100));
             continue;
         };
+        let at = *at;
         if !joined && !put_out && now >= wait_until && last_hello.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1)) {
             last_hello = Some(now);
             let hello = Msg::Hello { name: cfg.name.clone(), game: 0, key: cfg.key, password: cfg.password.clone() };
@@ -1428,6 +1427,15 @@ pub(crate) fn flip_show_names() -> bool {
 /// Names further away than this aren't shown.
 const NAMES_WITHIN: f32 = 400.0;
 
+/// Horizontal bearing relative to the camera. Keep labels inset so their text fits the overlay.
+fn compass_edge(dx: f32, dy: f32, forward: V3) -> Option<(f32, f32)> {
+    let right = dx * forward.y - dy * forward.x;
+    let ahead = dx * forward.x + dy * forward.y;
+    let scale = right.abs().max(ahead.abs());
+    if !scale.is_finite() || scale < 0.001 { return None; }
+    Some((0.5 + 0.35 * right / scale, 0.5 - 0.38 * ahead / scale))
+}
+
 /// Where a place in the world is on the screen (0 to 1 across and down), if it's on it.
 fn on_screen(at: V3) -> Option<(f32, f32)> {
     #[repr(C, align(16))]
@@ -2189,6 +2197,7 @@ pub(crate) fn frame(me: Thing) {
     if show_names() {
         let states: HashMap<u16, State> = shared().remotes.iter().filter_map(|(id, r)| r.state.map(|s| (*id, s))).collect();
         let mut tags: Vec<(f32, victory_core::menu::Tag)> = Vec::new();
+        let mut camera_forward = None;
         for (id, a) in avatars.iter() {
             if !exists(a.person) || a.invisible || a.waiting {
                 continue;
@@ -2209,6 +2218,15 @@ pub(crate) fn frame(me: Thing) {
                     text += "  (talking)";
                 }
                 tags.push((metres, victory_core::menu::Tag { text, x, y }));
+            } else {
+                let forward = camera_forward.get_or_insert_with(|| {
+                    let rot = super::super::from_cells(&call(CAM_ROT, &[i(2)]));
+                    camera_way(v3(0.0, 0.0, rot.z), camera_degrees())
+                });
+                if let Some((x, y)) = compass_edge(body.x - at.x, body.y - at.y, *forward) {
+                    let name = names.get(id).map_or("Player", String::as_str);
+                    tags.push((metres, victory_core::menu::Tag { text: format!("{name}  {metres:.0} m"), x, y }));
+                }
             }
         }
         // 1.1.3B55: pings and shared waypoints over their spots.
@@ -2635,6 +2653,16 @@ pub(crate) fn make_avatar_vehicle(player: u16) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn friend_compass_rotates_with_the_camera() {
+        let north = super::v3(0.0, 1.0, 0.0);
+        let east = super::v3(1.0, 0.0, 0.0);
+        assert!(super::compass_edge(10.0, 0.0, north).unwrap().0 > 0.8);
+        assert!(super::compass_edge(10.0, 0.0, east).unwrap().1 < 0.2);
+        assert!(super::compass_edge(-10.0, 0.0, east).unwrap().1 > 0.8);
+        assert!(super::compass_edge(0.0, 0.0, north).is_none());
+    }
+
     use super::*;
 
     #[test]

@@ -24,6 +24,7 @@ mod proto;
 
 // 1.1.3B58: OdzAdmin, the web admin panel.
 mod admin;
+mod race;
 
 // 1.1.3B61: server scripts (the resources folder).
 mod scripts;
@@ -75,6 +76,7 @@ struct Player {
     name: String,
     last_heard: Instant,
     last_seq: u32,
+    race_waypoint: Option<([f32; 3], Instant)>,
     /// The last of their events written in the window (each comes three times; 1.1.3B51).
     last_event: u32,
     /// 1.1.3B57: where they last were; their vehicle's model and seat, since when; when each other player's
@@ -110,6 +112,7 @@ impl Player {
             name,
             last_heard: now,
             last_seq: 0,
+            race_waypoint: None,
             last_event: 0,
             at: None,
             vehicle: 0,
@@ -169,6 +172,7 @@ fn apart(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// Every player, and (on the list host) every server that has said it's there: what the server knows.
 #[derive(Debug)]
 struct Server {
+    race: Option<race::Race>,
     name: String,
     port: u16,
     players: HashMap<SocketAddr, Player>,
@@ -221,6 +225,7 @@ impl Server {
             port,
             players: HashMap::new(),
             next_id: 1,
+            race: None,
             last_roster: now,
             listed: HashMap::new(),
             private: false,
@@ -403,6 +408,7 @@ impl Server {
 
     /// 1.1.3B59: a player leaving, kept in the player list (their time played).
     fn gone(&mut self, p: &Player, now: Instant) {
+        self.leave_race(p.id);
         let leave = format!("{{\"event\":\"leave\",{}}}", Self::player_json(p));
         self.script_event(None, leave);
         if let Some(k) = self.known.get_mut(&p.license) {
@@ -847,6 +853,9 @@ impl Server {
                 }
                 let (id, since) = (p.id, p.seat_since);
                 let mut out = early;
+                if self.race_finish(&state, now) {
+                    out.extend(self.server_chat(None, &format!("{name_now} won the street race!")));
+                }
                 // 1.1.3B57: two in one seat of one vehicle: the later one is told to move (every 2 s while so).
                 if seat != -2 {
                     let first = self
@@ -900,6 +909,10 @@ impl Server {
                         What::Custom { .. } => {}
                     }
                 }
+                if fresh && let What::Ping { kind: proto::PING_WAYPOINT, x, y, z } = e.what {
+                    let at = [x, y, z];
+                    if at.iter().all(|v| v.is_finite()) { p.race_waypoint = Some((at, now)); }
+                }
                 let (id, name, license) = (p.id, p.name.clone(), p.license.clone());
                 // 1.1.3B61: chat for the scripts; a command one of them took (/name …) goes to it alone.
                 if let What::Chat(text) = &e.what {
@@ -912,6 +925,9 @@ impl Server {
                                 self.script_event(Some(&script), line);
                             }
                             return Vec::new();
+                        }
+                        if cmd.eq_ignore_ascii_case("race") {
+                            return if fresh { self.race_command(from, args, now) } else { Vec::new() };
                         }
                     }
                     if fresh {
@@ -1091,6 +1107,10 @@ impl Server {
             return out;
         }
         self.last_roster = now;
+        if self.race.as_ref().is_some_and(|r| now >= r.expires) {
+            self.race = None;
+            out.extend(self.server_chat(None, "The street race expired."));
+        }
         // 1.1.3B57: who was last sent whom, only for players still here.
         let ids: Vec<u16> = self.players.values().map(|p| p.id).collect();
         for p in self.players.values_mut() {
@@ -1325,6 +1345,66 @@ mod tests {
 
     fn server(now: Instant) -> Server {
         Server::new("Test server", 7788, now)
+    }
+
+    #[test]
+    fn manually_added_ipv6_server_answers_discovery_and_join() {
+        use std::net::{Ipv6Addr, SocketAddrV6};
+        assert_eq!(proto::endpoint("::1"), "[::1]:7788");
+        assert_eq!(proto::endpoint("[::1]"), "[::1]:7788");
+        let listener = UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let peer = std::thread::spawn(move || {
+            let mut server = server(Instant::now());
+            let mut buf = [0u8; 2048];
+            for _ in 0..2 {
+                let (n, from) = listener.recv_from(&mut buf).unwrap();
+                let req = Msg::decode(&buf[..n]).unwrap();
+                for (to, reply) in server.handle(from, req, Instant::now()) {
+                    listener.send_to(&reply.encode(), to).unwrap();
+                }
+            }
+        });
+        let found = mp_find::find(&mp_find::Search { list_host: None, lan_port: None,
+            extra: vec![addr.to_string()], wait: Duration::from_millis(200) });
+        assert!(found.iter().any(|f| f.address == addr.to_string() && f.lan));
+        let client = UdpSocket::bind(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        client.send_to(&hello("IPv6 player").encode(), addr).unwrap();
+        let mut buf = [0u8; 2048];
+        let (n, _) = client.recv_from(&mut buf).unwrap();
+        assert!(matches!(Msg::decode(&buf[..n]), Some(Msg::Welcome { .. })));
+        peer.join().unwrap();
+    }
+
+    #[test]
+    fn street_race_uses_shared_waypoint_and_only_an_entered_driver_can_win() {
+        let now = Instant::now();
+        let mut s = server(now);
+        for n in 1..=3 { s.handle(addr(n), hello(&format!("Driver{n}")), now); }
+        let command = |n, args: &str| Msg::Event(Event { n, from: 0, what: What::Chat(format!("/race {args}")) });
+        let position = |seq, x, seat| Msg::State(State { seq, x, vehicle: 1, seat, ..State::default() });
+        s.handle(addr(1), command(1, "create"), now);
+        assert!(s.race.is_none());
+        s.handle(addr(1), Msg::Event(Event { n: 2, from: 0, what: What::Ping { kind: proto::PING_WAYPOINT, x: 500.0, y: 0.0, z: 0.0 } }), now);
+        s.handle(addr(1), command(3, "create"), now);
+        s.handle(addr(2), command(1, "join"), now);
+        s.handle(addr(1), position(1, 0.0, -1), now);
+        s.handle(addr(2), position(1, 5.0, -1), now);
+        assert!(!s.handle(addr(2), command(2, "start"), now).iter().any(|(_, m)| matches!(m, Msg::Relay(Event { what: What::Ping { .. }, .. }))));
+        let start = s.handle(addr(1), command(4, "start"), now);
+        assert_eq!(start.iter().filter(|(_, m)| matches!(m, Msg::Relay(Event { what: What::Ping { .. }, .. }))).count(), 2);
+        assert!(s.handle(addr(1), command(4, "start"), now).is_empty());
+        s.handle(addr(3), position(1, 500.0, -1), now);
+        s.handle(addr(2), position(2, 500.0, 0), now);
+        assert!(s.race.is_some());
+        let won = s.handle(addr(2), position(3, 490.0, -1), now);
+        assert!(won.iter().any(|(_, m)| matches!(m, Msg::Relay(Event { what: What::Chat(t), .. }) if t.contains("Driver2 won"))));
+        assert!(s.race.is_none());
+        s.handle(addr(1), command(5, "create"), now);
+        s.handle(addr(1), Msg::Bye, now);
+        assert!(s.race.is_none());
     }
 
     #[test]

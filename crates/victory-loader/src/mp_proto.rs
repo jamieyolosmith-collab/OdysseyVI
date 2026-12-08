@@ -74,6 +74,15 @@ pub const FAR_EVERY_MS: u64 = 500;
 pub const SAME_SEAT_METRES: f32 = 1.5;
 /// The server's port unless set otherwise.
 pub const PORT: u16 = 7788;
+
+/// Format a manual server address for UDP. IPv6 ports require brackets.
+pub fn endpoint(text: &str) -> String {
+    let value = text.trim();
+    if value.parse::<std::net::SocketAddr>().is_ok() { return value.into(); }
+    let literal = value.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(value);
+    if let Ok(ip) = literal.parse::<std::net::Ipv6Addr>() { return format!("[{ip}]:{PORT}"); }
+    if value.contains(':') { value.into() } else { format!("{value}:{PORT}") }
+}
 /// The most players on one server.
 pub const MAX_PLAYERS: usize = 32;
 /// Where every server tells the server list about itself, and where the launcher asks for it (the

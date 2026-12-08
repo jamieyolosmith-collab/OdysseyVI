@@ -1,3 +1,10 @@
+# OdysseyVI 1.1.3B69 (beta)
+
+- Direct IPv6: add a private server by IPv6 address, see its name and ping, and join it from the launcher.
+- Multiplayer street races: share a map waypoint, type `/race create`, have friends type `/race join`, then line up in vehicles and type `/race start`. The server announces the first entered driver to reach the finish. The organiser can cancel, and entrants can leave.
+- When player names are enabled, nearby off-screen friends appear at the edge of the HUD with their name and distance. The marker moves as the camera turns.
+- Races require the B69 server. Compass markers require the B69 trainer. Both use the existing multiplayer protocol.
+
 # OdysseyVI 1.1.3B68 (beta)
 
 - The launcher displays and checks the packaged release version, including when it checks for a trainer update.

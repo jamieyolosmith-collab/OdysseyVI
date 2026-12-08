@@ -6,6 +6,16 @@ really are.
 
 It only links OdysseyVI players to a server you run. The game's own online services are never used.
 
+## Direct IPv6 connections (B69)
+
+In Multiplayer, add a server as `[IPv6-address]:port` or enter a bare IPv6 address for the default UDP port 7788. For a local test run `odysseyvi-server --bind ::1 --private --no-admin`, then add `[::1]:7788`. To host on an IPv6 interface use `--bind` with its address. Manually added IPv6 servers support discovery, ping and direct joins. The public directory and LAN broadcast still use IPv4. Internet play requires a reachable host and a firewall that permits the gameplay port.
+
+## Street races and finding friends (B69)
+
+Share your finish line with **Multiplayer → Share my map waypoint** and enter `/race create` in chat. Other drivers enter `/race join`. Gather within 40 m of the organiser, at least 100 m from the finish. The organiser enters `/race start`. The first entered driver within 15 horizontal metres of the waypoint wins. Type `/race finish` to refresh the finish marker. Use `/race leave` to withdraw or `/race cancel` as organiser. A lobby or running race expires after ten minutes. Leaving as organiser ends the race.
+
+With **Names over players** enabled, nearby off-screen players show a camera-relative name and distance at the screen edge. Top is ahead, bottom is behind. The same 400 m range and visibility rules apply as for overhead names.
+
 ## How it fits together
 
 ```text
