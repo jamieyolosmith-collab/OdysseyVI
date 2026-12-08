@@ -2286,6 +2286,7 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Jump", act(script::Act::Jump));
             add("Fix the tyres", act(script::Act::FixTyres));
             add("Flip upright", act(script::Act::Flip));
+            add("Livery", act(script::Act::LiveryNext));
             add("Open all doors", act(script::Act::DoorsOpen));
             add("Shut all doors", act(script::Act::DoorsShut));
             add("Lock the doors", act(script::Act::Lock));

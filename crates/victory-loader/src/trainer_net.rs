@@ -440,6 +440,29 @@ fn bag_of(player: u16, key: &str) -> Option<String> {
     bags.as_ref()?.get(&(player, proto::DATA_PLAYER, 0, key.to_string())).cloned()
 }
 
+/// 1.1.3B67: the livery last put on each player's vehicle here (the vehicle it was put on, and the livery).
+static LOOK_APPLIED: Mutex<Option<std::collections::HashMap<u16, (Thing, i32)>>> = Mutex::new(None);
+
+/// 1.1.3B67: another player's chosen livery put on their vehicle here, once for each change.
+fn apply_looks(avatars: &HashMap<u16, Avatar>) {
+    let mut applied = LOOK_APPLIED.lock().unwrap_or_else(|e| e.into_inner());
+    let applied = applied.get_or_insert_with(std::collections::HashMap::new);
+    for (id, a) in avatars.iter() {
+        let vehicle = a.vehicle;
+        if !exists(vehicle) {
+            continue;
+        }
+        let Some(value) = bag_of(*id, appearance::LOOK_KEY) else { continue };
+        let Some(livery) = appearance::decode_look(&value).livery else { continue };
+        if applied.get(id).is_some_and(|(v, l)| *v == vehicle && *l == livery) {
+            continue;
+        }
+        if yes(call(appearance::id::SET_VEHICLE_LIVERY, &with(vehicle, &[i(livery)]))) {
+            applied.insert(*id, (vehicle, livery));
+        }
+    }
+}
+
 /// 1.1.3B66: how many pieces another player says they're wearing.
 fn worn_count(player: u16) -> Option<usize> {
     let n = appearance::decode(&bag_of(player, appearance::BAG_KEY)?).len();
@@ -2014,6 +2037,8 @@ pub(crate) fn frame(me: Thing) {
     sync::take_hits(me, &avatars);
     // 1.1.3B61: their grenades, molotovs and rockets, thrown or fired here.
     sync::throw_others(&avatars);
+    // 1.1.3B67: another player's chosen livery, put on their vehicle here.
+    apply_looks(&avatars);
     // The vehicles other players drive here (a passenger rides in their driver's).
     let driven: Vec<(Thing, u64)> = avatars.values().filter(|a| exists(a.vehicle)).map(|a| (a.vehicle, a.vehicle_model)).collect();
     // 1.1.3B56: where each driver is (the others and this player), so a passenger waits for their driver's

@@ -408,6 +408,8 @@ pub(super) enum Act {
     Jump,
     FixTyres,
     Flip,
+    /// OdysseyVI 1.1.3B67: the next livery on the vehicle the player is in, told to the room.
+    LiveryNext,
     DoorsOpen,
     DoorsShut,
     Lock,
@@ -864,6 +866,16 @@ fn frame_work() {
     spawn::run_jobs();
 }
 
+/// 1.1.3B67: the livery the player has picked (0 to 15, round again), since the game has no reading of one.
+static LIVERY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+fn next_livery() -> i32 {
+    use std::sync::atomic::Ordering;
+    let n = (LIVERY.load(Ordering::Relaxed) + 1).rem_euclid(16);
+    LIVERY.store(n, Ordering::Relaxed);
+    n
+}
+
 fn run(act: Act, me: Thing, w: &mut Work) -> String {
     let in_vehicle = || {
         let v = vehicle_of(me);
@@ -943,12 +955,22 @@ fn run(act: Act, me: Thing, w: &mut Work) -> String {
             launch(me, 0.0, 25.0);
             String::new()
         }
-        Act::Repair | Act::Boost | Act::Stop | Act::Jump | Act::FixTyres | Act::Flip => {
+        Act::Repair | Act::Boost | Act::Stop | Act::Jump | Act::FixTyres | Act::Flip | Act::LiveryNext => {
             let Some(v) = in_vehicle() else { return NO_VEHICLE.into() };
             match act {
                 Act::Repair => {
                     repair(v);
                     "Vehicle repaired and cleaned".into()
+                }
+                Act::LiveryNext => {
+                    // 1.1.3B67: the livery picked here, put on the car and told to the room. There's no
+                    // reading of a vehicle's own livery, so this is the player's choice, not a mirror of one.
+                    let n = next_livery();
+                    if !yes(call(spawn::net::appearance::id::SET_VEHICLE_LIVERY, &with(v, &[i(n)]))) {
+                        return "The game didn't take a livery".into();
+                    }
+                    spawn::net::send_bag(spawn::net::appearance::LOOK_KEY, &spawn::net::appearance::encode_look(Some(n), None));
+                    format!("Livery {n}")
                 }
                 Act::Boost => {
                     let speed = float(call(id::SPEED, &with(v, &[]))) + 15.0;

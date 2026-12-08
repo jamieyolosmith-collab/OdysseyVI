@@ -116,6 +116,38 @@ pub(crate) fn fits(items: &[u32]) -> bool {
     items.len() <= MAX_PIECES && encode(items).len() <= BAG_MAX
 }
 
+/// 1.1.3B67: the state bag a player's chosen vehicle look travels in.
+pub(crate) const LOOK_KEY: &str = "look";
+
+/// A look as a bag value: `livery=3 extras=5`, either left out when it wasn't said.
+pub(crate) fn encode_look(livery: Option<i32>, extras: Option<u16>) -> String {
+    let mut out = String::new();
+    if let Some(l) = livery {
+        out += &format!("livery={l}");
+    }
+    if let Some(e) = extras {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out += &format!("extras={e}");
+    }
+    out
+}
+
+/// The look in a bag value, as [`encode_look`] wrote it; nothing known when it isn't one.
+pub(crate) fn decode_look(text: &str) -> VehicleLook {
+    let mut look = VehicleLook::default();
+    for part in text.split_whitespace() {
+        if let Some(n) = part.strip_prefix("livery=").and_then(|n| n.parse::<i32>().ok()) {
+            look.livery = Some(n.clamp(-1, 63));
+        } else if let Some(n) = part.strip_prefix("extras=").and_then(|n| n.parse::<u16>().ok()) {
+            look.extras = n;
+            look.extras_known = true;
+        }
+    }
+    look
+}
+
 /// What was last heard of a player's vehicle's appearance. `livery` and `extras` of `None` are "not said", which
 /// is not the same as the game's own "none" (0), so a player who never shared one is left alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -176,6 +208,17 @@ mod tests {
         let text = encode(&[u32::MAX, 0, 0xDEAD_BEEF]);
         assert!(text.chars().all(|c| c.is_ascii_graphic()));
         assert!(text.len() <= BAG_MAX);
+    }
+
+    #[test]
+    fn a_look_goes_and_comes_back_the_same() {
+        let look = VehicleLook { livery: Some(7), extras: 0b1010, extras_known: true };
+        let back = decode_look(&encode_look(look.livery, Some(look.extras)));
+        assert_eq!(back.livery, look.livery);
+        assert_eq!(back.extras, look.extras);
+        assert_eq!(decode_look(""), VehicleLook::default());
+        assert_eq!(decode_look("nonsense").livery, None);
+        assert_eq!(decode_look("livery=99").livery, Some(63));
     }
 
     #[test]
