@@ -4500,6 +4500,7 @@
   }
 
   async function init() {
+    S.app.version = await invoke("release_version");
     $("#brand-name").replaceChildren(S.app.name, h("span", { class: "brand-ver" }, S.app.version));
     document.title = `${S.app.name} ${S.app.version}`;
     $("#brand-tag").textContent = S.app.tagline;

@@ -1036,7 +1036,13 @@ fn lossless_start() -> R<()> {
 
 /// OdysseyVI: this build's name, for the update check.
 /// Release tags such as "OdysseyVI-2" are newer than this.
-const BUILD_NAME: &str = "OdysseyVI 1.1.3B64";
+const RELEASE_VERSION: &str = env!("ODYSSEY_RELEASE_VERSION");
+const BUILD_NAME: &str = concat!("OdysseyVI ", env!("ODYSSEY_RELEASE_VERSION"));
+
+#[tauri::command]
+fn release_version() -> &'static str {
+    RELEASE_VERSION
+}
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)
@@ -1349,7 +1355,7 @@ fn open_folder(path: String) -> R<()> {
 #[tauri::command]
 fn trainer_info(app: State<App>) -> R<serde_json::Value> {
     let path = app.victory()?.with_file_name("victory-trainer.exe");
-    let version = BUILD_NAME.strip_prefix("OdysseyVI ").unwrap_or(BUILD_NAME);
+    let version = RELEASE_VERSION;
     let mine = std::fs::read_to_string(path.with_extension("version")).unwrap_or_default();
     Ok(serde_json::json!({
         "installed": path.is_file(),
@@ -1362,7 +1368,7 @@ fn trainer_info(app: State<App>) -> R<serde_json::Value> {
 /// missing or from another build. A failed download leaves the one there (if any) in use.
 fn trainer_fresh(victory: &Path) {
     let path = victory.with_file_name("victory-trainer.exe");
-    let version = BUILD_NAME.strip_prefix("OdysseyVI ").unwrap_or(BUILD_NAME);
+    let version = RELEASE_VERSION;
     let mine = std::fs::read_to_string(path.with_extension("version")).unwrap_or_default();
     if path.is_file() && mine.trim() == version {
         return;
@@ -1374,7 +1380,7 @@ fn trainer_fresh(victory: &Path) {
 #[tauri::command]
 async fn trainer_download(app: State<'_, App>) -> R<()> {
     let path = app.victory()?.with_file_name("victory-trainer.exe");
-    let version = BUILD_NAME.strip_prefix("OdysseyVI ").unwrap_or(BUILD_NAME).to_string();
+    let version = RELEASE_VERSION.to_string();
     tauri::async_runtime::spawn_blocking(move || market::download_trainer(&version, &path))
         .await
         .map_err(|e| e.to_string())?
@@ -1500,6 +1506,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            release_version,
             mp_servers,
             game_files,
             trainer_info,

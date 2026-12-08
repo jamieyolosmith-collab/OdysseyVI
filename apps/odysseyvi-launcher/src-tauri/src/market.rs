@@ -1404,6 +1404,11 @@ pub fn install_update(url: &str, version: &str) -> R<()> {
         let saw = if unpacked.is_empty() { "nothing".to_string() } else { unpacked.join(", ") };
         format!("The download doesn't contain OdysseyVI.exe (it unpacked as: {saw}).")
     })?;
+    if let Some(packaged) = version_in(&root) {
+        if version_of(&packaged) != version_of(version) {
+            return Err(format!("Selected {version}, but the downloaded package contains {packaged}."));
+        }
+    }
     swap_in(&root, version, true)
 }
 
