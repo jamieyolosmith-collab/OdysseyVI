@@ -27,6 +27,10 @@ const ASSETS: &[(&str, &str)] = &[
 ];
 
 fn main() {
+    println!("cargo:rerun-if-changed=../../../VERSION.txt");
+    let version = include_str!("../../../VERSION.txt").trim();
+    assert!(!version.is_empty(), "VERSION.txt must contain the release version");
+    println!("cargo:rustc-env=ODYSSEY_RELEASE_VERSION={version}");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=VERTEX_LAUNCHER_ASSETS");
     engine_switches();

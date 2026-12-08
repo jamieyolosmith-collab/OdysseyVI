@@ -1,3 +1,9 @@
+# OdysseyVI 1.1.3B68 (beta)
+
+- The launcher displays and checks the packaged release version, including when it checks for a trainer update.
+- The Windows release includes the matching trainer. Existing installations receive it when updating to B68.
+- The updater checks the version marker when present before replacing an installation.
+
 # OdysseyVI 1.1.3B64 (beta)
 
 Smoother sync. Players only (the server stays on B61).

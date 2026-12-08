@@ -3,8 +3,10 @@ rem OdysseyVI release build. Builds once on this PC and makes OdysseyVI-<version
 rem a ready-to-run program anyone can unzip and start (no Rust needed on their PC).
 rem The engine is built for any AVX2 CPU (Intel 2013+, AMD Ryzen), not just this one.
 setlocal
-set "VERSION=1.1.3B67"
 cd /d "%~dp0"
+set "VERSION="
+set /p VERSION=<VERSION.txt
+if not defined VERSION goto :fail
 
 if not exist Cargo.toml (
   echo This needs the whole OdysseyVI source folder. Extract the zip first ^(right-click it ^> Extract All^)
@@ -61,17 +63,17 @@ echo Building the diagnostics engine (for performance timelines) ...
 cargo build --locked --profile %PROFILE% -p victory --features diagnostics --target-dir target\hud
 if errorlevel 1 (
   echo WARNING: no diagnostics engine in this build: timelines can't be recorded.
-  goto :nohud
+  goto :build_trainer
 )
 copy /y target\hud\%OUTDIR%\victory.exe dist\OdysseyVI\bin\victory-hud.exe >nul
-rem OdysseyVI 1.1.3B42: the trainer engine (trainer keys, script hook), a download of its own.
+:build_trainer
+rem Ship the matching trainer in the default release and as a standalone asset.
 echo Building the trainer engine ...
 cargo build --locked --profile %PROFILE% -p victory --features trainer --target-dir target\trainer
-if errorlevel 1 (
-  echo WARNING: no trainer engine in this build.
-  goto :nohud
-)
-copy /y target\trainer\%OUTDIR%\victory.exe victory-trainer.exe >nul
+if errorlevel 1 goto :fail
+copy /y target\trainer\%OUTDIR%\victory.exe victory-trainer.exe >nul || goto :fail
+copy /y victory-trainer.exe dist\OdysseyVI\bin\victory-trainer.exe >nul || goto :fail
+copy /y VERSION.txt dist\OdysseyVI\bin\victory-trainer.version >nul || goto :fail
 :nohud
 ver >nul
 copy /y apps\odysseyvi-launcher\src-tauri\target\release\odysseyvi-launcher.exe dist\OdysseyVI\OdysseyVI.exe >nul
@@ -81,7 +83,7 @@ mkdir dist\OdysseyVI\installer
 copy /y installer\Install.ps1 dist\OdysseyVI\installer\ >nul
 copy /y installer\Uninstall.ps1 dist\OdysseyVI\installer\ >nul
 copy /y installer\Install.cmd dist\OdysseyVI\Install.cmd >nul
-echo %VERSION%> dist\OdysseyVI\bin\version.txt
+copy /y VERSION.txt dist\OdysseyVI\bin\version.txt >nul || goto :fail
 echo %PROFILE% %FEATURES%> dist\OdysseyVI\bin\build.txt
 
 rem Windows 10's own Direct3D 12 stops at shader model 6.5 and the engine's shaders are 6.6:
@@ -120,7 +122,6 @@ rem 1.1.3B68: the zip is written by tar.exe, which separates entries with a forw
 rem format requires. PowerShell's Compress-Archive writes them with a backslash, which the launcher's own
 rem unpacking can leave as one oddly named file rather than folders, so the update copies nothing in.
 tar.exe -a -c -f "OdysseyVI-%VERSION%.zip" -C dist OdysseyVI
-if errorlevel 1 powershell -NoProfile -Command "Compress-Archive -Path 'dist\OdysseyVI' -DestinationPath 'OdysseyVI-%VERSION%.zip' -Force"
 if errorlevel 1 goto :fail
 
 echo.
