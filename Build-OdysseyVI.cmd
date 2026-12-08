@@ -116,7 +116,11 @@ copy /y server\target\release\odysseyvi-server.exe odysseyvi-server.exe >nul
 echo.
 echo === 4/4  Zip ===
 if exist OdysseyVI-%VERSION%.zip del /q OdysseyVI-%VERSION%.zip
-powershell -NoProfile -Command "Compress-Archive -Path 'dist\OdysseyVI' -DestinationPath 'OdysseyVI-%VERSION%.zip' -Force"
+rem 1.1.3B68: the zip is written by tar.exe, which separates entries with a forward slash as the zip
+rem format requires. PowerShell's Compress-Archive writes them with a backslash, which the launcher's own
+rem unpacking can leave as one oddly named file rather than folders, so the update copies nothing in.
+tar.exe -a -c -f "OdysseyVI-%VERSION%.zip" -C dist OdysseyVI
+if errorlevel 1 powershell -NoProfile -Command "Compress-Archive -Path 'dist\OdysseyVI' -DestinationPath 'OdysseyVI-%VERSION%.zip' -Force"
 if errorlevel 1 goto :fail
 
 echo.
