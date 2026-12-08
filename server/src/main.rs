@@ -98,6 +98,9 @@ struct Player {
     /// 1.1.3B61: their voice's pieces this second, and since when.
     voice_since: Instant,
     voice_count: u16,
+    /// 1.1.3B65: their state bags (scope, a world thing's id or 0, key) -> value: kept here so the others
+    /// and the scripts see them, and a player joining gets what is already set.
+    bags: HashMap<(u8, u16, String), String>,
 }
 
 impl Player {
@@ -123,9 +126,13 @@ impl Player {
             was: None,
             voice_since: now,
             voice_count: 0,
+            bags: HashMap::new(),
         }
     }
 }
+
+/// 1.1.3B65: the most state bags one player keeps (each at most [`proto::DATA_MAX`] bytes both ways).
+const BAGS_PER_PLAYER: usize = 64;
 
 /// A date and time (UTC) from seconds since 1970: "2026-12-08 13:05 UTC".
 fn date(unix: u64) -> String {
@@ -240,6 +247,24 @@ impl Server {
         }
     }
 
+    /// 1.1.3B65: a script's bag on player `id`: kept ("" removes it) and the message for the others.
+    fn set_bag(&mut self, id: u16, scope: u8, ent: u16, key: String, value: String) -> Option<(SocketAddr, Msg)> {
+        let (addr, from_id) = self.players.iter_mut().find(|(_, p)| p.id == id).map(|(a, p)| {
+            if value.is_empty() {
+                p.bags.remove(&(scope, ent, key.clone()));
+            } else {
+                if p.bags.len() >= BAGS_PER_PLAYER && !p.bags.contains_key(&(scope, ent, key.clone())) {
+                    if let Some(oldest) = p.bags.keys().next().cloned() {
+                        p.bags.remove(&oldest);
+                    }
+                }
+                p.bags.insert((scope, ent, key.clone()), value.clone());
+            }
+            (*a, p.id)
+        })?;
+        Some((addr, Msg::Data { from: from_id, scope, ent, key, value }))
+    }
+
     /// 1.1.3B61: an event for the scripts (one, or all), when there are any.
     fn script_event(&mut self, to: Option<&str>, line: String) {
         if !self.scripting {
@@ -270,6 +295,23 @@ impl Server {
             return Vec::new();
         };
         let what = j.get("do").str();
+        // 1.1.3B65: a script's state bag on a player ({"do":"bag","id":3,"scope":"player","key":"job",
+        // "value":"police:3"}; "entity" puts it on one of their world things by id; value "": cleared).
+        if what == "bag" {
+            if let (admin::J::Num(id), admin::J::Str(scope), admin::J::Str(key)) = (j.get("id"), j.get("scope"), j.get("key")) {
+                let value = j.get("value").str();
+                let ent = j.get("ent").num().unwrap_or(0.0).clamp(0.0, f64::from(u16::MAX)) as u16;
+                let (scope, ent) = match scope.as_str() {
+                    "entity" => (proto::DATA_ENTITY, ent),
+                    _ => (proto::DATA_PLAYER, 0),
+                };
+                let id = *id as u16;
+                if let Some((addr, msg)) = self.set_bag(id, scope, ent, key.clone(), value.clone()) {
+                    return self.to_others(addr, &msg);
+                }
+            }
+            return Vec::new();
+        }
         let text: String = j.get("text").str().chars().filter(|c| !c.is_control()).take(110).collect();
         let by = format!("script {script}");
         let player = j.get("id").num().and_then(|id| self.players.iter().find(|(_, p)| f64::from(p.id) == id).map(|(a, p)| (*a, p.name.clone(), p.license.clone())));
@@ -711,6 +753,15 @@ impl Server {
                 }
                 let mut out = vec![(from, Msg::Welcome { id, players: self.count() })];
                 out.extend(self.roster());
+                // 1.1.3B65: every bag already set, so what was set before they joined is on from the start.
+                let held: Vec<(u16, u8, u16, String, String)> = self
+                    .players
+                    .values()
+                    .flat_map(|q| q.bags.iter().map(move |((scope, ent, key), v)| (q.id, *scope, *ent, key.clone(), v.clone())))
+                    .collect();
+                for (owner, scope, ent, key, value) in held {
+                    out.push((from, Msg::Data { from: owner, scope, ent, key, value }));
+                }
                 // 1.1.3B58: the message of the day, to them.
                 if !self.settings.motd.is_empty() {
                     let motd = self.settings.motd.clone();
@@ -845,6 +896,8 @@ impl Server {
                         What::Unspawn => say(&format!("{} cleared what they spawned", p.name)),
                         // 1.1.3B55: hits and markers pass quietly (they come often).
                         What::Hit { .. } | What::Ping { .. } | What::WorldHit { .. } | What::Throw { .. } => {}
+                        // 1.1.3B65: a script's own event goes to the scripts (and on to the players below).
+                        What::Custom { .. } => {}
                     }
                 }
                 let (id, name, license) = (p.id, p.name.clone(), p.license.clone());
@@ -865,9 +918,47 @@ impl Server {
                         self.script_event(None, format!("{{\"event\":\"chat\",{who},\"text\":{}}}", admin::esc(text)));
                     }
                 }
+                // 1.1.3B65: a script's own event, for the server's scripts.
+                if fresh {
+                    if let What::Custom { kind, text } = &e.what {
+                        let who = player_fields(id, &name, &license);
+                        self.script_event(
+                            None,
+                            format!("{{\"event\":\"custom\",{who},\"kind\":{},\"text\":{}}}", admin::esc(kind), admin::esc(text)),
+                        );
+                    }
+                }
                 let relay = Msg::Relay(Event { from: id, n: e.n, what: e.what });
                 self.to_others(from, &relay)
             }
+            // 1.1.3B65: a state bag (a script keeping data on a player or one of their world things): kept
+            // here, given to the scripts, and passed to the other players.
+            Msg::Data { from: 0, scope, ent, key, value } => {
+                let Some(p) = self.players.get_mut(&from) else { return Vec::new() };
+                p.last_heard = now;
+                let (id, name, license) = (p.id, p.name.clone(), p.license.clone());
+                // A player's own bags replace the one before; past the cap the one held longest goes (a bag
+                // is small, and the script that keeps it states it again).
+                if p.bags.len() >= BAGS_PER_PLAYER && !p.bags.contains_key(&(scope, ent, key.clone())) {
+                    if let Some(oldest) = p.bags.keys().next().cloned() {
+                        p.bags.remove(&oldest);
+                    }
+                }
+                p.bags.insert((scope, ent, key.clone()), value.clone());
+                let who = player_fields(id, &name, &license);
+                self.script_event(
+                    None,
+                    format!(
+                        "{{\"event\":\"bag\",{who},\"scope\":{scope},\"ent\":{ent},\"key\":{},\"value\":{}}}",
+                        admin::esc(&key),
+                        admin::esc(&value)
+                    ),
+                );
+                let msg = Msg::Data { from: id, scope, ent, key, value };
+                self.to_others(from, &msg)
+            }
+            // A bag already carrying a number is the server's own (it only ever hears a player's as 0).
+            Msg::Data { .. } => Vec::new(),
             Msg::Ping(t) => {
                 if let Some(p) = self.players.get_mut(&from) {
                     p.last_heard = now;

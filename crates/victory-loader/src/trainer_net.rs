@@ -25,6 +25,9 @@ pub(crate) mod world;
 
 #[path = "trainer_voice.rs"]
 pub(crate) mod voice;
+// OdysseyVI 1.1.3B66: what a player looks like, shared with the others (the wardrobe as item ids).
+#[path = "trainer_appearance.rs"]
+pub(crate) mod appearance;
 
 use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -235,6 +238,8 @@ struct Shared {
     outbox: Vec<What>,
     /// 1.1.3B60: this player's world things to send.
     world_out: Vec<Msg>,
+    /// 1.1.3B66: state bags this player's game has to send (a key of their own and its value).
+    bags_out: Vec<Msg>,
     spawns: VecDeque<Spawned>,
     unspawns: Vec<u16>,
     /// 1.1.3B59: each player's delay to the server (ms), from the server.
@@ -402,11 +407,65 @@ fn take_event(e: Event) {
             sync::marker(e.from, &name, kind, v3(x, y, z));
             log(&format!("multiplayer: {name} {}", if kind == proto::PING_WAYPOINT { "shared their waypoint" } else { "pinged" }));
         }
+        // 1.1.3B65: a script's own event from their game: to this game's scripts (and the chat, until the
+        // client-side scripts are in).
+        What::Custom { kind, text } => {
+            drop(s);
+            log(&format!("multiplayer: {name} sent a script event ({kind}): {text}"));
+        }
     }
 }
 
 /// 1.1.3B59: admins' commands for this player (what, where), carried out in the game's frame.
 static ADMIN_ORDERS: Mutex<Vec<(u8, V3)>> = Mutex::new(Vec::new());
+/// 1.1.3B65: the state bags heard from the others: (player, scope, world thing id or 0, key) -> value.
+/// A map is made on first use: `HashMap::new` is not something a static may call.
+static BAGS: Mutex<Option<std::collections::HashMap<(u16, u8, u16, String), String>>> = Mutex::new(None);
+
+/// 1.1.3B66: a bag of this player's for the server to keep and pass on.
+pub(crate) fn send_bag(key: &str, value: &str) {
+    if !ACTIVE.load(Ordering::Relaxed) || value.is_empty() {
+        return;
+    }
+    let mut s = shared();
+    if s.bags_out.len() >= 8 {
+        return;
+    }
+    s.bags_out.push(Msg::Data { from: 0, scope: proto::DATA_PLAYER, ent: 0, key: key.to_string(), value: value.to_string() });
+}
+
+/// 1.1.3B66: the last value another player set for a bag of their own.
+fn bag_of(player: u16, key: &str) -> Option<String> {
+    let bags = BAGS.lock().unwrap_or_else(|e| e.into_inner());
+    bags.as_ref()?.get(&(player, proto::DATA_PLAYER, 0, key.to_string())).cloned()
+}
+
+/// 1.1.3B66: how many pieces another player says they're wearing.
+fn worn_count(player: u16) -> Option<usize> {
+    let n = appearance::decode(&bag_of(player, appearance::BAG_KEY)?).len();
+    (n > 0).then_some(n)
+}
+
+/// 1.1.3B66: this player's worn wardrobe sent as a bag when it changes (the wardrobe page keeps a copy, so
+/// this costs nothing when nothing has changed since the last send).
+fn send_worn(now: Instant) {
+    static LAST: Mutex<Option<(Instant, Vec<u32>)>> = Mutex::new(None);
+    let Some(w) = super::story::wardrobe() else { return };
+    let mut worn: Vec<u32> = w.pieces.iter().filter(|p| p.worn).map(|p| p.item).collect();
+    worn.sort_unstable();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((then, was)) = last.as_ref() {
+        if *was == worn && now.duration_since(*then) < Duration::from_secs(30) {
+            return;
+        }
+        if now.duration_since(*then) < Duration::from_secs(2) {
+            return;
+        }
+    }
+    *last = Some((now, worn.clone()));
+    drop(last);
+    send_bag(appearance::BAG_KEY, &appearance::encode(&worn));
+}
 
 /// 1.1.3B59: the scoreboard's rows: this player first, then the others by number (number, name, delay ms,
 /// whether it's this player).
@@ -553,7 +612,9 @@ fn net_main(cfg: Config) {
         if joined {
             // 1.1.3B57: 30 a second when moving fast (driving), else 20.
             let fast = shared().local.is_some_and(|st| st.speed > 15.0);
-            if now.duration_since(last_send) >= Duration::from_millis(if fast { 33 } else { 50 }) {
+            // 1.1.3B65: 33 a second driving, 25 on foot (B57: 30 and 20): what makes the others' motion look
+            // continuous on a link that isn't losing datagrams.
+            if now.duration_since(last_send) >= Duration::from_millis(if fast { 30 } else { 40 }) {
                 last_send = now;
                 let local = shared().local;
                 if let Some(mut st) = local {
@@ -578,6 +639,10 @@ fn net_main(cfg: Config) {
             }
             // 1.1.3B60: this player's world things.
             for m in std::mem::take(&mut shared().world_out) {
+                let _ = socket.send_to(&m.encode(), at);
+            }
+            // 1.1.3B66: state bags this player's game wants on the server.
+            for m in std::mem::take(&mut shared().bags_out) {
                 let _ = socket.send_to(&m.encode(), at);
             }
             // 1.1.3B51: room events, each sent three times (at once, then 0.15 s and 0.4 s later).
@@ -721,6 +786,14 @@ fn net_main(cfg: Config) {
                 Msg::SeatTaken { by } => {
                     log(&format!("multiplayer: player {by} was in this seat first; moving"));
                     *SEAT_TAKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+                }
+                // 1.1.3B65: state bags from the others (kept by the server; the trainer's own are sent the
+                // same way). Applied by the scripts and the scoreboard, not the world.
+                Msg::Data { from, scope, ent, key, value } => {
+                    if from != 0 {
+                        let mut bags = BAGS.lock().unwrap_or_else(|e| e.into_inner());
+                        bags.get_or_insert_with(std::collections::HashMap::new).insert((from, scope, ent, key), value);
+                    }
                 }
                 Msg::Hello { .. }
                 | Msg::State(_)
@@ -938,6 +1011,23 @@ pub(crate) fn sample(history: &VecDeque<(Instant, State)>, t: Instant) -> Option
         s.x += s.vx * ahead;
         s.y += s.vy * ahead;
         s.z += s.vz * ahead;
+        // 1.1.3B65: and round, at the turning speed they sent, so a car whose next state is late turns on
+        // rather than sliding straight until it comes.
+        if s.ang_vz.is_finite() && s.ang_vz.abs() > 0.02 && ahead > 0.0 {
+            let turn = rotation_turn();
+            let wrapped = |a: f32, turn: f32| {
+                let mut v = a % turn;
+                if v > turn / 2.0 {
+                    v -= turn;
+                } else if v < -turn / 2.0 {
+                    v += turn;
+                }
+                v
+            };
+            let by = s.ang_vz * ahead;
+            s.heading = wrapped(s.heading + by, std::f32::consts::TAU);
+            s.yaw = wrapped(s.yaw + by * turn / std::f32::consts::TAU, turn);
+        }
         return Some(s);
     }
     let after = history.iter().position(|(when, _)| *when > t)?;
@@ -1452,6 +1542,39 @@ fn diagnose(lines: &[(u16, f32, bool, &'static str)]) {
 /// This player's last position and velocity (worked out from how far they went: the game has no command
 /// for it in the community's lists).
 static MOTION: Mutex<Option<(Instant, V3, V3)>> = Mutex::new(None);
+/// 1.1.3B65: this vehicle's rotation last frame and when, so the state can carry how fast it turns
+/// (radians a second) rather than the others guessing it from the heading, a state behind.
+static ROT_WAS: Mutex<Option<(Instant, V3)>> = Mutex::new(None);
+
+/// The rotation's change between the last two frames, in radians a second (0 when it can't be known).
+fn angular_velocity(now_rot: V3, now: Instant) -> V3 {
+    let mut was = ROT_WAS.lock().unwrap_or_else(|e| e.into_inner());
+    let v = match *was {
+        Some((t, last)) => {
+            let dt = now.duration_since(t).as_secs_f32();
+            if dt >= 0.005 && dt < 0.5 {
+                let turn = rotation_turn();
+                let d = |a: f32, b: f32| {
+                    let mut off = (b - a) % turn;
+                    if off > turn / 2.0 {
+                        off -= turn;
+                    } else if off < -turn / 2.0 {
+                        off += turn;
+                    }
+                    (off / dt).clamp(-6.0, 6.0)
+                };
+                v3(d(last.x, now_rot.x), d(last.y, now_rot.y), d(last.z, now_rot.z))
+            } else {
+                v3(0.0, 0.0, 0.0)
+            }
+        }
+        None => v3(0.0, 0.0, 0.0),
+    };
+    if v.x.is_finite() && v.y.is_finite() && v.z.is_finite() {
+        *was = Some((now, now_rot));
+    }
+    v
+}
 
 fn length(v: V3) -> f32 {
     (v.x * v.x + v.y * v.y + v.z * v.z).sqrt()
@@ -1682,6 +1805,8 @@ pub(crate) fn frame(me: Thing) {
         *motion = Some((now, at, vel));
         vel
     };
+    // 1.1.3B65: how fast this vehicle turns (0 on foot), for the others to turn it by.
+    let w = if driving { angular_velocity(rot, now) } else { v3(0.0, 0.0, 0.0) };
     let mut flags = 0;
     if yes(call(id::IS_DEAD, &with(me, &[]))) {
         flags |= proto::FLAG_DEAD;
@@ -1776,6 +1901,9 @@ pub(crate) fn frame(me: Thing) {
         pitch: rot.x,
         roll: rot.y,
         yaw: rot.z,
+        ang_vx: w.x,
+        ang_vy: w.y,
+        ang_vz: w.z,
         model: call(super::super::id::MODEL, &with(me, &[]))[0],
         vehicle: my_vehicle_model,
         seat,
@@ -1810,6 +1938,8 @@ pub(crate) fn frame(me: Thing) {
     if numbers.iter().all(|v| v.is_finite()) {
         shared().local = Some(state);
     }
+    // 1.1.3B66: what this player is wearing, as a bag.
+    send_worn(now);
 
     // The others: their latest state, and where to draw them: 1.1.3B51, a moment behind, between two of
     // their real states (smooth however their updates arrive), or ahead of the last when updates stop.
@@ -2047,6 +2177,9 @@ pub(crate) fn frame(me: Thing) {
             if let Some((x, y)) = on_screen(v3(body.x, body.y, body.z + lift)) {
                 let (health, wanted) = states.get(id).map_or((100, 0), |s| (s.health, s.wanted));
                 let mut text = tag_text(names.get(id).map_or("", |n| n.as_str()), metres, health, wanted);
+                if let Some(n) = worn_count(*id) {
+                    text += &format!("  {n} pieces");
+                }
                 if talking.contains(id) {
                     text += "  (talking)";
                 }
@@ -2184,18 +2317,26 @@ fn ride(a: &mut Avatar, player: u16, st: &State, should: V3, driven: &[(Thing, u
     // 1.1.3B64: their turning speed (from their heading's change) given as well as the catch-up, so a car
     // turns with them rather than only after it's off (B63 turned late, then jumped round at 45 degrees).
     let now = Instant::now();
-    let their_rate = match a.yaw_was {
-        Some((t, y)) if now.duration_since(t).as_secs_f32() >= 0.03 => {
-            let dt_yaw = now.duration_since(t).as_secs_f32();
-            let r = signed_turn(y, st.yaw, turn) * std::f32::consts::TAU / turn / dt_yaw;
-            a.yaw_rate = if r.is_finite() && dt_yaw < 0.5 { a.yaw_rate * 0.5 + r.clamp(-6.0, 6.0) * 0.5 } else { 0.0 };
-            a.yaw_was = Some((now, st.yaw));
-            a.yaw_rate
-        }
-        Some(_) => a.yaw_rate,
-        None => {
-            a.yaw_was = Some((now, st.yaw));
-            0.0
+    // 1.1.3B65: what they sent (how fast their vehicle is turning) is used as it is; the estimate below (from
+    // the heading's changes) only fills in when it's missing or too small to tell.
+    let their_rate = if st.ang_vz.is_finite() && st.ang_vz.abs() > 0.02 {
+        a.yaw_rate = st.ang_vz.clamp(-6.0, 6.0);
+        a.yaw_was = Some((now, st.yaw));
+        a.yaw_rate
+    } else {
+        match a.yaw_was {
+            Some((t, y)) if now.duration_since(t).as_secs_f32() >= 0.03 => {
+                let dt_yaw = now.duration_since(t).as_secs_f32();
+                let r = signed_turn(y, st.yaw, turn) * std::f32::consts::TAU / turn / dt_yaw;
+                a.yaw_rate = if r.is_finite() && dt_yaw < 0.5 { a.yaw_rate * 0.5 + r.clamp(-6.0, 6.0) * 0.5 } else { 0.0 };
+                a.yaw_was = Some((now, st.yaw));
+                a.yaw_rate
+            }
+            Some(_) => a.yaw_rate,
+            None => {
+                a.yaw_was = Some((now, st.yaw));
+                0.0
+            }
         }
     };
     // In the air (planes, helicopters, a jump): turned towards their tilt and heading smoothly (B63 held

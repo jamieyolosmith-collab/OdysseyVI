@@ -25,6 +25,12 @@ EVENTS (the script reads these)
   {"event":"died","id":3,"name":"Bob","license":"..."}
   {"event":"players","players":[{"id":3,"name":"Bob","license":"...","x":1.0,"y":2.0,"z":3.0}, ...]}
                                                              the answer to {"do":"players"}
+  {"event":"bag","id":3,"name":"Bob","license":"...","scope":0,"ent":0,"key":"job","value":"police"}
+                                                             1.1.3B65: a player's bag was set or cleared
+                                                             (scope 0 the player, 1 one of their world things).
+  {"event":"custom","id":3,"name":"Bob","license":"...","kind":"hud","text":"..."}
+                                                             1.1.3B65: a player's game sent a script event of
+                                                             its own (kind names it; text carries anything).
   "license" is a player's lasting ID (empty for an older OdysseyVI). "id" is their number on the server now.
 
 COMMANDS (the script writes these)
@@ -38,6 +44,12 @@ COMMANDS (the script writes these)
   {"do":"teleport","id":3,"x":0,"y":0,"z":70}      or "to":5 for beside player 5
   {"do":"freeze","id":3}   {"do":"unfreeze","id":3}   {"do":"heal","id":3}
   {"do":"players"}                         who's on, and where (a "players" event back)
+  {"do":"bag","id":3,"scope":"player","key":"job","value":"police:3"}
+                                           1.1.3B65: a state bag on player 3, kept by the server and passed
+                                           to the others and to every player who joins later ("scope":"entity"
+                                           with "ent":<world thing id> puts it on one of their world things
+                                           instead). value "": cleared. 64 bags a player at most, 96 letters
+                                           a key or value.
   Chat lines are 110 letters at most. Kicks and bans show in OdzAdmin's History as "script <name>".
 
 A SMALL ONE IN PYTHON (hello.py)
