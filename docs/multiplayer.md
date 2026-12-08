@@ -209,6 +209,12 @@ It only links OdysseyVI players to a server you run. The game's own online servi
   updates a second, how far they're drawn from where they are, and whether their legs move or their
   vehicle is there.
 
+- **Worn wardrobe over state bags (1.1.3B66, still protocol 12):** each player's worn wardrobe pieces (the
+  wardrobe's item ids, the same ones the Wardrobe page shows) go to the server in a state bag (`wardrobe`), so
+  they need no new message: a 1.1.3B65 server carries them unchanged. Every other trainer decodes it, and their
+  name tag says how many pieces that player is wearing. The pieces aren't put on their person here: a copy is a
+  plain ped with no inventory, so there is nothing to equip (see "What comes next").
+
 ## Running a server
 
 The server is tiny: almost any machine or the cheapest rented server will do. It uses next to no CPU,
@@ -290,6 +296,11 @@ everyone's OdysseyVI.
 
 1. **Vehicle paint, mods, horn and siren**, once commands to set them are found (1.1.3B61 looked again:
    the game's script commands have no mod or paint setter that can be confirmed; the one beside
-   `SET_VEHICLE_MOD_KIT` works on the model, not the vehicle).
-2. **The game's own map markers**, once its marker styles are known.
-3. **Server console commands** (list, kick, say) and **server passwords**.
+   `SET_VEHICLE_MOD_KIT` works on the model, not the vehicle). The public community native table
+   (`NotHGM/gta6-hash-database`) names `SET_VEHICLE_LIVERY` and `SET_VEHICLE_EXTRA` for 1.0.2.1 but no reader for
+   either, so a shared livery can only be one the trainer chooses, not one read off the sender's car.
+2. **Clothing on other players' people**, which needs an avatar with an inventory: the story characters'
+   persistent characters (make, spawn, and equip on that character's own wardrobe) rather than a plain ped of
+   their model.
+3. **The game's own map markers**, once its marker styles are known.
+4. **Server console commands** (list, kick, say) and **server passwords**.

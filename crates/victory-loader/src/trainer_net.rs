@@ -25,6 +25,9 @@ pub(crate) mod world;
 
 #[path = "trainer_voice.rs"]
 pub(crate) mod voice;
+// OdysseyVI 1.1.3B66: what a player looks like, shared with the others (the wardrobe as item ids).
+#[path = "trainer_appearance.rs"]
+pub(crate) mod appearance;
 
 use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -235,6 +238,8 @@ struct Shared {
     outbox: Vec<What>,
     /// 1.1.3B60: this player's world things to send.
     world_out: Vec<Msg>,
+    /// 1.1.3B66: state bags this player's game has to send (a key of their own and its value).
+    bags_out: Vec<Msg>,
     spawns: VecDeque<Spawned>,
     unspawns: Vec<u16>,
     /// 1.1.3B59: each player's delay to the server (ms), from the server.
@@ -417,6 +422,51 @@ static ADMIN_ORDERS: Mutex<Vec<(u8, V3)>> = Mutex::new(Vec::new());
 /// A map is made on first use: `HashMap::new` is not something a static may call.
 static BAGS: Mutex<Option<std::collections::HashMap<(u16, u8, u16, String), String>>> = Mutex::new(None);
 
+/// 1.1.3B66: a bag of this player's for the server to keep and pass on.
+pub(crate) fn send_bag(key: &str, value: &str) {
+    if !ACTIVE.load(Ordering::Relaxed) || value.is_empty() {
+        return;
+    }
+    let mut s = shared();
+    if s.bags_out.len() >= 8 {
+        return;
+    }
+    s.bags_out.push(Msg::Data { from: 0, scope: proto::DATA_PLAYER, ent: 0, key: key.to_string(), value: value.to_string() });
+}
+
+/// 1.1.3B66: the last value another player set for a bag of their own.
+fn bag_of(player: u16, key: &str) -> Option<String> {
+    let bags = BAGS.lock().unwrap_or_else(|e| e.into_inner());
+    bags.as_ref()?.get(&(player, proto::DATA_PLAYER, 0, key.to_string())).cloned()
+}
+
+/// 1.1.3B66: how many pieces another player says they're wearing.
+fn worn_count(player: u16) -> Option<usize> {
+    let n = appearance::decode(&bag_of(player, appearance::BAG_KEY)?).len();
+    (n > 0).then_some(n)
+}
+
+/// 1.1.3B66: this player's worn wardrobe sent as a bag when it changes (the wardrobe page keeps a copy, so
+/// this costs nothing when nothing has changed since the last send).
+fn send_worn(now: Instant) {
+    static LAST: Mutex<Option<(Instant, Vec<u32>)>> = Mutex::new(None);
+    let Some(w) = super::story::wardrobe() else { return };
+    let mut worn: Vec<u32> = w.pieces.iter().filter(|p| p.worn).map(|p| p.item).collect();
+    worn.sort_unstable();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((then, was)) = last.as_ref() {
+        if *was == worn && now.duration_since(*then) < Duration::from_secs(30) {
+            return;
+        }
+        if now.duration_since(*then) < Duration::from_secs(2) {
+            return;
+        }
+    }
+    *last = Some((now, worn.clone()));
+    drop(last);
+    send_bag(appearance::BAG_KEY, &appearance::encode(&worn));
+}
+
 /// 1.1.3B59: the scoreboard's rows: this player first, then the others by number (number, name, delay ms,
 /// whether it's this player).
 pub(crate) fn scoreboard() -> Vec<(u16, String, Option<u16>, bool)> {
@@ -589,6 +639,10 @@ fn net_main(cfg: Config) {
             }
             // 1.1.3B60: this player's world things.
             for m in std::mem::take(&mut shared().world_out) {
+                let _ = socket.send_to(&m.encode(), at);
+            }
+            // 1.1.3B66: state bags this player's game wants on the server.
+            for m in std::mem::take(&mut shared().bags_out) {
                 let _ = socket.send_to(&m.encode(), at);
             }
             // 1.1.3B51: room events, each sent three times (at once, then 0.15 s and 0.4 s later).
@@ -1884,6 +1938,8 @@ pub(crate) fn frame(me: Thing) {
     if numbers.iter().all(|v| v.is_finite()) {
         shared().local = Some(state);
     }
+    // 1.1.3B66: what this player is wearing, as a bag.
+    send_worn(now);
 
     // The others: their latest state, and where to draw them: 1.1.3B51, a moment behind, between two of
     // their real states (smooth however their updates arrive), or ahead of the last when updates stop.
@@ -2121,6 +2177,9 @@ pub(crate) fn frame(me: Thing) {
             if let Some((x, y)) = on_screen(v3(body.x, body.y, body.z + lift)) {
                 let (health, wanted) = states.get(id).map_or((100, 0), |s| (s.health, s.wanted));
                 let mut text = tag_text(names.get(id).map_or("", |n| n.as_str()), metres, health, wanted);
+                if let Some(n) = worn_count(*id) {
+                    text += &format!("  {n} pieces");
+                }
                 if talking.contains(id) {
                     text += "  (talking)";
                 }
