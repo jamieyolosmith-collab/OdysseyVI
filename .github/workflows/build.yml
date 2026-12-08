@@ -2,9 +2,9 @@ name: Build OdysseyVI
 
 # Every push to main builds OdysseyVI on a Windows machine and keeps the
 # release zip as a download on the run's page (Artifacts). When the build
-# passes and its version (VERSION in Build-OdysseyVI.cmd) has no release yet,
+# passes and its version (VERSION.txt) has no release yet,
 # it is published as a GitHub Release, which is what the launcher's update
-# check reads: releasing a version is raising VERSION and pushing. A version
+# check reads: releasing a version is updating VERSION.txt and pushing. A version
 # with a B (1.0.6B1, 1.0.6B2) is published as a beta (a pre-release).
 on:
   push:
@@ -39,6 +39,23 @@ jobs:
       - name: Build (engine, launcher, Direct3D 12 runtime, zip)
         shell: cmd
         run: call Build-OdysseyVI.cmd
+      - name: Check the packaged updater and trainer versions
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION.txt -Raw).Trim()
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $v) { throw "Tag does not match VERSION.txt ($v)" }
+          $archive = "OdysseyVI-$v.zip"
+          $unpacked = Join-Path $env:RUNNER_TEMP "check-release"
+          New-Item $unpacked -ItemType Directory | Out-Null
+          tar -xf $archive -C $unpacked
+          if ($LASTEXITCODE) { throw "Cannot unpack $archive" }
+          $bin = Join-Path $unpacked 'OdysseyVI/bin'
+          foreach ($marker in 'version.txt', 'victory-trainer.version') {
+            if ((Get-Content "$bin/$marker" -Raw).Trim() -ne $v) { throw "Wrong $marker in $archive" }
+          }
+          if ((Get-FileHash "$bin/victory-trainer.exe").Hash -ne (Get-FileHash victory-trainer.exe).Hash) {
+            throw "Packaged trainer differs from the release asset"
+          }
       - name: Keep the release zip
         uses: actions/upload-artifact@v4
         with:
@@ -59,7 +76,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $v = (Select-String -Path Build-OdysseyVI.cmd -Pattern 'set "VERSION=([^"]+)"').Matches[0].Groups[1].Value
+          $v = (Get-Content VERSION.txt -Raw).Trim()
           gh release view $v -R ${{ github.repository }} *> $null
           $new = if ($LASTEXITCODE -eq 0) { 'false' } else { 'true' }
           "version=$v" >> $env:GITHUB_OUTPUT
@@ -103,7 +120,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v=$(sed -n 's/.*set "VERSION=\([^"]*\)".*/\1/p' Build-OdysseyVI.cmd)
+          v=$(tr -d '\r\n' < VERSION.txt)
           if gh release view "$v" -R "${{ github.repository }}" > /dev/null 2>&1; then
             gh release upload "$v" odysseyvi-server-linux-x64 --clobber -R "${{ github.repository }}"
           else
