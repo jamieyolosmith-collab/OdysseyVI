@@ -55,6 +55,10 @@ pub const WORLD_VEHICLE: u8 = 1;
 pub const WORLD_PERSON: u8 = 2;
 pub const WORLD_DEAD: u8 = 1;
 pub const WORLD_DRIVEN: u8 = 2;
+/// A host-owned mission entity. Only the host can change its authoritative health.
+pub const WORLD_STORY: u8 = 4;
+/// A police model on foot or at the wheel, prioritised during chases.
+pub const WORLD_LAW: u8 = 8;
 /// What a player did to another's world thing (1.1.3B60).
 pub const WORLD_KILLED: u8 = 1;
 /// 1.1.3B65: what a state bag belongs to: the player themselves, or one of their world things (by id).

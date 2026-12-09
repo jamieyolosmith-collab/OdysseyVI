@@ -4276,25 +4276,6 @@
         toast(M.needTrainer, true);
         return;
       }
-      // OdysseyVI 1.1.3B64: multiplayer needs No traffic and No pedestrians (the shared world comes from
-      // the players), so joining with either still on asks first, with a button that turns both off.
-      if (!p.community.trainer_no_traffic || !p.community.trainer_no_people) {
-        choose({
-          iconName: "warn",
-          title: M.worldOffTitle,
-          lines: [M.worldOffBody, M.worldOffNote],
-          choices: [
-            [M.worldOffYes, true, () => {
-              p.community.trainer_no_traffic = true;
-              p.community.trainer_no_people = true;
-              changed(true, true);
-              join(address, name, password);
-            }],
-            [M.worldOffNo, false, () => {}],
-          ],
-        });
-        return;
-      }
       const label = name || address;
       p.extra_env.VICTORY_MP_SERVER = address;
       // OdysseyVI 1.1.3B59: a server's password goes to the trainer with it (none: none).
@@ -4437,6 +4418,15 @@
           if (v && !t.installed) { toast(T.getFirst, true); return; }
           p.community.trainer = v; changed(true, true); render();
         }, restartBadge()),
+        (p.community.trainer_no_traffic || p.community.trainer_no_people || p.community.trainer_empty)
+          ? h("button", { class: "btn", type: "button", onclick: () => {
+              p.community.trainer_no_traffic = false;
+              p.community.trainer_no_people = false;
+              p.community.trainer_empty = false;
+              changed(true, true);
+              render();
+            } }, "Restore traffic and pedestrians for story mode (restart game)")
+          : null,
         boolSetting(T.noTraffic, !!p.community.trainer_no_traffic, (v) => { p.community.trainer_no_traffic = v; changed(true, true); render(); }, restartBadge()),
         boolSetting(T.noPeople, !!p.community.trainer_no_people, (v) => { p.community.trainer_no_people = v; changed(true, true); render(); }, restartBadge()),
         boolSetting(T.record, !!p.community.trainer_record, (v) => { p.community.trainer_record = v; changed(true, true); render(); }, restartBadge()),

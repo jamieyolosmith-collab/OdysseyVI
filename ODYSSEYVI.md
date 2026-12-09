@@ -1,5 +1,8 @@
 # OdysseyVI 1.1.3B69 (beta)
 
+- Multiplayer: opt in to host-owned story actors and vehicles. Shared police and mission actors get priority over ambient spawns. Fixed shared NPC walking and running.
+- Trainer → World: cycle streamed texture detail or hide the grass and tree G-buffer passes. These visual changes are local and last for the session.
+
 - Direct IPv6: add a private server by IPv6 address, see its name and ping, and join it from the launcher.
 - Multiplayer street races: share a map waypoint, type `/race create`, have friends type `/race join`, then line up in vehicles and type `/race start`. The server announces the first entered driver to reach the finish. The organiser can cancel, and entrants can leave.
 - When player names are enabled, nearby off-screen friends appear at the edge of the HUD with their name and distance. The marker moves as the camera turns.

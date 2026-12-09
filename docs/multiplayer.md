@@ -6,6 +6,12 @@ really are.
 
 It only links OdysseyVI players to a server you run. The game's own online services are never used.
 
+## Co-op story actors (B69)
+
+Enable **Multiplayer → Share host story NPCs and vehicles** on the host and on each player who wants to see them. The first connected player supplies nearby script-owned pedestrians and vehicles even with zero wanted stars. The host supplies their health and death state. Killing a guest's visual copy cannot complete or fail a host mission. These are replicas: each game still runs its own mission objectives and AI.
+
+The shared-world draw budget favours host story actors, then recognised law-enforcement personnel and vehicles with a law-enforcement driver, then nearby ambient traffic. Shared pedestrians use the same packed walk command as remote players.
+
 ## Direct IPv6 connections (B69)
 
 In Multiplayer, add a server as `[IPv6-address]:port` or enter a bare IPv6 address for the default UDP port 7788. For a local test run `odysseyvi-server --bind ::1 --private --no-admin`, then add `[::1]:7788`. To host on an IPv6 interface use `--bind` with its address. Manually added IPv6 servers support discovery, ping and direct joins. The public directory and LAN broadcast still use IPv4. Internet play requires a reachable host and a firewall that permits the gameplay port.

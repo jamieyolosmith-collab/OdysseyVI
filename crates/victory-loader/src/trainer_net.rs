@@ -2069,7 +2069,8 @@ pub(crate) fn frame(me: Thing) {
             .collect();
         let others: Vec<(u16, f32)> = remotes.iter().map(|(id, _, sm)| (*id, length(minus(v3(sm.x, sm.y, sm.z), at)))).collect();
         let ours: Vec<Thing> = avatars.values().flat_map(|a| [a.person, a.vehicle, a.parked]).filter(|t| exists(*t)).collect();
-        world::frame(me, my_id, at, &others, &taken, &ours, wanted > 0, now, dt);
+        let host = host_of(my_id, names.keys().copied());
+        world::frame(me, my_id, host, at, &others, &taken, &ours, wanted > 0, now, dt);
     } else {
         world::clear();
     }

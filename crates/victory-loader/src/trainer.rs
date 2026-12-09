@@ -60,6 +60,8 @@ mod script;
 #[path = "trainer_vehicles.rs"]
 mod vehicles;
 // OdysseyVI 1.1.3B44: people, weapons and animations, built in (from Kerosene's lists).
+#[path = "trainer_graphics.rs"]
+mod graphics;
 #[path = "trainer_people.rs"]
 mod people;
 #[path = "trainer_weapons.rs"]
@@ -2150,6 +2152,9 @@ enum Pick {
     Reconnect,
     /// OdysseyVI 1.1.3B49: the room's shared time and weather, on or off.
     ShareWorld,
+    StoryActors,
+    TextureDetail,
+    Foliage,
     /// OdysseyVI 1.1.3B49: names over the other players, on or off.
     ShowNames,
     /// OdysseyVI 1.1.3B55: share this player's map waypoint with everyone.
@@ -2495,6 +2500,7 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             }
             add("Ping where I point", ("Num /".to_string(), Pick::Nothing));
             add("Chat", ("Press T in the game".to_string(), Pick::Nothing));
+            add("Share host story NPCs and vehicles", (on(script::spawn::net::world::story_actors()), Pick::StoryActors));
             add("Share time and weather", (on(script::spawn::net::share_world()), Pick::ShareWorld));
             add("Time and weather from", (script::spawn::net::world_host(), Pick::Nothing));
             let rates = script::spawn::net::rates();
@@ -2613,6 +2619,8 @@ fn rows(page: Page) -> Vec<(String, String, Pick)> {
             add("Start over", (String::new(), Pick::MoneyReset));
         }
         Page::World => {
+            add("Streamed texture detail", (graphics::texture_label().into(), Pick::TextureDetail));
+            add("Foliage rendering", (graphics::foliage_label().into(), Pick::Foliage));
             // OdysseyVI 1.1.3B53: from Kerosene.
             add("Freeze everyone around (80 m)", (on(script::spawn::story::freeze_all()), Pick::FreezeAll));
             add("Riot (everyone within 60 m fights)", (on(script::spawn::story::riot()), Pick::Riot));
@@ -3003,6 +3011,12 @@ impl Menu {
             Pick::ShowNames => {
                 let now = script::spawn::net::flip_show_names();
                 set_status(&format!("Names over players: {}", if now { "On" } else { "Off" }));
+            }
+            Pick::TextureDetail => { graphics::cycle_texture(); }
+            Pick::Foliage => { graphics::cycle_foliage(); }
+            Pick::StoryActors => {
+                let enabled = script::spawn::net::world::toggle_story_actors();
+                set_status(if enabled { "Story actor sharing on (host publishes)" } else { "Story actor sharing off" });
             }
             Pick::ShareWorld => {
                 let now = script::spawn::net::flip_share_world();
@@ -3886,6 +3900,8 @@ pub unsafe fn install(base: usize, info: &victory_pe::ImageInfo) {
     }
     const SCN_MEM_EXECUTE: u32 = 0x2000_0000;
     let image_size = info.size_of_image as usize;
+    // SAFETY: the loader calls install before starting the game threads.
+    unsafe { graphics::install(base, info) };
     let sites = {
         let code: Vec<(usize, &[u8])> = info
             .sections
