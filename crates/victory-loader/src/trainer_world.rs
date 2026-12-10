@@ -9,7 +9,7 @@
 //!
 //! A child of the multiplayer client (`trainer_net.rs`); the copies are made by jobs, like other players'.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -44,6 +44,20 @@ const COPY_STALE: Duration = Duration::from_millis(2000);
 
 /// Whether this player's game makes traffic and pedestrians where they are.
 static MAKER: AtomicBool = AtomicBool::new(true);
+static STORY_ACTORS: AtomicBool = AtomicBool::new(false);
+pub(crate) fn story_actors() -> bool { STORY_ACTORS.load(Ordering::Relaxed) }
+pub(crate) fn toggle_story_actors() -> bool { !STORY_ACTORS.fetch_xor(true, Ordering::Relaxed) }
+
+fn law_model(model: u64) -> bool {
+    static MODELS: std::sync::OnceLock<HashSet<u64>> = std::sync::OnceLock::new();
+    MODELS.get_or_init(|| super::super::super::super::people::PEOPLE.iter()
+        .filter(|(_, _, category)| *category == "Police & Law")
+        .map(|(model, _, _)| *model).collect()).contains(&model)
+}
+
+fn priority(t: &WorldThing) -> u8 {
+    if t.flags & proto::WORLD_STORY != 0 { 0 } else if t.flags & proto::WORLD_LAW != 0 { 1 } else { 2 }
+}
 
 /// Others' world things as last sent: (owner, their number) -> (when, the thing).
 static SEEN: Mutex<Option<HashMap<(u16, u16), (Instant, WorldThing)>>> = Mutex::new(None);
@@ -55,6 +69,7 @@ struct Copy {
     kind: u8,
     /// Told its owner it was killed or wrecked here.
     told: bool,
+    last_health: Option<u8>,
     walking: bool,
     aim: V3,
     steered: Option<Instant>,
@@ -132,8 +147,8 @@ pub(crate) fn draw_it(t: &WorldThing, me: V3, taken: &[(V3, u64)]) -> bool {
 /// or the trainer's), cars with their driver, people on foot.
 /// 1.1.3B64: `ours`: the trainer's own made things (other players and copies of their world), never sent;
 /// other kept ("mission") things are sent while this player is wanted (the police after them can be).
-fn scan(me: Thing, here: V3, wanted: bool, ours: &[Thing]) -> (Vec<Thing>, Vec<Thing>) {
-    let sendable = |t: Thing| !ours.contains(&t) && (wanted || !yes(call(id::IS_MISSION_ENTITY, &with(t, &[]))));
+fn scan(me: Thing, here: V3, include_kept: bool, ours: &[Thing]) -> (Vec<Thing>, Vec<Thing>) {
+    let sendable = |t: Thing| !ours.contains(&t) && (include_kept || !yes(call(id::IS_MISSION_ENTITY, &with(t, &[]))));
     let mine = vehicle_of(me);
     let mut cars: Vec<Thing> = Vec::new();
     let mut people: Vec<Thing> = Vec::new();
@@ -142,7 +157,7 @@ fn scan(me: Thing, here: V3, wanted: bool, ours: &[Thing]) -> (Vec<Thing>, Vec<T
             let a = k as f32 * std::f32::consts::FRAC_PI_4;
             let [p0, p1] = cells(v3(here.x + ring * a.cos(), here.y + ring * a.sin(), here.z));
             let reach = if ring == 0.0 { 30.0 } else { 35.0 };
-            if cars.len() < MOST_SENT {
+            {
                 let v = super::super::super::thing(call(id::CLOSEST_VEHICLE, &[p0, p1, f(reach), 0, i(70)]));
                 if exists(v) && v != mine && !cars.contains(&v) && sendable(v) {
                     let driver = super::super::super::thing(call(id::IN_SEAT, &with(v, &[i(-1)])));
@@ -151,7 +166,7 @@ fn scan(me: Thing, here: V3, wanted: bool, ours: &[Thing]) -> (Vec<Thing>, Vec<T
                     }
                 }
             }
-            if people.len() < MOST_SENT {
+            {
                 let mut found: Thing = [0, 0];
                 let ok = yes(call(id::CLOSEST_PERSON, &[p0, p1, f(reach), b(true), b(true), found.as_mut_ptr() as u64, 0, 0, 0, 0]));
                 let person = with(found, &[]);
@@ -179,7 +194,7 @@ fn scan(me: Thing, here: V3, wanted: bool, ours: &[Thing]) -> (Vec<Thing>, Vec<T
 }
 
 /// A world thing of this player's as it's sent.
-fn describe(w: &mut World, t: Thing, kind: u8, now: Instant) -> WorldThing {
+fn describe(w: &mut World, t: Thing, kind: u8, now: Instant, publishing_story: bool) -> WorldThing {
     let n = match w.numbers.get(&t) {
         Some(n) => *n,
         None => {
@@ -228,13 +243,19 @@ fn describe(w: &mut World, t: Thing, kind: u8, now: Instant) -> WorldThing {
             out.driver = call(super::super::super::id::MODEL, &with(driver, &[]))[0];
         }
     }
+    if law_model(if kind == proto::WORLD_PERSON { out.model } else { out.driver }) {
+        out.flags |= proto::WORLD_LAW;
+    }
+    if publishing_story && yes(call(id::IS_MISSION_ENTITY, &with(t, &[]))) {
+        out.flags |= proto::WORLD_STORY;
+    }
     out
 }
 
 /// Each script frame: whether this game makes traffic here, this player's world things sent, and the copies
 /// of others' made, moved and put away. `others`: the other players (number, metres away); `taken`: where
 /// the copies of players' own vehicles are (and their models).
-pub(super) fn frame(me: Thing, my_id: u16, here: V3, others: &[(u16, f32)], taken: &[(V3, u64)], ours: &[Thing], wanted: bool, now: Instant, dt: f32) {
+pub(super) fn frame(me: Thing, my_id: u16, host: u16, here: V3, others: &[(u16, f32)], taken: &[(V3, u64)], ours: &[Thing], wanted: bool, now: Instant, dt: f32) {
     if my_id == 0 {
         return;
     }
@@ -258,7 +279,8 @@ pub(super) fn frame(me: Thing, my_id: u16, here: V3, others: &[(u16, f32)], take
         w.scanned = Some(now);
         let mut ours: Vec<Thing> = ours.to_vec();
         ours.extend(w.copies.values().flat_map(|c| [c.thing, c.driver]));
-        let (cars, people) = scan(me, here, wanted, &ours);
+        let publishing_story = story_actors() && my_id == host;
+        let (cars, people) = scan(me, here, wanted || publishing_story, &ours);
         // Where this game makes none, what it still has near (its own leftovers) goes, every 2 s; the police
         // stay while this player is wanted.
         if !maker_now && w.cleared.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(2)) {
@@ -266,7 +288,7 @@ pub(super) fn frame(me: Thing, my_id: u16, here: V3, others: &[(u16, f32)], take
             let mut gone = 0;
             for c in &cars {
                 let driver = super::super::super::thing(call(id::IN_SEAT, &with(*c, &[i(-1)])));
-                if !wanted && super::super::delete(*c) {
+                if !wanted && !yes(call(id::IS_MISSION_ENTITY, &with(*c, &[]))) && !(exists(driver) && yes(call(id::IS_MISSION_ENTITY, &with(driver, &[])))) && super::super::delete(*c) {
                     if exists(driver) {
                         super::super::delete(driver);
                     }
@@ -275,7 +297,7 @@ pub(super) fn frame(me: Thing, my_id: u16, here: V3, others: &[(u16, f32)], take
             }
             if !wanted {
                 for p in &people {
-                    if super::super::delete(*p) {
+                    if !yes(call(id::IS_MISSION_ENTITY, &with(*p, &[]))) && super::super::delete(*p) {
                         gone += 1;
                     }
                 }
@@ -291,11 +313,18 @@ pub(super) fn frame(me: Thing, my_id: u16, here: V3, others: &[(u16, f32)], take
         w.handles.retain(|n, _| live.contains(n));
         let mut list = Vec::new();
         for c in cars.into_iter().filter(|t| exists(*t)) {
-            list.push(describe(w, c, proto::WORLD_VEHICLE, now));
+            list.push(describe(w, c, proto::WORLD_VEHICLE, now, publishing_story));
         }
         for p in people.into_iter().filter(|t| exists(*t)) {
-            list.push(describe(w, p, proto::WORLD_PERSON, now));
+            list.push(describe(w, p, proto::WORLD_PERSON, now, publishing_story));
         }
+        list.sort_by_key(priority);
+        let mut counts = [0usize; 2];
+        list.retain(|t| {
+            let count = &mut counts[usize::from(t.kind == proto::WORLD_VEHICLE)];
+            *count += 1;
+            *count <= MOST_SENT
+        });
         w.mine = list;
     }
     // 1.1.3B64: for the log, every 10 s: what this game sends and draws of the shared world.
@@ -337,7 +366,14 @@ pub(super) fn frame(me: Thing, my_id: u16, here: V3, others: &[(u16, f32)], take
         let s = SEEN.lock().unwrap_or_else(|e| e.into_inner());
         s.as_ref().map(|m| m.iter().filter(|(_, (when, _))| now.duration_since(*when) < COPY_STALE).map(|(k, (_, t))| (*k, *t)).collect()).unwrap_or_default()
     };
-    let wanted_keys: Vec<(u16, u16)> = seen.iter().filter(|(k, t)| k.0 != my_id && draw_it(t, here, taken)).map(|(k, _)| *k).collect();
+    let mut candidates: Vec<_> = seen.iter().filter(|(k, t)| k.0 != my_id
+        && (t.flags & proto::WORLD_STORY == 0 || (story_actors() && k.0 == host))
+        && draw_it(t, here, taken)).collect();
+    candidates.sort_by(|(ka, a), (kb, b)| {
+        let distance = |t: &WorldThing| (t.x-here.x).powi(2) + (t.y-here.y).powi(2) + (t.z-here.z).powi(2);
+        priority(a).cmp(&priority(b)).then_with(|| distance(a).total_cmp(&distance(b))).then(ka.cmp(kb))
+    });
+    let wanted_keys: Vec<_> = candidates.into_iter().take(MOST_COPIES).map(|(key, _)| *key).collect();
     // Gone (stale, far, or the owner left): put away.
     let stale: Vec<(u16, u16)> = w.copies.keys().filter(|k| !wanted_keys.contains(k)).copied().collect();
     for k in stale {
@@ -357,6 +393,7 @@ pub(super) fn frame(me: Thing, my_id: u16, here: V3, others: &[(u16, f32)], take
         JOBS.lock().unwrap_or_else(|e| e.into_inner()).push_back(Job::WorldCopy);
     }
     let mut hits = Vec::new();
+    let mut revive = Vec::new();
     for (k, t) in &seen {
         let Some(c) = w.copies.get_mut(k) else { continue };
         if !exists(c.thing) {
@@ -365,9 +402,18 @@ pub(super) fn frame(me: Thing, my_id: u16, here: V3, others: &[(u16, f32)], take
         match_copy(c, t, dt, now);
         // Killed or wrecked here while it lives there: told to its owner (once).
         let dead_here = yes(call(id::IS_DEAD, &with(c.thing, &[])));
-        if dead_here && t.flags & proto::WORLD_DEAD == 0 && !c.told {
+        if dead_here && t.flags & (proto::WORLD_DEAD | proto::WORLD_STORY) == proto::WORLD_STORY {
+            revive.push(*k);
+        }
+        if dead_here && t.flags & (proto::WORLD_DEAD | proto::WORLD_STORY) == 0 && !c.told {
             c.told = true;
             hits.push(What::WorldHit { owner: k.0, id: k.1, kind: proto::WORLD_KILLED });
+        }
+    }
+    for k in revive {
+        if let Some(copy) = w.copies.remove(&k) {
+            super::super::delete(copy.driver);
+            super::super::delete(copy.thing);
         }
     }
     drop(guard);
@@ -392,6 +438,13 @@ fn match_copy(c: &mut Copy, t: &WorldThing, dt: f32, now: Instant) {
             }
         }
         return;
+    }
+    if c.kind == proto::WORLD_PERSON && t.flags & proto::WORLD_STORY != 0 && c.last_health != Some(t.health) {
+        if !yes(call(id::IS_DEAD, &with(c.thing, &[]))) {
+            let health = (i32::from(t.health) * 10).max(1);
+            call(super::super::super::id::SET_HEALTH, &with(c.thing, &[i(health), 0, 0, b(false), b(false)]));
+            c.last_health = Some(t.health);
+        }
     }
     if c.kind == proto::WORLD_VEHICLE {
         if gap > 15.0 {
@@ -420,7 +473,7 @@ fn match_copy(c: &mut Copy, t: &WorldThing, dt: f32, now: Instant) {
         if !c.walking || turned || stale {
             c.steered = Some(now);
             c.aim = aim;
-            call(super::WALK_TO, &with(c.thing, &[f(aim.x), f(aim.y), f(aim.z), f(p), 20_000, 0, 0, f(0.5), f(0.0), 0]));
+            call(super::WALK_TO, &super::walk_args(c.thing, aim, p));
             c.walking = true;
         }
     } else if c.walking {
@@ -437,6 +490,7 @@ pub(super) fn hit(id_: u16, kind: u8) {
     }
     let guard = world();
     let Some(w) = guard.as_ref() else { return };
+    if !w.mine.iter().any(|t| t.id == id_ && t.flags & proto::WORLD_STORY == 0) { return; }
     let Some(t) = w.handles.get(&id_).copied() else { return };
     drop(guard);
     if !exists(t) || yes(call(id::IS_DEAD, &with(t, &[]))) {
@@ -507,7 +561,7 @@ pub(crate) fn make_job() -> String {
             call(super::sync::cmd::LOAD_COLLISION, &with(t, &[b(true)]));
             w.copies.insert(
                 key,
-                Copy { thing: t, driver, kind: thing.kind, told: false, walking: false, aim: V3::default(), steered: None },
+                Copy { thing: t, driver, kind: thing.kind, told: false, last_health: None, walking: false, aim: V3::default(), steered: None },
             );
             format!("made a copy of player {}'s world thing {} (model {:#x})", key.0, key.1, thing.model)
         }

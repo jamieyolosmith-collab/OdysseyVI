@@ -7,7 +7,7 @@
 //! by the server for its tests.
 
 use std::collections::HashMap;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
 use super::proto::{self, Msg};
@@ -58,7 +58,7 @@ pub fn resolve(text: &str) -> Option<SocketAddrV4> {
     if t.is_empty() {
         return None;
     }
-    let with_port = if t.rsplit_once(':').is_some_and(|(_, p)| p.parse::<u16>().is_ok()) { t.to_string() } else { format!("{t}:{}", proto::PORT) };
+    let with_port = proto::endpoint(t);
     with_port.to_socket_addrs().ok()?.find_map(|a| match a {
         SocketAddr::V4(v4) => Some(v4),
         SocketAddr::V6(_) => None,
@@ -68,38 +68,61 @@ pub fn resolve(text: &str) -> Option<SocketAddrV4> {
 /// Looks for servers as `search` says; the ones that answered first (nearest first), then the ones listed
 /// that didn't.
 pub fn find(search: &Search) -> Vec<Found> {
-    let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else { return Vec::new() };
+    let mut extra4 = Vec::new();
+    let mut extra6 = Vec::new();
+    for text in &search.extra {
+        if text.trim().is_empty() { continue; }
+        for addr in proto::endpoint(text).to_socket_addrs().into_iter().flatten() {
+            if addr.is_ipv6() { extra6.push(addr); } else { extra4.push(addr); }
+        }
+    }
+    let mut out = std::thread::scope(|scope| {
+        let ipv6 = (!extra6.is_empty()).then(|| scope.spawn(|| find_on(search, &extra6, true)));
+        let mut found = find_on(search, &extra4, false);
+        if let Some(worker) = ipv6 { found.extend(worker.join().unwrap_or_default()); }
+        found
+    });
+    sort_found(&mut out);
+    out
+}
+
+fn local_address(addr: SocketAddr) -> bool {
+    match addr.ip() {
+        IpAddr::V4(ip) => is_lan(ip),
+        IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
+    }
+}
+
+fn find_on(search: &Search, extra: &[SocketAddr], ipv6: bool) -> Vec<Found> {
+    let bind = if ipv6 { "[::]:0" } else { "0.0.0.0:0" };
+    let Ok(socket) = UdpSocket::bind(bind) else { return Vec::new() };
     let _ = socket.set_read_timeout(Some(Duration::from_millis(30)));
     let _ = socket.set_broadcast(true);
     let start = Instant::now();
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64) | 1;
     // Each address asked, when; what the list said about each; what each answered.
-    let mut asked: HashMap<SocketAddrV4, Instant> = HashMap::new();
-    let mut listed: HashMap<SocketAddrV4, proto::Listed> = HashMap::new();
-    let mut answered: HashMap<SocketAddrV4, (String, u8, u8, u32, bool)> = HashMap::new();
+    let mut asked: HashMap<SocketAddr, Instant> = HashMap::new();
+    let mut listed: HashMap<SocketAddr, proto::Listed> = HashMap::new();
+    let mut answered: HashMap<SocketAddr, (String, u8, u8, u32, bool)> = HashMap::new();
     let mut broadcast_at: Option<Instant> = None;
-    let ask = |at: SocketAddrV4, asked: &mut HashMap<SocketAddrV4, Instant>| {
+    let ask = |at: SocketAddr, asked: &mut HashMap<SocketAddr, Instant>| {
         if !asked.contains_key(&at) {
             asked.insert(at, Instant::now());
             let _ = socket.send_to(&Msg::InfoQuery(t).encode(), at);
         }
     };
-    let host = search.list_host.as_deref().and_then(resolve);
+    let host = if ipv6 { None } else { search.list_host.as_deref().and_then(resolve).map(SocketAddr::V4) };
     let send_list_query = || {
         if let Some(h) = host {
             let _ = socket.send_to(&Msg::ListQuery(t).encode(), h);
         }
     };
     send_list_query();
-    if let Some(port) = search.lan_port {
+    if !ipv6 && let Some(port) = search.lan_port {
         broadcast_at = Some(Instant::now());
         let _ = socket.send_to(&Msg::InfoQuery(t).encode(), SocketAddrV4::new(Ipv4Addr::BROADCAST, port));
     }
-    for e in &search.extra {
-        if let Some(at) = resolve(e) {
-            ask(at, &mut asked);
-        }
-    }
+    for &at in extra { ask(at, &mut asked); }
     let mut list_again = true;
     let mut buf = [0u8; 2048];
     while start.elapsed() < search.wait {
@@ -111,12 +134,12 @@ pub fn find(search: &Search) -> Vec<Found> {
             }
         }
         let Ok((n, from)) = socket.recv_from(&mut buf) else { continue };
-        let SocketAddr::V4(from) = from else { continue };
         match Msg::decode(&buf[..n]) {
             Some(Msg::List { t: got, servers }) if got == t && Some(from) == host => {
+                let IpAddr::V4(sender) = from.ip() else { continue };
                 for s in servers {
-                    let ip = if s.ip == [0; 4] { *from.ip() } else { Ipv4Addr::from(s.ip) };
-                    let at = SocketAddrV4::new(ip, s.port);
+                    let ip = if s.ip == [0; 4] { sender } else { Ipv4Addr::from(s.ip) };
+                    let at = SocketAddr::V4(SocketAddrV4::new(ip, s.port));
                     listed.insert(at, s);
                     ask(at, &mut asked);
                 }
@@ -137,7 +160,7 @@ pub fn find(search: &Search) -> Vec<Found> {
             players: *players,
             max: *max,
             ping_ms: Some(*ms),
-            lan: is_lan(*at.ip()),
+            lan: local_address(*at),
             locked: *locked,
         })
         .collect();
@@ -150,13 +173,16 @@ pub fn find(search: &Search) -> Vec<Found> {
         if out.iter().any(|f| f.lan && f.name == l.name && f.address.ends_with(&format!(":{}", at.port()))) {
             continue;
         }
-        out.push(Found { name: l.name.clone(), address: at.to_string(), players: l.players, max: l.max, ping_ms: None, lan: is_lan(*at.ip()), locked: false });
+        out.push(Found { name: l.name.clone(), address: at.to_string(), players: l.players, max: l.max, ping_ms: None, lan: local_address(*at), locked: false });
     }
+    out
+}
+
+fn sort_found(out: &mut [Found]) {
     out.sort_by(|a, b| match (a.ping_ms, b.ping_ms) {
         (Some(x), Some(y)) => x.cmp(&y).then_with(|| a.name.cmp(&b.name)),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => a.name.cmp(&b.name),
     });
-    out
 }
